@@ -96,7 +96,7 @@ browser fetches /jobs/<id>/download → ISO (http.ServeContent, sendfile)
   the secret and that value, so changing it signs every session out.
 - **Request gate.** Every request goes through: log, recover, `pathGuard` (400 on
   encoded `/`, `\`, NUL or dot segments), security headers (`no-store`,
-  `nosniff`, `DENY`, `frame-ancestors 'none'`, `no-referrer`), Go's
+  `nosniff`, `DENY`, `frame-ancestors 'none'`, `Referrer-Policy: same-origin`), Go's
   `http.CrossOriginProtection` (`Sec-Fetch-Site`, else `Origin` vs `Host`), then
   `requireAuth`, which decides from the route pattern the mux will actually serve.
   Only exact public patterns skip the session check; unknown paths return 404.

@@ -122,7 +122,7 @@ func TestGateSecurityHeaders(t *testing.T) {
 			"X-Content-Type-Options":  "nosniff",
 			"X-Frame-Options":         "DENY",
 			"Content-Security-Policy": "frame-ancestors 'none'",
-			"Referrer-Policy":         "no-referrer",
+			"Referrer-Policy":         "same-origin",
 			"Cache-Control":           "no-store",
 		}
 		for k, v := range want {
