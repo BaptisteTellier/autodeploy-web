@@ -183,7 +183,10 @@ func funcMapForLang(lang string) template.FuncMap {
 			`<button type="button" @click="h=!h; if(h){const r=$el.getBoundingClientRect(); hx=r.left; hy=r.bottom+6;}" ` +
 			`style="width:18px;height:18px;border-radius:999px;background:#E6E9EB;color:var(--muted);font-size:11px;font-weight:700;line-height:1;border:none;cursor:pointer;">?</button>` +
 			`<span x-show="h" x-cloak @click.outside="h=false" @keydown.escape.window="h=false" ` +
-			`:style="'left:'+hx+'px;top:'+hy+'px'" ` +
+			// Object syntax: Alpine merges it into the static style below. A string
+			// would replace the whole style attribute and drop position:fixed, so
+			// the bubble rendered inline instead of as a popup.
+			`:style="{left: hx+'px', top: hy+'px'}" ` +
 			`style="position:fixed;z-index:200;width:18rem;background:var(--ink);color:#fff;font-size:12px;line-height:1.5;border-radius:8px;padding:10px 12px;box-shadow:0 10px 28px rgba(0,0,0,.28);">` +
 			txt + `</span></span>`) //nolint:gosec — txt is HTML-escaped above; the rest is a fixed literal
 	}
