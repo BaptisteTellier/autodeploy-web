@@ -1,0 +1,37 @@
+{{define "views/account.html"}}{{template "layout.html" .}}{{end}}
+
+{{define "content"}}
+<div style="max-width:520px;">
+  <div class="ad-head">
+    <div>
+      <div class="ad-eyebrow">{{t "shell.profile"}}</div>
+      <div class="ad-h1" style="margin-top:3px;">{{t "account.title"}}</div>
+      <div class="ad-subt">{{t "account.subtitle"}}</div>
+    </div>
+  </div>
+
+  {{if .Success}}
+  <div class="ad-info" style="margin-bottom:14px;"><span class="mi">check_circle</span><div>{{t "account.success"}}</div></div>
+  {{end}}
+  {{if .Error}}
+  <div class="ad-warn" style="margin-bottom:14px;"><span class="mi">error</span><div>{{.Error}}</div></div>
+  {{end}}
+
+  {{if .EnvManaged}}
+  <div class="ad-warn"><span class="mi">lock</span><div>{{t "account.env_managed"}}</div></div>
+  {{else}}
+  <form method="POST" action="/account/password" class="ad-card">
+    <div class="ad-card-body" style="display:flex;flex-direction:column;gap:12px;">
+      <label style="display:block;"><span class="ad-flabel">{{t "account.current"}}</span>
+        <input type="password" name="current" required autocomplete="current-password" class="ad-input"></label>
+      <label style="display:block;"><span class="ad-flabel">{{t "auth.new_password"}}</span>
+        <input type="password" name="password" required minlength="8" autocomplete="new-password" class="ad-input"></label>
+      <label style="display:block;"><span class="ad-flabel">{{t "auth.confirm_password"}}</span>
+        <input type="password" name="confirm" required minlength="8" autocomplete="new-password" class="ad-input"></label>
+      <p style="font-size:12px;color:var(--muted);margin:0;">{{t "account.note"}}</p>
+      <div><button type="submit" class="ad-btn ad-btn-primary"><span class="mi">key</span>{{t "account.submit"}}</button></div>
+    </div>
+  </form>
+  {{end}}
+</div>
+{{end}}

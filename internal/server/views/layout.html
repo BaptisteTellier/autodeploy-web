@@ -392,6 +392,7 @@
           <span class="mi" style="font-size:18px;color:var(--faint);">expand_more</span>
         </button>
         <div x-show="p" x-cloak @click.outside="p=false" class="ad-menu">
+          <a href="/account/password" style="display:flex;align-items:center;gap:9px;width:100%;padding:8px 10px;border-radius:6px;font-size:13px;color:var(--body);text-decoration:none;white-space:nowrap;font-family:var(--font-ui);" onmouseover="this.style.background='var(--sunken)'" onmouseout="this.style.background='transparent'"><span class="mi">key</span>{{t "account.menu"}}</a>
           <form method="POST" action="/logout" style="margin:0;">
             <button type="submit" style="display:flex;align-items:center;gap:9px;width:100%;padding:8px 10px;border:none;background:transparent;border-radius:6px;font-size:13px;color:var(--body);cursor:pointer;font-family:var(--font-ui);text-align:left;white-space:nowrap;" onmouseover="this.style.background='var(--sunken)'" onmouseout="this.style.background='transparent'"><span class="mi">logout</span>{{t "auth.logout"}}</button>
           </form>

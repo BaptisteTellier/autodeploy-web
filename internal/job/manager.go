@@ -271,7 +271,6 @@ func (m *Manager) runWorker(j *Job) {
 		IsoDir:         filepath.Join(m.opts.DataDir, "iso"),
 		OutputDir:      filepath.Join(m.opts.DataDir, "output"),
 		LicenseDir:     filepath.Join(m.opts.DataDir, "license"),
-		ConfDir:        filepath.Join(m.opts.DataDir, "conf"),
 		ConfigPath:     j.ConfigPath,
 		JobID:          j.ID,
 		SourceISO:      j.SourceISO,

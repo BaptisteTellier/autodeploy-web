@@ -78,5 +78,5 @@ What to back up (all under `data/`):
 - `jobs.db`, `deployments.db` — build & deployment history (optional; safe to lose).
 - `output/` — generated ISOs (only if you don't want to regenerate them).
 
-Everything else (`iso/`, `license/`, `conf/`) is user-provided and can
+Everything else (`iso/`, `license/`) is user-provided and can
 be re-uploaded. The simplest approach is to back up the whole `data/` directory.

@@ -119,9 +119,6 @@ func configFromForm(r *http.Request) (config.Config, error) {
 		c.VCSPLogin = get("VCSPLogin")
 		c.VCSPPassword = get("VCSPPassword")
 
-		// Restore
-		c.RestoreConfig = getBool("RestoreConfig")
-		c.ConfigPasswordSo = get("ConfigPasswordSo")
 	}
 
 	// VIA-only — only read for VIA appliance types

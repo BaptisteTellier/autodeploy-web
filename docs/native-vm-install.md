@@ -185,7 +185,7 @@ configurable — see the env-var table below).
 This is where ISOs, outputs, configs and the credential file live:
 
 ```bash
-sudo mkdir -p /data/iso /data/output /data/license /data/conf /data/configs /data/work
+sudo mkdir -p /data/iso /data/output /data/license /data/configs /data/work
 sudo chown -R "$USER" /data
 ```
 
@@ -194,7 +194,6 @@ sudo chown -R "$USER" /data
 | `/data/iso/` | **Drop your Veeam source ISO here** |
 | `/data/output/` | Generated ISOs and per-job config/kickstart files |
 | `/data/license/` | Optional Veeam `.lic` file |
-| `/data/conf/` | Optional RestoreConfig files (`unattended.xml`, …) |
 | `/data/configs/` | Saved form configurations |
 | `/data/work/` | Temporary build staging (auto-cleaned on start) |
 

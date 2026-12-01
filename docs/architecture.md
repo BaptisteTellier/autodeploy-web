@@ -15,13 +15,11 @@ debian:bookworm-slim  (+ PowerShell 7.4 from the official GitHub tarball)
   ├── /usr/local/bin/cmd                 shim: `cmd /c <cmd>` → bash  (fallback, same as above)
   ├── /opt/autodeploy/                   pinned clone of upstream repo
   │     ├── autodeploy.ps1
-  │     ├── conf/
   │     └── powershell/
   └── /data/                             volume(s) — mount the whole /data
         ├── iso/            source ISOs
         ├── output/         generated ISOs + per-job .cfg/kickstart files
         ├── license/        .lic files
-        ├── conf/           unattended.xml, .bco, ...
         ├── configs/        saved ISO-form presets
         ├── deploy-presets/ saved Deploy topologies
         ├── craft-presets/  saved Craft-API topologies

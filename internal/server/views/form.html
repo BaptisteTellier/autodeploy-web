@@ -239,7 +239,7 @@
     </div>
 
     <!-- Card 4: Licensing, monitoring & HA (VSA only) -->
-    <div class="ad-card" x-show="cfg.ApplianceType==='VSA'" x-data="{ vcsp: {{if .Config.VCSPConnection}}true{{else}}false{{end}}, restore: {{if .Config.RestoreConfig}}true{{else}}false{{end}} }">
+    <div class="ad-card" x-show="cfg.ApplianceType==='VSA'" x-data="{ vcsp: {{if .Config.VCSPConnection}}true{{else}}false{{end}} }">
       <div class="ad-card-head">
         <span class="ad-card-ico"><span class="mi">tune</span></span>
         <span class="ad-card-title">{{t "form.card_licensing_mon_ha"}}</span>
@@ -297,16 +297,6 @@
             <label style="display:block;"><span class="ad-flabel">{{t "form.vcsp_login"}}</span><input type="text" name="VCSPLogin" value="{{.Config.VCSPLogin}}" class="ad-input mono"></label>
             <label style="display:block;"><span class="ad-flabel">{{t "form.vcsp_password"}}</span><input type="password" data-secret autocomplete="new-password" spellcheck="false" name="VCSPPassword" value="{{.Config.VCSPPassword}}" class="ad-input mono"></label>
           </div>
-        </div>
-        <!-- Restore (folded in) -->
-        <div style="padding-top:14px;border-top:1px dashed var(--line);">
-          <div class="ad-divider"><span class="ad-grouplabel">{{t "form.restore"}}</span><span class="rule"></span></div>
-          <label class="ad-checkrow" style="margin-bottom:10px;"><input type="checkbox" class="ad-check" name="RestoreConfig" x-model="restore" {{if .Config.RestoreConfig}}checked{{end}}> {{t "form.restore_enable"}}</label>
-          <label style="display:block;max-width:28rem;">
-            <span class="ad-flabel">{{t "form.so_config_password"}}</span>
-            <input type="password" data-secret autocomplete="new-password" spellcheck="false" name="ConfigPasswordSo" value="{{.Config.ConfigPasswordSo}}" class="ad-input mono">
-          </label>
-          <p style="font-size:11.5px;color:var(--faint);margin-top:8px;">{{t "form.restore_hint_pre"}} <code>unattended.xml</code>, <code>veeam_addsoconfpw.sh</code> {{t "form.restore_hint_and"}} <code>conftoresto.bco</code> {{t "form.restore_hint_post"}} <code>/data/conf</code>.</p>
         </div>
       </div>
     </div>

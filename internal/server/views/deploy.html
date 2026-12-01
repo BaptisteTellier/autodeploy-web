@@ -1290,8 +1290,9 @@
           <label class="ad-checkrow">
             <input type="checkbox" name="skip_ip_check" class="ad-check"
                    x-init="$el.checked = !!(DEPLOY_PREFILL && DEPLOY_PREFILL.checks && DEPLOY_PREFILL.checks.skip_ip_check)">
-            {{t "deploy.skip_ip_check"}}
+            {{t "deploy.skip_ip_check"}} {{helpTip "deploy.skip_ip_check_help"}}
           </label>
+          <p style="font-size:11.5px;color:var(--faint);margin:-4px 0 0 0;">{{t "deploy.skip_ip_check_hint"}}</p>
         </div>
       </div>
 

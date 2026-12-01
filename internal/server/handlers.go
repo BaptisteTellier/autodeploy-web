@@ -919,7 +919,7 @@ func (s *Server) handleRenameMediaFile(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/media/"+kind, http.StatusSeeOther)
 }
 
-// --- Library (ISO/license/conf inventory) --------------------------------
+// --- Library (ISO/license/output inventory) ------------------------------
 
 func (s *Server) handleListLibrary(w http.ResponseWriter, r *http.Request) {
 	kind := r.PathValue("kind")
@@ -932,8 +932,6 @@ func (s *Server) handleListLibrary(w http.ResponseWriter, r *http.Request) {
 		dir, exts = filepath.Join(s.deps.DataDir, "license"), []string{".lic"}
 	case "output":
 		dir, exts = filepath.Join(s.deps.DataDir, "output"), []string{".iso"}
-	case "conf":
-		dir, exts = filepath.Join(s.deps.DataDir, "conf"), nil
 	default:
 		http.Error(w, "unknown library kind", http.StatusBadRequest)
 		return
@@ -1067,6 +1065,8 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, name string, dat
 			ns = "jobs"
 		case strings.HasPrefix(p, "/admin"):
 			ns = "admin"
+		case strings.HasPrefix(p, "/account"):
+			ns = "account"
 		case strings.HasPrefix(p, "/craft-api"):
 			ns = "craftapi"
 		}

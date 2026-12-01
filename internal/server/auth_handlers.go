@@ -169,6 +169,62 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
+// handleAccountPassword shows (GET) and applies (POST) an admin password
+// change. The current password is required and a wrong one counts toward the
+// login lockout. A successful change rotates the signing secret, which signs
+// every other session out; this browser gets a fresh session. When the
+// password comes from ADMIN_PASSWORD / ADMIN_PASSWORD_HASH it can only be
+// changed there, so the page says so instead of showing the form.
+func (s *Server) handleAccountPassword(w http.ResponseWriter, r *http.Request) {
+	lang := langFromRequest(r)
+	s.auth.mu.Lock()
+	envManaged := s.auth.envHash
+	s.auth.mu.Unlock()
+	data := map[string]any{"EnvManaged": envManaged}
+	if r.Method == http.MethodGet {
+		data["Success"] = r.URL.Query().Get("done") == "1"
+		s.render(w, r, "views/account.html", data)
+		return
+	}
+	fail := func(code int, key string) {
+		data["Error"] = translate(lang, key)
+		w.WriteHeader(code)
+		s.render(w, r, "views/account.html", data)
+	}
+	if envManaged {
+		fail(http.StatusConflict, "account.env_managed")
+		return
+	}
+	if !readAuthForm(w, r) {
+		return
+	}
+	ok, retry := s.auth.checkLogin(r.FormValue("current"), r.RemoteAddr)
+	if !ok {
+		if retry > 0 {
+			fail(http.StatusTooManyRequests, "auth.err_locked")
+		} else {
+			fail(http.StatusUnauthorized, "account.err_current")
+		}
+		return
+	}
+	pw := r.FormValue("password")
+	if pw != r.FormValue("confirm") {
+		fail(http.StatusBadRequest, "auth.err_mismatch")
+		return
+	}
+	if len(strings.TrimSpace(pw)) > maxPasswordBytes {
+		fail(http.StatusBadRequest, "auth.err_too_long")
+		return
+	}
+	if err := s.auth.setPassword(pw); err != nil {
+		fail(http.StatusBadRequest, "auth.err_weak")
+		return
+	}
+	log.Printf("admin password changed from %s; all other sessions signed out", r.RemoteAddr)
+	s.setSession(w, r) // new secret: re-issue this browser's session
+	http.Redirect(w, r, "/account/password?done=1", http.StatusSeeOther)
+}
+
 // handleLogout clears the session. POST only (the UI posts a form).
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	if s.auth != nil {

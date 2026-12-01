@@ -30,7 +30,6 @@ type Runner struct {
 	IsoDir        string // /data/iso — where source ISOs live
 	OutputDir     string // /data/output  (job subfolder created here)
 	LicenseDir    string // /data/license
-	ConfDir       string // /data/conf
 	JobID         string // per-job output subfolder: OutputDir/JobID/
 	SourceISO     string // bare filename of the source ISO (e.g. "veeam.iso")
 	WorkDir       string // base dir for per-job staging dirs, e.g. /data/work
@@ -100,7 +99,6 @@ func (r *Runner) Run(ctx context.Context) (int, error) {
 	// Symlink companion folders the PS1 may consult.
 	for _, m := range []struct{ Name, Source string }{
 		{"license", r.LicenseDir},
-		{"conf", r.ConfDir},
 	} {
 		if m.Source == "" {
 			continue

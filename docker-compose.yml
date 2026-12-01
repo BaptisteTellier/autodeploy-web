@@ -6,10 +6,8 @@
 #
 #   1. Copy your source Veeam ISO into  ./data/iso/
 #   2. (optional) Copy a .lic file into ./data/license/
-#   3. (optional) Copy unattended.xml + veeam_addsoconfpw.sh + conftoresto.bco
-#      into ./data/conf/ if you use the Restore Config feature
-#   4. docker compose up -d
-#   5. Open http://localhost:8080
+#   3. docker compose up -d
+#   4. Open http://localhost:8080
 #
 ###############################################################################
 
@@ -70,7 +68,6 @@ services:
       #   ./data/iso/      ← PUT YOUR VEEAM SOURCE ISOs HERE (15–20 GB each)
       #   ./data/output/   ← generated customised ISOs (downloadable from the UI)
       #   ./data/license/  ← Veeam .lic files (LicenseVBRTune / wiring install)
-      #   ./data/conf/     ← unattended config-restore files (RestoreConfig)
       #   ./data/configs/  ← named JSON presets saved from the UI
       #   ./data/jobs.db   ← SQLite job history (survives restarts)
       #   ./data/auth.json ← admin login (bcrypt hash + session secret).
@@ -89,7 +86,6 @@ services:
 #     iso/        ← PUT YOUR VEEAM SOURCE ISOs HERE
 #     output/     ← customised ISOs land here
 #     license/    ← optional: .lic files
-#     conf/       ← optional: restore config files
 #     configs/    ← UI presets (auto-managed)
 #     jobs.db     ← SQLite job history (survives restarts)
 ###############################################################################

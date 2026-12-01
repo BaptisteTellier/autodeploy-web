@@ -176,6 +176,9 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /setup", s.handleSetup)
 	mux.HandleFunc("POST /setup", s.handleSetup)
 	mux.HandleFunc("POST /logout", s.handleLogout)
+	// Change the admin password (session required).
+	mux.HandleFunc("GET /account/password", s.handleAccountPassword)
+	mux.HandleFunc("POST /account/password", s.handleAccountPassword)
 
 	// Order: log → recover → reject ambiguous encodings → security headers →
 	// cross-origin (CSRF) protection → session check → router.

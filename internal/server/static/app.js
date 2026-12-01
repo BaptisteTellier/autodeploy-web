@@ -284,37 +284,25 @@ function genCompliantPassword() {
   }
 }
 
-// Secret inputs (data-secret) are masked: add a show/hide toggle after each,
-// and reveal a value as soon as a generator button fills it, so the admin can
-// note it before saving.
-function setupSecretInputs(root) {
-  (root || document).querySelectorAll('input[data-secret]').forEach(el => {
-    if (el.dataset.secretReady) return;
-    el.dataset.secretReady = '1';
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'ad-gen';
-    btn.title = 'Show / hide';
-    btn.innerHTML = '<span class="mi">visibility</span>';
-    btn.addEventListener('click', () => {
-      const show = el.type === 'password';
-      el.type = show ? 'text' : 'password';
-      btn.innerHTML = '<span class="mi">' + (show ? 'visibility_off' : 'visibility') + '</span>';
-    });
-    // Appended at the end of the row so existing generator buttons that use
-    // previousElementSibling still reach the input.
-    el.parentElement.appendChild(btn);
-  });
-}
-document.addEventListener('DOMContentLoaded', () => setupSecretInputs());
-document.addEventListener('htmx:afterSwap', e => setupSecretInputs(e.target));
+// Secret inputs (data-secret) are masked, and shown in clear while focused so
+// the admin can read or edit them; no extra button, so narrow rows keep their
+// width. A value filled by a generator button stays visible until the field is
+// left, so the admin can note it before saving.
+document.addEventListener('focusin', e => {
+  const el = e.target;
+  if (el && el.matches && el.matches('input[data-secret]')) el.type = 'text';
+});
+document.addEventListener('focusout', e => {
+  const el = e.target;
+  if (el && el.matches && el.matches('input[data-secret]')) el.type = 'password';
+});
 document.addEventListener('click', e => {
   const gen = e.target.closest && e.target.closest('.ad-gen');
   if (!gen) return;
-  // Generator buttons sit right after their input (or after its toggle).
+  // Generator buttons sit right after their input.
   let prev = gen.previousElementSibling;
   while (prev && prev.tagName !== 'INPUT') prev = prev.previousElementSibling;
-  if (prev && prev.dataset && prev.dataset.secret !== undefined && gen.title !== 'Show / hide') {
+  if (prev && prev.matches('input[data-secret]')) {
     setTimeout(() => { prev.type = 'text'; }, 0);
   }
 }, true);
@@ -396,7 +384,7 @@ const REAL_BOOL_KEYS = new Set([
   'InPlace','CreateBackup','CleanupCFGFiles','CFGOnly','UseDHCP',
   'ExternalManagersInstallationEnabled','HighAvailabilityEnabled',
   'NodeExporter','NodeExporterTLSEnabled','LicenseVBRTune','VCSPConnection',
-  'RestoreConfig','VIASingleDisk','Debug',
+  'VIASingleDisk','Debug',
 ]);
 const INT_KEYS = new Set(['GrubTimeout','ExternalManagersInstallationTimeout','HighAvailabilityTimeout']);
 const ARRAY_KEYS = new Set(['DNSServers','NtpServer','HostsEntries']);
@@ -447,7 +435,7 @@ function wizardApp(initialIsos = [], msgs = {}) {
   const TOTAL = 6; // Source · System · Network · Accounts · Advanced · Review
   // The six advanced feature keys, in display order. Labels/icons/descriptions
   // come from msgs.adv (passed in from the template so they stay translatable).
-  const ADV_KEYS = ['ntp', 'ha', 'mon', 'lic', 'vcsp', 'restore'];
+  const ADV_KEYS = ['ntp', 'ha', 'mon', 'lic', 'vcsp'];
 
   return {
     // --- State ---------------------------------------------------------------
@@ -460,7 +448,7 @@ function wizardApp(initialIsos = [], msgs = {}) {
 
     // Advanced step (step 5) two-phase model.
     advPhase: 'select',        // 'select' | 'config'
-    advSel: { ntp: false, ha: false, mon: false, lic: false, vcsp: false, restore: false },
+    advSel: { ntp: false, ha: false, mon: false, lic: false, vcsp: false },
 
     // Minimal reactive config — only fields needed for conditional visibility.
     cfg: {

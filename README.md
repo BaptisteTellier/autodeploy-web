@@ -43,6 +43,10 @@ autodeploy-web bundles three Veeam deployment workflows behind one web UI:
 
 ## What's New
 
+**Change password** — a *Change password* entry in the profile menu (current password required; every other session is signed out). Passwords set through `ADMIN_PASSWORD` / `ADMIN_PASSWORD_HASH` are still changed there.
+
+**Config restore removed** — the *RestoreConfig* option (and the `./data/conf/` folder) is gone from the build forms, following its removal from autodeploy.ps1.
+
 **Security hardening** — fixes from a vulnerability scan of the web UI:
 - A crafted URL (`/static%2Fx`) could reach the dashboard without logging in. Access is now decided from the route the server actually serves; unknown paths return 404.
 - Kickstart files (`/ks/...`) hold clear-text secrets. They are now served only while a remote-kickstart deployment of that job is running, for 15 minutes after it succeeds, or for 15 minutes after you click **Open kickstart link** on the job's output page.
@@ -85,7 +89,6 @@ docker compose up -d
 | Folder | What to put there |
 |---|---|
 | `./data/license/` | Veeam `.lic` file — needed for *LicenseVBRTune* and for license install during Deploy / Craft API |
-| `./data/conf/` | `unattended.xml` + `veeam_addsoconfpw.sh` + `conftoresto.bco` — needed for the *RestoreConfig* feature |
 
 Change the host port or build concurrency by copying `.env.example` → `.env`:
 
@@ -238,7 +241,6 @@ Everything lives under a single `./data:/data` mount, so all state survives a co
 | `iso/` | **Source ISOs** — drop your Veeam ISO here (15–20 GB each) |
 | `output/` | **Generated ISOs** + per-job config/kickstart files, downloadable from the UI |
 | `license/` | Veeam `.lic` files |
-| `conf/` | Restore-config files (`unattended.xml`, `.bco`, …) |
 | `configs/` | Saved ISO-build JSON presets (drop PS1-compatible JSONs here too) |
 | `deploy-presets/` | Saved Deploy / Craft templates |
 | `jobs.db` | SQLite **ISO-job history** (survives restarts) |
@@ -257,7 +259,7 @@ The main **ISO-build form** (expert mode) — every `autodeploy.ps1` configurati
 
 - Appliance type (VSA / VIA-Proxy / VIA-HR / …), hostname, network (DHCP or static IP / subnet / gateway / DNS), **extra `/etc/hosts` entries**, NTP, timezone.
 - Veeam accounts (admin / SO) with **password generators** and complexity validation, **MFA**, GUID generator.
-- License baking (*LicenseVBRTune*), config restore (*RestoreConfig*), High-Availability, single-disk, GRUB timeout, and the rest of the PS1 options.
+- License baking (*LicenseVBRTune*), High-Availability, single-disk, GRUB timeout, and the rest of the PS1 options.
 - **Preset save/load**, **⬆️ Import / ⬇️ Export JSON** (round-trips with the PowerShell script), and live field validation.
 - Choose **full custom ISO** or **config-only** (just the `.cfg`/kickstart, no ISO rebuild). Click **Generate** → watch the **live build log** (SSE, `xorriso` line-by-line) → download from Output.
 
@@ -267,7 +269,7 @@ A **guided, step-by-step** version of the same configuration, with inline help t
 
 ### 📁 Workspace (`/media/workspace`)
 
-Manage the files the app works with: **upload source ISOs**, license files, and restore-config files into `./data`, and see what's present. Saves copying files onto the host by hand.
+Manage the files the app works with: **upload source ISOs** and license files into `./data`, and see what's present. Saves copying files onto the host by hand.
 
 ### 📦 Output (`/media/output`)
 
