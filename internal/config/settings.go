@@ -32,7 +32,7 @@ func LoadSettings(path string) Settings {
 	return s
 }
 
-// SaveSettings atomically writes s to path (tmp + rename, 0o644), matching
+// SaveSettings atomically writes s to path (tmp + rename, 0o600), matching
 // the atomic-write pattern used by config.Store.Save.
 func SaveSettings(path string, s Settings) error {
 	b, err := json.MarshalIndent(s, "", "  ")
@@ -40,7 +40,7 @@ func SaveSettings(path string, s Settings) error {
 		return err
 	}
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
 		return err
 	}
 	return os.Rename(tmp, path)

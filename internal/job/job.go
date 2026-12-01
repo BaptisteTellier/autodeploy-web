@@ -1,8 +1,11 @@
 package job
 
 import (
+	"context"
 	"sync"
 	"time"
+
+	"github.com/BaptisteTellier/autodeploy-web/internal/logbus"
 )
 
 type State string
@@ -30,10 +33,19 @@ type Job struct {
 	ExitCode     int       `json:"exit_code"`
 	ErrorMessage string    `json:"error,omitempty"`
 
-	mu    sync.Mutex
-	lines []string // captured stdout/stderr lines (ring-buffered)
-	subs  []chan string
-	done  chan struct{}
+	mu   sync.Mutex
+	log  *logbus.Bus[string] // captured stdout/stderr lines + live fan-out
+	done chan struct{}
+
+	// secrets holds the non-empty secret values of the job config, so the
+	// runner can mask them verbatim in the output. Never exposed.
+	secrets []string
+
+	// Cancellation (all under mu). cancelCh is closed to pull a pending job
+	// out of the queue; cancel stops a running one.
+	cancelCh        chan struct{}
+	cancel          context.CancelFunc
+	cancelRequested bool
 }
 
 const maxBufferedLines = 5000
@@ -48,8 +60,9 @@ func newJob(id, hostname, appliance, src, out, cfgPath string) *Job {
 		OutputISO:  out,
 		ConfigPath: cfgPath,
 		CreatedAt:  time.Now(),
-		lines:      make([]string, 0, 256),
+		log:        logbus.New[string](maxBufferedLines, nil),
 		done:       make(chan struct{}),
+		cancelCh:   make(chan struct{}),
 	}
 }
 
@@ -59,6 +72,8 @@ func newJob(id, hostname, appliance, src, out, cfgPath string) *Job {
 func newPersistedJob(p PersistedJob) *Job {
 	done := make(chan struct{})
 	close(done)
+	bus := logbus.New[string](maxBufferedLines, nil)
+	bus.Close()
 	return &Job{
 		ID:           p.View.ID,
 		State:        p.View.State,
@@ -72,76 +87,28 @@ func newPersistedJob(p PersistedJob) *Job {
 		FinishedAt:   p.View.FinishedAt,
 		ExitCode:     p.View.ExitCode,
 		ErrorMessage: p.View.ErrorMessage,
-		lines:        make([]string, 0),
-		subs:         nil,
+		log:          bus,
 		done:         done,
+		cancelCh:     make(chan struct{}),
 	}
 }
 
 // AppendLine stores one log line and fans it out to live subscribers.
-func (j *Job) AppendLine(line string) {
-	j.mu.Lock()
-	if len(j.lines) >= maxBufferedLines {
-		j.lines = j.lines[1:]
-	}
-	j.lines = append(j.lines, line)
-	subs := j.subs
-	j.mu.Unlock()
-
-	for _, ch := range subs {
-		// Non-blocking send — drop on slow subscribers rather than stalling the runner.
-		select {
-		case ch <- line:
-		default:
-		}
-	}
-}
+// Sends happen under the bus lock with a non-blocking send, so a slow
+// subscriber loses lines but a send can never hit a closed channel.
+func (j *Job) AppendLine(line string) { j.log.Publish(line) }
 
 // Snapshot returns the buffered lines (copy) for late subscribers.
-func (j *Job) Snapshot() []string {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	out := make([]string, len(j.lines))
-	copy(out, j.lines)
-	return out
-}
+func (j *Job) Snapshot() []string { return j.log.Snapshot() }
 
 // Subscribe registers a live channel and returns the buffered history plus
-// a cancel function. The channel is closed when the job finishes.
-func (j *Job) Subscribe(buf int) (history []string, ch chan string, cancel func()) {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-
-	if buf <= 0 {
-		buf = 64
-	}
-	c := make(chan string, buf)
-	j.subs = append(j.subs, c)
-	hist := make([]string, len(j.lines))
-	copy(hist, j.lines)
-
-	cancel = func() {
-		j.mu.Lock()
-		defer j.mu.Unlock()
-		for i, x := range j.subs {
-			if x == c {
-				j.subs = append(j.subs[:i], j.subs[i+1:]...)
-				close(c)
-				return
-			}
-		}
-	}
-	return hist, c, cancel
+// a cancel function. The channel is closed when the job finishes; after
+// that, Subscribe returns the history and an already-closed channel.
+func (j *Job) Subscribe(buf int) (history []string, ch <-chan string, cancel func()) {
+	return j.log.Subscribe(buf)
 }
 
-func (j *Job) closeSubs() {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	for _, c := range j.subs {
-		close(c)
-	}
-	j.subs = nil
-}
+func (j *Job) closeSubs() { j.log.Close() }
 
 func (j *Job) Done() <-chan struct{} { return j.done }
 

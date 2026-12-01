@@ -37,6 +37,8 @@
        copied:false,
        showLink(name){ this.linkModal.url=location.origin+'/ks/'+{{jsonStr .JobID}}+'/'+encodeURIComponent(name); this.linkModal.name=name; this.linkModal.open=true; this.copied=false; },
        async copyLink(){ try{ await navigator.clipboard.writeText(this.linkModal.url); this.copied=true; setTimeout(()=>this.copied=false,1500);}catch(e){} },
+       ksUntil:'',
+       async openKS(){ const r=await fetch('/ks/'+{{jsonStr .JobID}}+'/open',{method:'POST'}); if(!r.ok){ alert(await r.text()); return; } const j=await r.json(); this.ksUntil=new Date(j.expires_at).toLocaleTimeString(); },
      }">
 
   <!-- page header + breadcrumb -->
@@ -158,6 +160,10 @@
           <button type="button" @click="copyLink()"
                   class="ad-btn ad-btn-indigo" style="white-space:nowrap;"
                   x-text="copied ? {{tjs "outjob.copied"}} : {{tjs "outjob.copy"}}"></button>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <button type="button" @click="openKS()" class="ad-btn ad-btn-secondary"><span class="mi">lock_open</span>{{t "media.ks_open"}}</button>
+          <span x-show="ksUntil" x-cloak style="font-size:12px;color:var(--muted);">{{t "media.ks_open_until"}} <span x-text="ksUntil"></span></span>
         </div>
       </div>
     </div>

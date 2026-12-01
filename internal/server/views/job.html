@@ -27,6 +27,11 @@
     </a>
     <a href="/new?import={{.Job.ID}}" class="ad-btn ad-btn-secondary"><span class="mi">download</span>{{t "job.import_config"}}</a>
     <a href="/jobs" class="ad-btn ad-btn-secondary"><span class="mi">list</span>{{t "job.all_jobs"}}</a>
+    {{if or (eq (printf "%s" .Job.State) "pending") (eq (printf "%s" .Job.State) "running")}}
+    <form method="POST" action="/jobs/{{.Job.ID}}/cancel" style="margin:0;">
+      <button type="submit" class="ad-btn ad-btn-secondary"><span class="mi">cancel</span>{{t "job.cancel"}}</button>
+    </form>
+    {{end}}
     {{if .Job.ErrorMessage}}
     <span style="color:#8C2A1F;font-size:13px;display:inline-flex;align-items:center;gap:5px;"><span class="mi" style="font-size:17px;">warning</span>{{.Job.ErrorMessage}}</span>
     {{end}}

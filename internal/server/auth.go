@@ -1,10 +1,14 @@
 package server
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,6 +24,9 @@ const (
 	// window is plenty to blunt online brute-force of a local admin password.
 	lockThreshold = 5
 	lockWindow    = 30 * time.Second
+	// maxPasswordBytes is bcrypt's input limit: longer passwords are rejected by
+	// golang.org/x/crypto/bcrypt, which would silently leave /setup open.
+	maxPasswordBytes = 72
 )
 
 // authFile is the on-disk shape of <DataDir>/auth.json (mode 0600).
@@ -28,28 +35,52 @@ type authFile struct {
 	Secret       string `json:"secret"` // base64 raw-url, HMAC signing key
 }
 
-// authManager holds the runtime auth state: whether auth is enabled, the admin
-// password hash, the HMAC secret, and a tiny failed-login limiter. It is safe
-// for concurrent use.
+// authManager holds the runtime auth state: the admin password hash, the HMAC
+// secret, and a tiny failed-login limiter. It is safe for concurrent use.
+// Authentication is always on (AUTH_DISABLED was removed).
 type authManager struct {
-	mu        sync.Mutex
-	path      string
-	enabled   bool
-	envHash   bool // hash came from the environment (authoritative; /setup disabled)
-	hash      string
-	secret    []byte
-	fails     int
-	lockUntil time.Time
+	mu   sync.Mutex
+	path string
+	// envHash reports that the hash came from the environment (authoritative;
+	// /setup disabled).
+	envHash bool
+	// envCredential is the trimmed ADMIN_PASSWORD_HASH or ADMIN_PASSWORD, kept in
+	// memory only. It is mixed into the session key so that changing the
+	// environment credential invalidates every existing session.
+	envCredential string
+	hash          string
+	secret        []byte
+	fails         int
+	lockUntil     time.Time
+
+	// loginMu serialises check → bcrypt → count so concurrent logins cannot get
+	// more than lockThreshold guesses per window.
+	loginMu sync.Mutex
+	// check compares a password with a hash. Replaceable in tests.
+	check func(hash, pw string) bool
+}
+
+// ValidateEnvPassword rejects an ADMIN_PASSWORD that bcrypt cannot hash. Without
+// this check the password would be dropped silently and /setup left open.
+func ValidateEnvPassword(pw string) error {
+	if len(strings.TrimSpace(pw)) > maxPasswordBytes {
+		return fmt.Errorf("ADMIN_PASSWORD is longer than %d bytes (bcrypt limit)", maxPasswordBytes)
+	}
+	return nil
 }
 
 // newAuthManager builds the manager from <dataDir>/auth.json plus environment
 // overrides. Precedence for the password: ADMIN_PASSWORD_HASH > ADMIN_PASSWORD
 // > persisted hash. A stable HMAC secret is generated and persisted on first
-// run so sessions survive restarts (no idle timeout means we want them sticky).
-func newAuthManager(dataDir string, disabled bool, envHash, envPassword string) *authManager {
-	m := &authManager{path: filepath.Join(dataDir, "auth.json"), enabled: !disabled}
+// run so sessions survive restarts. It fails when auth.json exists but cannot be
+// parsed, so a damaged file never silently re-opens first-run /setup.
+func newAuthManager(dataDir, envHash, envPassword string) (*authManager, error) {
+	m := &authManager{path: filepath.Join(dataDir, "auth.json"), check: auth.CheckPassword}
 
-	af := loadAuthFile(m.path)
+	af, err := loadAuthFile(m.path)
+	if err != nil {
+		return nil, err
+	}
 	m.hash = af.PasswordHash
 	if af.Secret != "" {
 		if b, err := base64.RawURLEncoding.DecodeString(af.Secret); err == nil {
@@ -59,17 +90,25 @@ func newAuthManager(dataDir string, disabled bool, envHash, envPassword string) 
 
 	switch {
 	case strings.TrimSpace(envHash) != "":
-		m.hash = strings.TrimSpace(envHash)
+		m.envCredential = strings.TrimSpace(envHash)
+		m.hash = m.envCredential
 		m.envHash = true
 	case strings.TrimSpace(envPassword) != "":
-		if h, err := auth.HashPassword(strings.TrimSpace(envPassword)); err == nil {
-			m.hash = h
-			m.envHash = true
+		pw := strings.TrimSpace(envPassword)
+		if err := ValidateEnvPassword(pw); err != nil {
+			return nil, err
 		}
+		h, err := auth.HashPassword(pw)
+		if err != nil {
+			return nil, fmt.Errorf("hash ADMIN_PASSWORD: %w", err)
+		}
+		m.envCredential = pw
+		m.hash = h
+		m.envHash = true
 	}
 
-	// Ensure a persisted signing secret whenever auth is on.
-	if m.enabled && len(m.secret) == 0 {
+	// Ensure a persisted signing secret.
+	if len(m.secret) == 0 {
 		if s, err := auth.GenerateSecret(); err == nil {
 			if b, derr := base64.RawURLEncoding.DecodeString(s); derr == nil {
 				m.secret = b
@@ -78,17 +117,24 @@ func newAuthManager(dataDir string, disabled bool, envHash, envPassword string) 
 			}
 		}
 	}
-	return m
+	return m, nil
 }
 
-func loadAuthFile(path string) authFile {
+// loadAuthFile reads auth.json. A missing file is not an error (first run); a
+// file that exists but does not parse is.
+func loadAuthFile(path string) (authFile, error) {
 	var af authFile
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return af
+		if errors.Is(err, os.ErrNotExist) {
+			return af, nil
+		}
+		return af, fmt.Errorf("read %s: %w", path, err)
 	}
-	_ = json.Unmarshal(b, &af)
-	return af
+	if err := json.Unmarshal(b, &af); err != nil {
+		return af, fmt.Errorf("parse %s: %w (fix or remove the file while port 8080 is firewalled)", path, err)
+	}
+	return af, nil
 }
 
 func saveAuthFile(path string, af authFile) error {
@@ -105,15 +151,23 @@ func (m *authManager) isConfigured() bool {
 	return m.hash != ""
 }
 
+// sessionSecret returns the key that signs session cookies. With an
+// environment credential it is HMAC-SHA256(secret, "env:"+credential), so
+// changing ADMIN_PASSWORD or ADMIN_PASSWORD_HASH invalidates old sessions
+// without storing anything new on disk.
 func (m *authManager) sessionSecret() []byte {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.secret
+	if m.envCredential == "" {
+		return m.secret
+	}
+	h := hmac.New(sha256.New, m.secret)
+	h.Write([]byte("env:" + m.envCredential))
+	return h.Sum(nil)
 }
 
-// setPassword hashes and persists a new admin password (first-run /setup or a
-// later change) and rotates the signing secret, which invalidates all existing
-// sessions. Refused when the hash is pinned by the environment.
+// setPassword hashes and persists a new admin password (first-run /setup) and
+// rotates the signing secret, which invalidates all existing sessions.
 func (m *authManager) setPassword(pw string) error {
 	if err := auth.ValidatePassword(pw); err != nil {
 		return err
@@ -139,9 +193,14 @@ func (m *authManager) setPassword(pw string) error {
 	return nil
 }
 
-// checkLogin verifies pw against the stored hash, applying a simple lockout
-// after lockThreshold consecutive failures. Returns (ok, retryAfter).
-func (m *authManager) checkLogin(pw string) (bool, time.Duration) {
+// checkLogin verifies pw against the stored hash, applying a lockout after
+// lockThreshold consecutive failures. The whole check → bcrypt → count sequence
+// runs under loginMu, so concurrent requests cannot exceed the limit. remote is
+// only used for the lockout log line. Returns (ok, retryAfter).
+func (m *authManager) checkLogin(pw, remote string) (bool, time.Duration) {
+	m.loginMu.Lock()
+	defer m.loginMu.Unlock()
+
 	m.mu.Lock()
 	hash := m.hash
 	if !m.lockUntil.IsZero() && time.Now().Before(m.lockUntil) {
@@ -151,7 +210,7 @@ func (m *authManager) checkLogin(pw string) (bool, time.Duration) {
 	}
 	m.mu.Unlock()
 
-	ok := hash != "" && auth.CheckPassword(hash, pw)
+	ok := hash != "" && m.check(hash, pw)
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -162,6 +221,7 @@ func (m *authManager) checkLogin(pw string) (bool, time.Duration) {
 	m.fails++
 	if m.fails >= lockThreshold {
 		m.lockUntil = time.Now().Add(lockWindow)
+		log.Printf("login locked out source=%s failures=%d", remote, m.fails)
 		m.fails = 0
 	}
 	return false, 0
@@ -169,28 +229,34 @@ func (m *authManager) checkLogin(pw string) (bool, time.Duration) {
 
 // --- middleware -------------------------------------------------------------
 
-// authPublic reports whether a path is reachable without a session.
-func authPublic(p string) bool {
-	switch p {
-	case "/login", "/logout", "/setup", "/healthz":
-		return true
-	}
-	// /static/* (assets), /lang/* (language switch, so the login page's EN/FR
-	// toggle works before sign-in), and /ks/* (kickstart .cfg fetched by a
-	// netbooting appliance that cannot authenticate — see handleKickstart) need
-	// no session.
-	return strings.HasPrefix(p, "/static/") ||
-		strings.HasPrefix(p, "/lang/") ||
-		strings.HasPrefix(p, "/ks/")
+// publicPatterns are the exact ServeMux patterns reachable without a session.
+// /static/ serves assets, /lang/ lets the login page switch language, and /ks/
+// serves kickstart files to a netbooting appliance (gated by handleKickstart's
+// deployment window instead of a session).
+var publicPatterns = map[string]bool{
+	"GET /login":             true,
+	"POST /login":            true,
+	"GET /setup":             true,
+	"POST /setup":            true,
+	"POST /logout":           true,
+	"GET /healthz":           true,
+	"GET /static/":           true,
+	"GET /lang/{code}":       true,
+	"GET /ks/{jobid}/{name}": true,
 }
 
-// requireAuth gates every non-public route behind a valid session (when auth is
-// enabled), forces first-run setup when no password is configured, and applies
-// a same-origin check to unsafe methods (CSRF defence-in-depth on top of the
-// SameSite=Strict session cookie).
-func (s *Server) requireAuth(next http.Handler) http.Handler {
+// authPublicPattern reports whether a matched ServeMux pattern is public.
+func authPublicPattern(pattern string) bool { return publicPatterns[pattern] }
+
+// requireAuth gates every non-public route behind a valid session and forces
+// first-run setup when no password is configured. The decision is taken from
+// the pattern the mux will actually route the request to, so the auth check and
+// the router can never disagree about the path (the /static%2Fx bypass).
+// Cross-origin protection is applied by http.CrossOriginProtection in Routes.
+func (s *Server) requireAuth(mux *http.ServeMux, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.auth == nil || !s.auth.enabled || authPublic(r.URL.Path) {
+		_, pattern := mux.Handler(r)
+		if s.auth == nil || authPublicPattern(pattern) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -203,36 +269,8 @@ func (s *Server) requireAuth(next http.Handler) http.Handler {
 			s.authReject(w, r, "/login")
 			return
 		}
-		if isUnsafeMethod(r.Method) && !sameOrigin(r) {
-			http.Error(w, "cross-origin request blocked", http.StatusForbidden)
-			return
-		}
 		next.ServeHTTP(w, r)
 	})
-}
-
-func isUnsafeMethod(m string) bool {
-	switch m {
-	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
-		return true
-	}
-	return false
-}
-
-// sameOrigin allows the request when no Origin header is present (same-origin
-// navigations/forms often omit it) and, when present, requires its host to
-// match the request Host. Combined with the SameSite=Strict cookie this blocks
-// cross-site state changes.
-func sameOrigin(r *http.Request) bool {
-	o := r.Header.Get("Origin")
-	if o == "" {
-		return true
-	}
-	u, err := url.Parse(o)
-	if err != nil {
-		return false
-	}
-	return strings.EqualFold(u.Host, r.Host)
 }
 
 // authReject sends the caller toward dest: an HX-Redirect for htmx, a 302 for
@@ -272,6 +310,13 @@ func (s *Server) clearSession(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// isTLS reports whether this connection is TLS. X-Forwarded-Proto is not
+// trusted: no proxy setup is supported, and any client could send it.
 func isTLS(r *http.Request) bool {
-	return r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+	return r.TLS != nil
 }
+
+// PasswordConfigured reports whether an admin password is configured (from the
+// environment or auth.json). main uses it to refuse starting with the removed
+// AUTH_DISABLED set and an open /setup.
+func (s *Server) PasswordConfigured() bool { return s.auth.isConfigured() }

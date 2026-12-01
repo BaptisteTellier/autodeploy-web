@@ -84,6 +84,11 @@ func NewWorkstation(cfg WorkstationConfig) (*Workstation, error) {
 	if cfg.VNet == "" {
 		return nil, fmt.Errorf("workstation: VNet is required")
 	}
+	// VNet is written raw into the .vmx, which is sent inside a PowerShell
+	// here-string: only the standard vmnetN names are accepted.
+	if !vnetRe.MatchString(cfg.VNet) {
+		return nil, fmt.Errorf("workstation: VNet %q must look like vmnet0, vmnet8, …", cfg.VNet)
+	}
 
 	return &Workstation{
 		cfg:      cfg,
@@ -193,6 +198,7 @@ func (w *Workstation) UploadISO(ctx context.Context, localPath string, progress 
 
 	name := filepath.Base(localPath)
 	destPath := w.cfg.ISODir + `\` + name
+	partialPath := partialName(destPath)
 
 	f, err := os.Open(localPath)
 	if err != nil {
@@ -220,23 +226,9 @@ func (w *Workstation) UploadISO(ctx context.Context, localPath string, progress 
 			chunk := buf[:n]
 			b64 := base64.StdEncoding.EncodeToString(chunk)
 
-			var script string
-			if first {
-				script = fmt.Sprintf(`
-$bytes = [Convert]::FromBase64String('%s')
-$dest  = '%s'
-$dir   = Split-Path $dest
-if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
-[IO.File]::WriteAllBytes($dest, $bytes)
-`, psLit(b64), psLit(destPath))
-				first = false
-			} else {
-				script = fmt.Sprintf(`
-$bytes = [Convert]::FromBase64String('%s')
-$fs = [IO.File]::Open('%s', [IO.FileMode]::Append, [IO.FileAccess]::Write, [IO.FileShare]::None)
-try { $fs.Write($bytes, 0, $bytes.Length) } finally { $fs.Close() }
-`, psLit(b64), psLit(destPath))
-			}
+			// Chunks go to "<name>.partial"; the first one creates or truncates it.
+			script := uploadChunkScript(partialPath, first, b64)
+			first = false
 
 			if _, err := w.runPS(ctx, script); err != nil {
 				return "", fmt.Errorf("workstation: UploadISO: write chunk at offset %d: %w", done, err)
@@ -254,6 +246,16 @@ try { $fs.Write($bytes, 0, $bytes.Length) } finally { $fs.Close() }
 			}
 			return "", fmt.Errorf("workstation: UploadISO: read %q: %w", localPath, readErr)
 		}
+	}
+
+	// An empty file never sent a chunk: create the partial so the move works.
+	if first {
+		if _, err := w.runPS(ctx, uploadChunkScript(partialPath, true, "")); err != nil {
+			return "", fmt.Errorf("workstation: UploadISO: create %q: %w", partialPath, err)
+		}
+	}
+	if _, err := w.runPS(ctx, finalizeUploadScript(partialPath, destPath)); err != nil {
+		return "", fmt.Errorf("workstation: UploadISO: finalize %q: %w", destPath, err)
 	}
 
 	if progress != nil {
@@ -571,6 +573,10 @@ func (w *Workstation) Status(ctx context.Context, vm VMRef) (PowerState, error) 
 
 // Destroy stops the VM (ignoring errors) then calls vmrun deleteVM. It also
 // best-effort removes the VM directory via Remove-Item.
+//
+// The folder that holds the .vmx must resolve strictly under VMBaseDir (and
+// not be a reparse point) BEFORE vmrun deleteVM runs; otherwise nothing is
+// deleted and Destroy returns an error (see workstationDestroyScript).
 func (w *Workstation) Destroy(ctx context.Context, vm VMRef) error {
 	// Stop (ignore error — VM may already be off).
 	stopScript := fmt.Sprintf(`
@@ -578,15 +584,8 @@ func (w *Workstation) Destroy(ctx context.Context, vm VMRef) error {
 `, psLit(w.vmRun()), psLit(vm.ID))
 	_, _ = w.runPS(ctx, stopScript)
 
-	// Delete the VM via vmrun.
-	vmDir := vmxDir(vm.ID)
-	script := fmt.Sprintf(`
-$ErrorActionPreference = 'Stop'
-& '%s' -T ws deleteVM '%s'
-if (Test-Path '%s') {
-    Remove-Item -Path '%s' -Recurse -Force -ErrorAction SilentlyContinue
-}
-`, psLit(w.vmRun()), psLit(vm.ID), psLit(vmDir), psLit(vmDir))
+	// Delete the VM via vmrun, after the containment check.
+	script := workstationDestroyScript(w.vmRun(), vm.ID, w.cfg.VMBaseDir)
 	if _, err := w.runPS(ctx, script); err != nil {
 		return fmt.Errorf("workstation: Destroy VM %s: %w", vm.ID, err)
 	}
@@ -598,6 +597,9 @@ if (Test-Path '%s') {
 
 	return nil
 }
+
+// vnetRe is the accepted form of WorkstationConfig.VNet.
+var vnetRe = regexp.MustCompile(`^vmnet\d+$`)
 
 // vmxDir returns the directory containing the .vmx file.
 func vmxDir(vmxPath string) string {

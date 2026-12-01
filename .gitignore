@@ -42,3 +42,21 @@ task.md
 # Mobile responsive review (Sept 2026): measured findings + phased plan,
 # parked until the responsive work is actually scheduled.
 docs/design/
+
+# EGM documentation and security-review artefacts (local only, never commit).
+# EGM.md contracts, drift reports, brainstorm/design drafts, EGM review reports,
+# the security design doc and the vulnerability-scan output.
+EGM.md
+*_DRIFT_REPORT.md
+concepts_brief.md
+design_draft.md
+docs/designs/
+zoom_out_report.md
+comprehension_report.md
+critic_report.md
+intermediate_zoom_out_report.md
+implementation_readiness_report.md
+goldfish_review_report.md
+consolidated_review_report.md
+run-1/
+run-*/

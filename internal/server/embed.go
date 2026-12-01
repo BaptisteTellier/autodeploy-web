@@ -17,6 +17,25 @@ var viewsFS embed.FS
 //go:embed all:static
 var staticFS embed.FS
 
+// noMarkdownNoDirFS hides Markdown files (such as the local EGM.md contract)
+// and directory listings from the public /static/ file server.
+type noMarkdownNoDirFS struct{ fsys fs.FS }
+
+func (f noMarkdownNoDirFS) Open(name string) (fs.File, error) {
+	if strings.HasSuffix(strings.ToLower(name), ".md") {
+		return nil, fs.ErrNotExist
+	}
+	file, err := f.fsys.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	if st, serr := file.Stat(); serr == nil && st.IsDir() {
+		_ = file.Close()
+		return nil, fs.ErrNotExist
+	}
+	return file, nil
+}
+
 // baseFuncMap holds the language-independent template helpers. Per-language
 // translation funcs (t, tjs) are layered on top by funcMapForLang.
 var baseFuncMap = template.FuncMap{

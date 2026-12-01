@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/BaptisteTellier/autodeploy-web/internal/config"
 	"github.com/BaptisteTellier/autodeploy-web/internal/deploy"
+	"github.com/BaptisteTellier/autodeploy-web/internal/job"
 )
 
 // --- Index --------------------------------------------------------------
@@ -28,9 +30,10 @@ func (s *Server) handleNewJob(w http.ResponseWriter, r *http.Request) {
 	// dropdown without a full reload (HTMX swap).
 	presetName := r.URL.Query().Get("preset")
 	cfg := config.Defaults()
+	loaded := false
 	if presetName != "" {
-		if loaded, err := s.deps.Store.Load(presetName); err == nil {
-			cfg = loaded
+		if c, err := s.deps.Store.Load(presetName); err == nil {
+			cfg, loaded = c, true
 		}
 	}
 
@@ -42,8 +45,13 @@ func (s *Server) handleNewJob(w http.ResponseWriter, r *http.Request) {
 	if importID := r.URL.Query().Get("import"); importID != "" {
 		importID = filepath.Base(importID) // prevent path traversal via the query param
 		if imported, ok := s.importJobConfig(importID); ok {
-			cfg = imported
+			cfg, loaded = imported, true
 		}
+	}
+	// A new form never shows the public example secrets of Defaults(): it gets
+	// fresh random values instead (NV-11).
+	if !loaded {
+		config.FreshSecrets().Apply(&cfg)
 	}
 
 	presets, _ := s.deps.Store.List()
@@ -62,26 +70,20 @@ func (s *Server) handleNewJob(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, "views/form.html", data)
 }
 
-// importJobConfig loads a job's config for the "Import into new job" feature.
-// It prefers the output snapshot (output/<id>/job-config.json) and falls back
-// to the in-memory job's persisted config file, so import keeps working even
-// when the output folder was deleted.
+// importJobConfig loads a job's config for the "Import into new job" feature
+// from its output snapshot (output/<id>/job-config.json). The per-job pwsh
+// input under configs/.jobs is deleted once the build finishes, so it is no
+// longer a fallback.
 func (s *Server) importJobConfig(id string) (config.Config, bool) {
-	paths := []string{filepath.Join(s.deps.DataDir, "output", id, jobConfigName)}
-	if j, ok := s.deps.JobManager.Get(id); ok && j.ConfigPath != "" {
-		paths = append(paths, j.ConfigPath)
+	raw, err := os.ReadFile(filepath.Join(s.deps.DataDir, "output", id, jobConfigName))
+	if err != nil {
+		return config.Config{}, false
 	}
-	for _, p := range paths {
-		raw, err := os.ReadFile(p)
-		if err != nil {
-			continue
-		}
-		var c config.Config
-		if json.Unmarshal(raw, &c) == nil {
-			return c, true
-		}
+	var c config.Config
+	if json.Unmarshal(raw, &c) != nil {
+		return config.Config{}, false
 	}
-	return config.Config{}, false
+	return c, true
 }
 
 // --- Jobs ---------------------------------------------------------------
@@ -96,8 +98,7 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "form parsing: "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	if errs := config.Validate(cfg); len(errs) > 0 {
-		// Re-render the form with errors.
+	rerender := func(extra map[string]any) {
 		data := map[string]any{
 			"Config":          cfg,
 			"Presets":         presetListOrEmpty(s.deps.Store),
@@ -107,10 +108,20 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 			"SourceISOs":      listDir(filepath.Join(s.deps.DataDir, "iso"), []string{".iso"}),
 			"LicenseFiles":    listDir(filepath.Join(s.deps.DataDir, "license"), []string{".lic"}),
 			"Jobs":            s.deps.JobManager.List(),
-			"Errors":          errs,
+		}
+		for k, v := range extra {
+			data[k] = v
 		}
 		w.WriteHeader(http.StatusUnprocessableEntity)
 		s.render(w, r, "views/form.html", data)
+	}
+	if errs := config.Validate(cfg); len(errs) > 0 {
+		rerender(map[string]any{"Errors": errs})
+		return
+	}
+	// Publicly known example secrets need an explicit confirmation (NV-11).
+	if pub := config.PublicValues(cfg); len(pub) > 0 && r.FormValue("confirm_public") != "1" {
+		rerender(map[string]any{"PublicFields": pub})
 		return
 	}
 
@@ -160,6 +171,10 @@ func (s *Server) handleJobDownload(w http.ResponseWriter, r *http.Request) {
 	// Output ISO is now in /data/output/{jobID}/{filename}.
 	// Base the filename — OutputISO originates from user form input.
 	out := filepath.Base(j.OutputISO)
+	if !isServableOutput(out) {
+		http.NotFound(w, r)
+		return
+	}
 	path := filepath.Join(s.deps.DataDir, "output", j.ID, out)
 	serveFileDownload(w, r, path, out)
 }
@@ -348,12 +363,12 @@ func (s *Server) handleAdminUpdatePS1(w http.ResponseWriter, r *http.Request) {
 	}
 
 	dir := filepath.Join(s.deps.DataDir, "autodeploy")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, translate(lang, "admin.err_mkdir")+err.Error())
 		return
 	}
 	dst := filepath.Join(dir, "autodeploy.ps1")
-	f, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	f, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, translate(lang, "admin.err_create")+err.Error())
 		return
@@ -392,12 +407,12 @@ func (s *Server) handleAdminUploadPS1(w http.ResponseWriter, r *http.Request) {
 	}
 
 	dir := filepath.Join(s.deps.DataDir, "autodeploy")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, translate(lang, "admin.err_mkdir")+err.Error())
 		return
 	}
 	dst := filepath.Join(dir, "autodeploy.ps1")
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, translate(lang, "admin.err_create")+err.Error())
 		return
@@ -564,7 +579,7 @@ func (s *Server) handleMediaOutput(w http.ResponseWriter, r *http.Request) {
 		allFiles := listDirInfo(filepath.Join(dir, e.Name()), nil)
 		var filtered []MediaFile
 		for _, f := range allFiles {
-			if f.Name != jobConfigName {
+			if isServableOutput(f.Name) {
 				filtered = append(filtered, f)
 			}
 		}
@@ -626,7 +641,7 @@ func (s *Server) handleMediaOutputJob(w http.ResponseWriter, r *http.Request) {
 	allFiles := listDirInfo(dir, nil)
 	var files []MediaFile
 	for _, f := range allFiles {
-		if f.Name != jobConfigName {
+		if isServableOutput(f.Name) {
 			files = append(files, f)
 		}
 	}
@@ -642,7 +657,7 @@ func (s *Server) handleOutputJobContent(w http.ResponseWriter, r *http.Request) 
 	name := filepath.Base(r.PathValue("name"))
 	// The config snapshot holds plaintext credentials; it is hidden from the
 	// output listing and must not be retrievable by direct URL either.
-	if name == jobConfigName {
+	if !isServableOutput(name) {
 		http.NotFound(w, r)
 		return
 	}
@@ -654,20 +669,20 @@ func (s *Server) handleOutputJobDownload(w http.ResponseWriter, r *http.Request)
 	name := filepath.Base(r.PathValue("name"))
 	// The config snapshot holds plaintext credentials; hidden from the listing
 	// and not downloadable by direct URL.
-	if name == jobConfigName {
+	if !isServableOutput(name) {
 		http.NotFound(w, r)
 		return
 	}
 	serveFileDownload(w, r, filepath.Join(s.deps.DataDir, "output", jobID, name), name)
 }
 
-// handleKickstart serves a deployment's kickstart .cfg over an UNAUTHENTICATED,
-// capability-style URL (GET /ks/{jobid}/{name}). A netbooting appliance
-// (anaconda/GRUB inst.ks=…) cannot present a session cookie, so remote-kickstart
-// requires the .cfg to be fetchable without auth. Access control is the
-// unguessable output UUID in the path; only *.cfg files are served (never the
-// job-config snapshot or any other artefact), and this route is the sole
-// exception on the auth allow-list (see authPublic).
+// handleKickstart serves a deployment's kickstart .cfg over an UNAUTHENTICATED
+// URL (GET /ks/{jobid}/{name}). A netbooting appliance (anaconda/GRUB
+// inst.ks=...) cannot present a session cookie. The file holds clear-text
+// secrets, so it is served only inside a window: while a remote-kickstart
+// deployment that uses this job is pending or running, for ksGrace after it
+// succeeds, or after an admin opened it by hand (see kswindow.go). Only *.cfg
+// files are served, never the job-config snapshot.
 func (s *Server) handleKickstart(w http.ResponseWriter, r *http.Request) {
 	jobID := filepath.Base(r.PathValue("jobid"))
 	name := filepath.Base(r.PathValue("name"))
@@ -675,6 +690,12 @@ func (s *Server) handleKickstart(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if !s.ksAllowed(jobID, time.Now()) {
+		log.Printf("ks refused %s/%s (no open window)", jobID, name)
+		http.NotFound(w, r)
+		return
+	}
+	log.Printf("ks served %s/%s", jobID, name)
 	b, err := os.ReadFile(filepath.Join(s.deps.DataDir, "output", jobID, name))
 	if err != nil {
 		http.NotFound(w, r)
@@ -686,6 +707,35 @@ func (s *Server) handleKickstart(w http.ResponseWriter, r *http.Request) {
 }
 
 // --- Shared helpers -----------------------------------------------------
+
+// isServableOutput reports whether a build output file may be listed, viewed or
+// downloaded: never the job-config.json snapshot (it holds clear-text secrets),
+// and only the artefact types a build produces (.iso, .cfg, .log).
+func isServableOutput(name string) bool {
+	if name == jobConfigName {
+		return false
+	}
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".iso", ".cfg", ".log":
+		return true
+	}
+	return false
+}
+
+// handleJobCancel cancels a pending or running build.
+func (s *Server) handleJobCancel(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	switch err := s.deps.JobManager.Cancel(id); {
+	case errors.Is(err, job.ErrNotFound):
+		http.NotFound(w, r)
+	case errors.Is(err, job.ErrFinished):
+		http.Error(w, "job already finished", http.StatusConflict)
+	case err != nil:
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+	default:
+		http.Redirect(w, r, "/jobs/"+id, http.StatusSeeOther)
+	}
+}
 
 // serveTextContent reads up to 1 MB of a text file and sends it as plain text.
 func serveTextContent(w http.ResponseWriter, path string) {
@@ -745,12 +795,12 @@ func (s *Server) handleUploadLicense(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dir := filepath.Join(s.deps.DataDir, "license")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		http.Error(w, "mkdir: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
 	dst := filepath.Join(dir, name)
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		http.Error(w, "create: "+err.Error(), http.StatusInternalServerError)
 		return
@@ -786,7 +836,7 @@ func (s *Server) handleUploadWorkspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dst := filepath.Join(s.deps.DataDir, "iso", name)
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		http.Error(w, "create: "+err.Error(), http.StatusInternalServerError)
 		return
@@ -846,9 +896,20 @@ func (s *Server) handleRenameMediaFile(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	newName := filepath.Base(strings.TrimSpace(r.FormValue("new_name")))
-	if newName == "" || newName == "." {
+	raw := strings.TrimSpace(r.FormValue("new_name"))
+	newName := filepath.Base(raw)
+	if newName == "" || newName == "." || strings.Contains(raw, "..") {
 		http.Error(w, "invalid new name", http.StatusBadRequest)
+		return
+	}
+	// Renaming must not change the extension (the upload filters only accept
+	// .iso and .lic), nor overwrite an existing file.
+	if !strings.EqualFold(filepath.Ext(newName), filepath.Ext(oldName)) {
+		http.Error(w, "the file extension cannot be changed", http.StatusBadRequest)
+		return
+	}
+	if _, err := os.Stat(filepath.Join(dir, newName)); err == nil {
+		http.Error(w, "a file with that name already exists", http.StatusConflict)
 		return
 	}
 	if err := os.Rename(filepath.Join(dir, oldName), filepath.Join(dir, newName)); err != nil {
@@ -983,7 +1044,6 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, name string, dat
 		m["Commit"] = s.deps.Commit
 		m["BuildDate"] = s.deps.BuildDate
 		m["Lang"] = lang
-		m["AuthEnabled"] = s.auth != nil && s.auth.enabled
 		m["Path"] = r.URL.Path
 		m["PathRoot"] = "/" + strings.SplitN(strings.TrimPrefix(r.URL.Path, "/"), "/", 2)[0]
 		p := r.URL.Path

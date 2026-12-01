@@ -249,37 +249,75 @@ async function deployDeleteTemplate() {
 
 // --- Generators ----------------------------------------------------------
 
-// Veeam password: 16 chars, ensures at least 1 of each class and no 4-in-a-row
-// of the same class.
+// Veeam password: 20 chars drawn with crypto.getRandomValues, redrawn until it
+// has all four classes and no more than 3 characters of the same class in a
+// row (the same rules as the server's checkVeeamPassword).
 function genCompliantPassword() {
   const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
   const lower = 'abcdefghijkmnpqrstuvwxyz';
   const digit = '23456789';
   const symbol = '!@#$%^&*()-_=+';
-  const classes = [upper, lower, digit, symbol];
+  const all = upper + lower + digit + symbol;
+  const classOf = ch => upper.includes(ch) ? 0 : lower.includes(ch) ? 1 : digit.includes(ch) ? 2 : 3;
 
-  function pick(s) { return s[Math.floor(crypto.getRandomValues(new Uint32Array(1))[0] / 0xffffffff * s.length)]; }
-
-  // Build a 16-char password rotating classes to avoid 4-of-a-kind.
-  let out = '';
-  let lastClass = -1, run = 0;
-  while (out.length < 16) {
-    let c = Math.floor(Math.random() * 4);
-    if (c === lastClass) { run++; } else { run = 1; lastClass = c; }
-    if (run > 3) {
-      c = (c + 1) % 4;
-      run = 1;
-      lastClass = c;
-    }
-    out += pick(classes[c]);
+  function draw(n) {
+    const buf = crypto.getRandomValues(new Uint32Array(n));
+    let s = '';
+    for (let i = 0; i < n; i++) s += all[buf[i] % all.length];
+    return s;
   }
-  // Ensure all classes present (statistical safety net).
-  if (!/[A-Z]/.test(out)) out = out.slice(0, -1) + pick(upper);
-  if (!/[a-z]/.test(out)) out = out.slice(0, -1) + pick(lower);
-  if (!/[0-9]/.test(out)) out = out.slice(0, -1) + pick(digit);
-  if (!/[^A-Za-z0-9]/.test(out)) out = out.slice(0, -1) + pick(symbol);
-  return out;
+  function ok(p) {
+    const seen = [false, false, false, false];
+    let last = -1, run = 0;
+    for (const ch of p) {
+      const c = classOf(ch);
+      seen[c] = true;
+      run = (c === last) ? run + 1 : 1;
+      last = c;
+      if (run > 3) return false;
+    }
+    return seen.every(Boolean);
+  }
+  for (;;) {
+    const p = draw(20);
+    if (ok(p)) return p;
+  }
 }
+
+// Secret inputs (data-secret) are masked: add a show/hide toggle after each,
+// and reveal a value as soon as a generator button fills it, so the admin can
+// note it before saving.
+function setupSecretInputs(root) {
+  (root || document).querySelectorAll('input[data-secret]').forEach(el => {
+    if (el.dataset.secretReady) return;
+    el.dataset.secretReady = '1';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'ad-gen';
+    btn.title = 'Show / hide';
+    btn.innerHTML = '<span class="mi">visibility</span>';
+    btn.addEventListener('click', () => {
+      const show = el.type === 'password';
+      el.type = show ? 'text' : 'password';
+      btn.innerHTML = '<span class="mi">' + (show ? 'visibility_off' : 'visibility') + '</span>';
+    });
+    // Appended at the end of the row so existing generator buttons that use
+    // previousElementSibling still reach the input.
+    el.parentElement.appendChild(btn);
+  });
+}
+document.addEventListener('DOMContentLoaded', () => setupSecretInputs());
+document.addEventListener('htmx:afterSwap', e => setupSecretInputs(e.target));
+document.addEventListener('click', e => {
+  const gen = e.target.closest && e.target.closest('.ad-gen');
+  if (!gen) return;
+  // Generator buttons sit right after their input (or after its toggle).
+  let prev = gen.previousElementSibling;
+  while (prev && prev.tagName !== 'INPUT') prev = prev.previousElementSibling;
+  if (prev && prev.dataset && prev.dataset.secret !== undefined && gen.title !== 'Show / hide') {
+    setTimeout(() => { prev.type = 'text'; }, 0);
+  }
+}, true);
 
 // Base32 secret inputs (MFA keys). RFC 4648 uses A-Z and 2-7 only: 0, 1, 8 and 9
 // are NOT in the alphabet, and they are exactly the characters people type by

@@ -47,6 +47,10 @@ func main() {
 	if err := config.EnsureDataLayout(dataDir); err != nil {
 		log.Fatalf("data layout: %v", err)
 	}
+	// Tighten modes of files written before 0600/0700 became the default.
+	if changed, failed := config.TightenModes(dataDir); changed > 0 || failed > 0 {
+		log.Printf("data dir permissions: %d tightened, %d could not be changed", changed, failed)
+	}
 
 	settingsPath := filepath.Join(dataDir, "settings.json")
 	settings := config.LoadSettings(settingsPath)
@@ -55,7 +59,7 @@ func main() {
 	// recreate the empty work directory so it's ready for new jobs.
 	workDir := filepath.Join(dataDir, "work")
 	_ = os.RemoveAll(workDir)
-	_ = os.MkdirAll(workDir, 0o755)
+	_ = os.MkdirAll(workDir, 0o700)
 
 	store := config.NewStore(dataDir + "/configs")
 
@@ -85,7 +89,13 @@ func main() {
 	deployPresets := deploy.NewPresetStore(filepath.Join(dataDir, "deploy-presets"))
 	craftPresets := craftapi.NewPresetStore(filepath.Join(dataDir, "craft-presets"))
 
-	srv := server.New(server.Deps{
+	// ADMIN_PASSWORD longer than bcrypt's 72-byte limit would be dropped and leave
+	// /setup open: refuse to start instead.
+	if err := server.ValidateEnvPassword(os.Getenv("ADMIN_PASSWORD")); err != nil {
+		log.Fatalf("auth: %v", err)
+	}
+
+	srv, err := server.New(server.Deps{
 		Version:       version,
 		Commit:        shortCommit(),
 		BuildDate:     date,
@@ -98,15 +108,28 @@ func main() {
 		DeployPresets: deployPresets,
 		CraftPresets:  craftPresets,
 
-		AuthDisabled:      envBool("AUTH_DISABLED", false),
 		AdminPasswordHash: os.Getenv("ADMIN_PASSWORD_HASH"),
 		AdminPassword:     os.Getenv("ADMIN_PASSWORD"),
 	})
+	if err != nil {
+		log.Fatalf("auth: %v", err)
+	}
+
+	// AUTH_DISABLED was removed: the login is always on. Refuse to start when it
+	// is still set and no password exists, because /setup would then be open to
+	// the first LAN visitor.
+	if envBool("AUTH_DISABLED", false) {
+		log.Printf("WARNING: AUTH_DISABLED is no longer supported and is ignored; the admin login is always required")
+		if !srv.PasswordConfigured() {
+			log.Fatalf("auth: AUTH_DISABLED is set but no admin password is configured; set ADMIN_PASSWORD (or ADMIN_PASSWORD_HASH) or run /setup on a firewalled port first")
+		}
+	}
 
 	httpSrv := &http.Server{
 		Addr:              addr,
 		Handler:           srv.Routes(),
 		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
 	}
 
 	go func() {

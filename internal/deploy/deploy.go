@@ -12,17 +12,30 @@ package deploy
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
+	"net"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/BaptisteTellier/autodeploy-web/internal/hypervisor"
+	"github.com/BaptisteTellier/autodeploy-web/internal/logbus"
 	"github.com/google/uuid"
 )
+
+// ErrRemoved is returned for operations that need live VMs (wiring retry,
+// console, target lookup) on a deployment whose VMs were removed.
+var ErrRemoved = errors.New("deploy: deployment was removed")
+
+// PreflightPorts are probed on every static node IP before any VM is created
+// (VBR REST, web UI, SSH, Veeam installer service).
+var PreflightPorts = []int{9419, 443, 22, 6160}
 
 // State is the coarse lifecycle of a deployment.
 type State string
@@ -52,6 +65,9 @@ type NodeDeploy struct {
 	Gateway     string // static default gateway (set only when IP is static; "" for DHCP)
 	Netmask     string // static subnet mask, dotted-decimal (set only when IP is static)
 	PairingCode string // appliance pairing/handshake code (default "000000")
+	// DHCP marks a node whose IP comes from DHCP (IP is then only known after
+	// GetVMIP). In memory only: Spec is never persisted.
+	DHCP bool
 
 	// Remote kickstart (both set => kickstart mode for this node):
 	KSUrl       string // kickstart URL (…/media/output/<job>/<file>.cfg/content)
@@ -172,6 +188,10 @@ type Spec struct {
 
 	// RetriedFrom is the source deployment id when this spec is a retry.
 	RetriedFrom string
+
+	// SkipIPCheck disables the static-IP "in use" pre-flight (intentional
+	// IP reuse). The pre-flight never runs on retries.
+	SkipIPCheck bool
 }
 
 // DefaultWireTimeout caps the wiring step so it never waits forever.
@@ -191,8 +211,7 @@ type Deployment struct {
 	Error      string       `json:"error,omitempty"`
 
 	mu          sync.Mutex
-	lines       []string
-	subs        []chan string
+	log         *logbus.Bus[string] // replayable log + live fan-out (emit: live only)
 	done        chan struct{}
 	hv          hypervisor.Hypervisor // retained so Remove can destroy the created VMs
 	spec        Spec                  // retained so a removed deployment can be retried
@@ -245,82 +264,29 @@ func (d *Deployment) Done() <-chan struct{} { return d.done }
 // so every viewer always sees the same wall-clock prefix regardless of when
 // they (re)connect. Structured sentinel events (progress, node-status) travel
 // through emit, never through AppendLine, so they are never timestamped.
+// Sends happen under the bus lock (non-blocking), so a send can never race
+// a subscriber's channel being closed.
 func (d *Deployment) AppendLine(line string) {
-	line = time.Now().Format("15:04:05") + " " + line
-	d.mu.Lock()
-	if len(d.lines) >= maxBufferedLines {
-		d.lines = d.lines[1:]
-	}
-	d.lines = append(d.lines, line)
-	subs := append([]chan string(nil), d.subs...)
-	d.mu.Unlock()
-	for _, ch := range subs {
-		select {
-		case ch <- line:
-		default:
-		}
-	}
+	d.log.Publish(time.Now().Format("15:04:05") + " " + line)
 }
 
 // emit fans a line out to live subscribers WITHOUT buffering it. Used for
 // ephemeral progress events: they drive the live upload bar but must not enter
 // the replayable log (otherwise the static render on page reload dumps the raw
 // sentinel lines into the log view).
-func (d *Deployment) emit(line string) {
-	d.mu.Lock()
-	subs := append([]chan string(nil), d.subs...)
-	d.mu.Unlock()
-	for _, ch := range subs {
-		select {
-		case ch <- line:
-		default:
-		}
-	}
-}
+func (d *Deployment) emit(line string) { d.log.Emit(line) }
 
 // Snapshot returns a copy of the buffered log lines.
-func (d *Deployment) Snapshot() []string {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	out := make([]string, len(d.lines))
-	copy(out, d.lines)
-	return out
-}
+func (d *Deployment) Snapshot() []string { return d.log.Snapshot() }
 
 // Subscribe registers a live line channel and returns the buffered history plus
-// a cancel func. The channel is closed when the deployment finishes.
-func (d *Deployment) Subscribe(buf int) (history []string, ch chan string, cancel func()) {
-	if buf <= 0 {
-		buf = 64
-	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	c := make(chan string, buf)
-	d.subs = append(d.subs, c)
-	hist := make([]string, len(d.lines))
-	copy(hist, d.lines)
-	cancel = func() {
-		d.mu.Lock()
-		defer d.mu.Unlock()
-		for i, x := range d.subs {
-			if x == c {
-				d.subs = append(d.subs[:i], d.subs[i+1:]...)
-				close(c)
-				return
-			}
-		}
-	}
-	return hist, c, cancel
+// a cancel func. The channel is closed when the deployment finishes; after
+// that, Subscribe returns the history and an already-closed channel.
+func (d *Deployment) Subscribe(buf int) (history []string, ch <-chan string, cancel func()) {
+	return d.log.Subscribe(buf)
 }
 
-func (d *Deployment) closeSubs() {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	for _, c := range d.subs {
-		close(c)
-	}
-	d.subs = nil
-}
+func (d *Deployment) closeSubs() { d.log.Close() }
 
 func (d *Deployment) setState(s State) {
 	d.mu.Lock()
@@ -376,6 +342,9 @@ func humanGiB(b int64) string {
 
 // Manager owns the in-memory deployment registry.
 type Manager struct {
+	// dial opens the TCP probes of the static-IP pre-flight (tests stub it).
+	dial func(ctx context.Context, network, addr string) (net.Conn, error)
+
 	mu            sync.RWMutex
 	deployments   map[string]*Deployment
 	wg            sync.WaitGroup
@@ -387,6 +356,7 @@ type Manager struct {
 // NewManager returns a deployment manager. store may be nil (disables persistence).
 func NewManager(store *Store) *Manager {
 	m := &Manager{
+		dial:        (&net.Dialer{Timeout: 2 * time.Second}).DialContext,
 		deployments: make(map[string]*Deployment),
 		stopCh:      make(chan struct{}),
 		store:       store,
@@ -475,6 +445,8 @@ func (m *Manager) loadFromStore() {
 		// Reconstruct an inert Deployment: done channel pre-closed, hv nil, spec zero.
 		done := make(chan struct{})
 		close(done)
+		bus := logbus.New(maxBufferedLines, p.Lines)
+		bus.Close()
 		d := &Deployment{
 			ID:          p.View.ID,
 			Kind:        p.View.Kind,
@@ -486,7 +458,7 @@ func (m *Manager) loadFromStore() {
 			done:        done,
 			form:        p.View.Form,
 			retriedFrom: p.View.RetriedFrom,
-			lines:       p.Lines,
+			log:         bus,
 		}
 		m.deployments[d.ID] = d
 	}
@@ -531,14 +503,21 @@ func (m *Manager) Start(spec Spec) (*Deployment, error) {
 		}
 	}
 
+	// d.spec and the run goroutine get separate copies of the node list: the
+	// run writes Ref/IP into its own copy and mirrors them into d.spec under
+	// d.mu, so a concurrent Retry/RetryWire never shares a backing array.
+	stored := spec
+	stored.Nodes = cloneNodes(spec.Nodes)
+	spec.Nodes = cloneNodes(spec.Nodes)
 	d := &Deployment{
 		ID:          uuid.NewString(),
 		Kind:        spec.Label,
 		State:       StatePending,
 		CreatedAt:   time.Now(),
+		log:         logbus.New[string](maxBufferedLines, nil),
 		done:        make(chan struct{}),
 		hv:          spec.HV,
-		spec:        spec,
+		spec:        stored,
 		form:        spec.Form,
 		retriedFrom: spec.RetriedFrom,
 	}
@@ -591,6 +570,21 @@ func (m *Manager) run(d *Deployment, spec Spec) {
 		case <-ctx.Done():
 		}
 	}()
+
+	// Static-IP pre-flight: refuse to create VMs on addresses that already
+	// answer (or actively refuse) on the appliance ports. Skipped on retries
+	// (the previous VMs may still hold their IPs) and when the admin opted out.
+	if spec.RetriedFrom == "" && !spec.SkipIPCheck {
+		if inUse := preflightIPs(ctx, m.dial, spec.Nodes); len(inUse) > 0 {
+			msg := "IP in use: " + strings.Join(inUse, ", ")
+			d.AppendLine("PRE-FLIGHT FAILED: " + msg + " (tick \"Skip IP-in-use check\" to deploy anyway)")
+			d.mu.Lock()
+			d.Error = msg
+			d.mu.Unlock()
+			d.setState(StateFailed)
+			return
+		}
+	}
 
 	for i, node := range spec.Nodes {
 		ref, err := m.deployNode(ctx, d, i, node, spec)
@@ -783,7 +777,7 @@ func (m *Manager) deployNode(ctx context.Context, d *Deployment, i int, node Nod
 			return zero, ctx.Err()
 		case <-time.After(bootWait):
 		}
-		keys := BootCommandKeys(node.Role, node.KSUrl, ipKernelArg(node.IP, node.Gateway, node.Netmask, node.Name), node.SingleDisk)
+		keys := BootCommandKeys(node.Role, node.KSUrl, ipKernelArg(node.DHCP, node.IP, node.Gateway, node.Netmask, node.Name), node.SingleDisk)
 		if node.BootCommand != "" {
 			keys = BootCommandKeysFromText(node.BootCommand) // user-edited override
 		}
@@ -959,6 +953,17 @@ func (m *Manager) Remove(ctx context.Context, id string) (int, error) {
 		d.Nodes[i].Step = "removed"
 		d.Nodes[i].VMID = ""
 	}
+	// The VMs are gone: forget their refs, and the DHCP addresses they held,
+	// so nothing later talks to a recycled address.
+	for i := range d.spec.Nodes {
+		d.spec.Nodes[i].Ref = hypervisor.VMRef{}
+		if d.spec.Nodes[i].DHCP {
+			d.spec.Nodes[i].IP = ""
+			if i < len(d.Nodes) {
+				d.Nodes[i].IP = ""
+			}
+		}
+	}
 	d.mu.Unlock()
 	d.AppendLine(fmt.Sprintf("Removed deployment: destroyed %d VM(s).", removed))
 	m.persist(d) // state=removed
@@ -980,9 +985,18 @@ func (m *Manager) Retry(id string) (*Deployment, error) {
 	}
 	d.mu.Lock()
 	spec := d.spec
+	spec.Nodes = cloneNodes(d.spec.Nodes)
 	d.mu.Unlock()
 	if spec.HV == nil || len(spec.Nodes) == 0 {
 		return nil, fmt.Errorf("deploy: deployment %q cannot be retried (no stored spec)", id)
+	}
+	// A retry creates new VMs: drop the old refs and any DHCP address the old
+	// VMs held, so the new run resolves fresh ones and types ip=dhcp.
+	for i := range spec.Nodes {
+		spec.Nodes[i].Ref = hypervisor.VMRef{}
+		if spec.Nodes[i].DHCP {
+			spec.Nodes[i].IP = ""
+		}
 	}
 	spec.RetriedFrom = id
 	return m.Start(spec)
@@ -1001,7 +1015,12 @@ func (m *Manager) RetryWire(id string, wireTimeout time.Duration) (*Deployment, 
 		orig.mu.Unlock()
 		return nil, fmt.Errorf("deploy: deployment %q is still running", id)
 	}
+	if orig.State == StateRemoved {
+		orig.mu.Unlock()
+		return nil, ErrRemoved
+	}
 	spec := orig.spec
+	spec.Nodes = cloneNodes(orig.spec.Nodes)
 	orig.mu.Unlock()
 
 	if spec.Wirer == nil {
@@ -1034,12 +1053,15 @@ func (m *Manager) startWireOnly(spec Spec) (*Deployment, error) {
 		Kind:        spec.Label + " — wire retry",
 		State:       StatePending,
 		CreatedAt:   time.Now(),
+		log:         logbus.New[string](maxBufferedLines, nil),
 		done:        make(chan struct{}),
 		hv:          spec.HV,
-		spec:        spec,
 		form:        spec.Form,
 		retriedFrom: spec.RetriedFrom,
 	}
+	d.spec = spec
+	d.spec.Nodes = cloneNodes(spec.Nodes)
+	spec.Nodes = cloneNodes(spec.Nodes)
 	d.Nodes = make([]NodeStatus, len(spec.Nodes))
 	for i, n := range spec.Nodes {
 		// Carry the known IP (static address, or one resolved on a prior run) so a
@@ -1189,4 +1211,80 @@ func (m *Manager) Shutdown(ctx context.Context) {
 	case <-done:
 	case <-ctx.Done():
 	}
+}
+
+// cloneNodes returns a copy of nodes with its own backing array (the inner
+// slices are never mutated after construction, so a shallow copy suffices).
+func cloneNodes(nodes []NodeDeploy) []NodeDeploy {
+	if nodes == nil {
+		return nil
+	}
+	return append([]NodeDeploy(nil), nodes...)
+}
+
+// ProbePorts dials ip on each port and classifies the result: a successful
+// connection goes in accepted, an active refusal (RST, ECONNREFUSED) in
+// refused. Any other error (timeout, unreachable) counts as free. Ports are
+// probed in parallel; the result keeps the order of ports.
+func ProbePorts(ctx context.Context, dial func(context.Context, string, string) (net.Conn, error), ip string, ports []int) (accepted, refused []int) {
+	type res struct {
+		idx  int
+		kind int // 0 free, 1 accepted, 2 refused
+	}
+	ch := make(chan res, len(ports))
+	for i, p := range ports {
+		go func(i, p int) {
+			c, err := dial(ctx, "tcp", net.JoinHostPort(ip, strconv.Itoa(p)))
+			switch {
+			case err == nil:
+				_ = c.Close()
+				ch <- res{i, 1}
+			case errors.Is(err, syscall.ECONNREFUSED):
+				ch <- res{i, 2}
+			default:
+				ch <- res{i, 0}
+			}
+		}(i, p)
+	}
+	kinds := make([]int, len(ports))
+	for range ports {
+		r := <-ch
+		kinds[r.idx] = r.kind
+	}
+	for i, k := range kinds {
+		switch k {
+		case 1:
+			accepted = append(accepted, ports[i])
+		case 2:
+			refused = append(refused, ports[i])
+		}
+	}
+	return accepted, refused
+}
+
+// preflightIPs probes every static node (not DHCP, IP known) on
+// PreflightPorts and returns "ip:port" for each port that accepted or
+// actively refused the connection.
+func preflightIPs(ctx context.Context, dial func(context.Context, string, string) (net.Conn, error), nodes []NodeDeploy) []string {
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	var inUse []string
+	for _, n := range nodes {
+		if n.DHCP || n.IP == "" {
+			continue
+		}
+		wg.Add(1)
+		go func(ip string) {
+			defer wg.Done()
+			acc, ref := ProbePorts(ctx, dial, ip, PreflightPorts)
+			mu.Lock()
+			defer mu.Unlock()
+			for _, p := range append(acc, ref...) {
+				inUse = append(inUse, net.JoinHostPort(ip, strconv.Itoa(p)))
+			}
+		}(n.IP)
+	}
+	wg.Wait()
+	sort.Strings(inUse)
+	return inUse
 }

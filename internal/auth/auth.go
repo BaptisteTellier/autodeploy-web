@@ -87,34 +87,20 @@ func ValidSession(secret []byte, token string, now time.Time) bool {
 	return age >= -5*time.Minute && age <= SessionMaxAge
 }
 
-// CSRFToken derives a per-session CSRF token from the session token. It is
-// unguessable without the secret and stable for the life of the session, so it
-// can be embedded in pages and required (double-submit) on state-changing
-// requests. Returns "" for an empty session.
-func CSRFToken(secret []byte, session string) string {
-	if session == "" {
-		return ""
-	}
-	return mac(secret, "csrf|"+session)
-}
-
-// ValidCSRF constant-time compares a presented CSRF token against the one
-// derived from the request's session token.
-func ValidCSRF(secret []byte, session, token string) bool {
-	if session == "" || token == "" {
-		return false
-	}
-	want := CSRFToken(secret, session)
-	return subtle.ConstantTimeCompare([]byte(want), []byte(token)) == 1
-}
-
 // ErrWeakPassword is returned by ValidatePassword for passwords that are too short.
 var ErrWeakPassword = errors.New("password must be at least 8 characters")
 
-// ValidatePassword enforces a minimal strength policy for the admin password.
+// ErrPasswordTooLong is returned for passwords bcrypt cannot hash (over 72 bytes).
+var ErrPasswordTooLong = errors.New("password must be at most 72 bytes")
+
+// ValidatePassword enforces a minimal strength policy for the admin password,
+// and bcrypt's 72-byte input limit.
 func ValidatePassword(pw string) error {
 	if len(pw) < 8 {
 		return ErrWeakPassword
+	}
+	if len(pw) > 72 {
+		return ErrPasswordTooLong
 	}
 	return nil
 }

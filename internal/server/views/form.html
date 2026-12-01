@@ -3,6 +3,13 @@
 {{define "content"}}
 <div x-data="formApp()">
 
+{{if .PublicFields}}
+<div class="ad-card" style="border:1px solid #E5A100;background:#FFF8E5;padding:12px 14px;margin-bottom:14px;">
+  <div style="font-weight:700;margin-bottom:6px;">{{t "form.public_warning"}}</div>
+  <div class="mono" style="font-size:12px;margin-bottom:8px;">{{join ", " .PublicFields}}</div>
+  <label style="display:flex;gap:8px;align-items:center;font-size:13px;"><input type="checkbox" name="confirm_public" value="1" form="config-form"> {{t "form.confirm_public"}}</label>
+</div>
+{{end}}
 {{if .Errors}}
 <div class="ad-warn" style="margin-bottom:18px;">
   <span class="mi">error</span>
@@ -183,7 +190,7 @@
           <div style="margin-bottom:13px;">
             <span class="ad-flabel">{{t "form.password_mixed15"}}</span>
             <div style="display:flex;gap:7px;">
-              <input type="text" name="VeeamAdminPassword" x-model="cfg.VeeamAdminPassword" value="{{.Config.VeeamAdminPassword}}" class="ad-input mono" style="flex:1;min-width:0;">
+              <input type="password" data-secret autocomplete="new-password" spellcheck="false" name="VeeamAdminPassword" x-model="cfg.VeeamAdminPassword" value="{{.Config.VeeamAdminPassword}}" class="ad-input mono" style="flex:1;min-width:0;">
               <button type="button" class="ad-gen" title="{{t "form.generate"}}" @click="$el.previousElementSibling.value=genPassword();cfg.VeeamAdminPassword=$el.previousElementSibling.value"><span class="mi">casino</span></button>
             </div>
           </div>
@@ -191,7 +198,7 @@
           <div x-show="adminMfa">
             <span class="ad-flabel">{{t "form.mfa_secret_b32"}}</span>
             <div style="display:flex;gap:7px;">
-              <input type="text" name="VeeamAdminMfaSecretKey" data-base32 data-base32-msg="{{t "form.mfa_invalid_chars"}}" maxlength="32" autocapitalize="characters" autocomplete="off" spellcheck="false" value="{{.Config.VeeamAdminMfaSecretKey}}" class="ad-input mono" style="flex:1;min-width:0;text-transform:uppercase;">
+              <input type="password" data-secret autocomplete="new-password" spellcheck="false" name="VeeamAdminMfaSecretKey" data-base32 data-base32-msg="{{t "form.mfa_invalid_chars"}}" maxlength="32" autocapitalize="characters" value="{{.Config.VeeamAdminMfaSecretKey}}" class="ad-input mono" style="flex:1;min-width:0;text-transform:uppercase;">
               <button type="button" class="ad-gen" title="{{t "form.generate"}}" @click="$el.previousElementSibling.value=genBase32(16)"><span class="mi">casino</span></button>
             </div>
           </div>
@@ -206,21 +213,21 @@
             <div style="margin-bottom:13px;">
               <span class="ad-flabel">{{t "form.password_so"}}</span>
               <div style="display:flex;gap:7px;">
-                <input type="text" name="VeeamSoPassword" x-model="cfg.VeeamSoPassword" value="{{.Config.VeeamSoPassword}}" class="ad-input mono" style="flex:1;min-width:0;">
+                <input type="password" data-secret autocomplete="new-password" spellcheck="false" name="VeeamSoPassword" x-model="cfg.VeeamSoPassword" value="{{.Config.VeeamSoPassword}}" class="ad-input mono" style="flex:1;min-width:0;">
                 <button type="button" class="ad-gen" title="{{t "form.generate"}}" @click="$el.previousElementSibling.value=genPassword();cfg.VeeamSoPassword=$el.previousElementSibling.value"><span class="mi">casino</span></button>
               </div>
             </div>
             <div style="margin-bottom:13px;">
               <span class="ad-flabel" style="display:flex;align-items:center;gap:6px;">{{t "form.mfa_secret_b32_short"}} <span class="ad-req">{{t "form.required"}}</span></span>
               <div style="display:flex;gap:7px;">
-                <input type="text" name="VeeamSoMfaSecretKey" data-base32 data-base32-msg="{{t "form.mfa_invalid_chars"}}" maxlength="32" autocapitalize="characters" autocomplete="off" spellcheck="false" value="{{.Config.VeeamSoMfaSecretKey}}" :required="soEnabled" class="ad-input mono" style="flex:1;min-width:0;text-transform:uppercase;">
+                <input type="password" data-secret autocomplete="new-password" spellcheck="false" name="VeeamSoMfaSecretKey" data-base32 data-base32-msg="{{t "form.mfa_invalid_chars"}}" maxlength="32" autocapitalize="characters" value="{{.Config.VeeamSoMfaSecretKey}}" :required="soEnabled" class="ad-input mono" style="flex:1;min-width:0;text-transform:uppercase;">
                 <button type="button" class="ad-gen" title="{{t "form.generate"}}" @click="$el.previousElementSibling.value=genBase32(16)"><span class="mi">casino</span></button>
               </div>
             </div>
             <div>
               <span class="ad-flabel" style="display:flex;align-items:center;gap:6px;">{{t "form.recovery_token"}} <span class="ad-req">{{t "form.required"}}</span></span>
               <div style="display:flex;gap:7px;">
-                <input type="text" name="VeeamSoRecoveryToken" value="{{.Config.VeeamSoRecoveryToken}}" :required="soEnabled" class="ad-input mono" style="flex:1;min-width:0;">
+                <input type="password" data-secret autocomplete="new-password" spellcheck="false" name="VeeamSoRecoveryToken" value="{{.Config.VeeamSoRecoveryToken}}" :required="soEnabled" class="ad-input mono" style="flex:1;min-width:0;">
                 <button type="button" class="ad-gen" title="{{t "form.generate"}}" @click="$el.previousElementSibling.value=genGUID()"><span class="mi">casino</span></button>
               </div>
             </div>
@@ -288,7 +295,7 @@
           <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;">
             <label style="display:block;"><span class="ad-flabel">{{t "form.vcsp_url"}}</span><input type="url" name="VCSPUrl" value="{{.Config.VCSPUrl}}" class="ad-input mono"></label>
             <label style="display:block;"><span class="ad-flabel">{{t "form.vcsp_login"}}</span><input type="text" name="VCSPLogin" value="{{.Config.VCSPLogin}}" class="ad-input mono"></label>
-            <label style="display:block;"><span class="ad-flabel">{{t "form.vcsp_password"}}</span><input type="text" name="VCSPPassword" value="{{.Config.VCSPPassword}}" class="ad-input mono"></label>
+            <label style="display:block;"><span class="ad-flabel">{{t "form.vcsp_password"}}</span><input type="password" data-secret autocomplete="new-password" spellcheck="false" name="VCSPPassword" value="{{.Config.VCSPPassword}}" class="ad-input mono"></label>
           </div>
         </div>
         <!-- Restore (folded in) -->
@@ -297,7 +304,7 @@
           <label class="ad-checkrow" style="margin-bottom:10px;"><input type="checkbox" class="ad-check" name="RestoreConfig" x-model="restore" {{if .Config.RestoreConfig}}checked{{end}}> {{t "form.restore_enable"}}</label>
           <label style="display:block;max-width:28rem;">
             <span class="ad-flabel">{{t "form.so_config_password"}}</span>
-            <input type="text" name="ConfigPasswordSo" value="{{.Config.ConfigPasswordSo}}" class="ad-input mono">
+            <input type="password" data-secret autocomplete="new-password" spellcheck="false" name="ConfigPasswordSo" value="{{.Config.ConfigPasswordSo}}" class="ad-input mono">
           </label>
           <p style="font-size:11.5px;color:var(--faint);margin-top:8px;">{{t "form.restore_hint_pre"}} <code>unattended.xml</code>, <code>veeam_addsoconfpw.sh</code> {{t "form.restore_hint_and"}} <code>conftoresto.bco</code> {{t "form.restore_hint_post"}} <code>/data/conf</code>.</p>
         </div>

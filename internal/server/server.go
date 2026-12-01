@@ -25,11 +25,9 @@ type Deps struct {
 	DeployPresets *deploy.PresetStore
 	CraftPresets  *craftapi.PresetStore
 
-	// Auth (single-admin session auth). AuthDisabled turns it off entirely
-	// (e.g. bound to localhost or behind an authenticating proxy). The password
-	// may be pre-provisioned headlessly via AdminPasswordHash (bcrypt) or, less
+	// Auth (single-admin session auth, always on). The password may be
+	// pre-provisioned headlessly via AdminPasswordHash (bcrypt) or, less
 	// securely, AdminPassword (plaintext, hashed at startup).
-	AuthDisabled      bool
 	AdminPasswordHash string
 	AdminPassword     string
 }
@@ -39,23 +37,31 @@ type Server struct {
 	templates map[string]map[string]*template.Template // lang → page-name → template
 	static    fs.FS
 	console   *consoleManager // in-memory VSA REST console sessions
-	auth      *authManager    // single-admin session auth (nil-safe when disabled)
+	auth      *authManager    // single-admin session auth
+	ksManual  *ksManual       // manually opened kickstart windows (lazily created)
 }
 
-func New(d Deps) *Server {
+// New builds the server. It fails when auth.json exists but cannot be parsed,
+// or when ADMIN_PASSWORD cannot be hashed, rather than leaving /setup open.
+func New(d Deps) (*Server, error) {
 	staticSub, err := fs.Sub(staticFS, "static")
 	if err != nil {
 		panic(err)
 	}
+	am, err := newAuthManager(d.DataDir, d.AdminPasswordHash, d.AdminPassword)
+	if err != nil {
+		return nil, err
+	}
 	s := &Server{
 		deps:      d,
 		templates: parseTemplates(),
-		static:    staticSub,
+		static:    noMarkdownNoDirFS{fsys: staticSub},
 		console:   newConsoleManager(),
-		auth:      newAuthManager(d.DataDir, d.AuthDisabled, d.AdminPasswordHash, d.AdminPassword),
+		auth:      am,
+		ksManual:  &ksManual{},
 	}
 	s.console.startSweeper() // expire idle VSA console sessions
-	return s
+	return s, nil
 }
 
 func (s *Server) Routes() http.Handler {
@@ -112,8 +118,11 @@ func (s *Server) Routes() http.Handler {
 	// Unauthenticated kickstart capability URL — a netbooting appliance can't
 	// carry a session cookie (see handleKickstart + authPublic).
 	mux.HandleFunc("GET /ks/{jobid}/{name}", s.handleKickstart)
+	// Authenticated: opens a 15-minute window for manual GRUB entry.
+	mux.HandleFunc("POST /ks/{jobid}/open", s.handleKickstartOpen)
 
-	mux.HandleFunc("GET /", s.handleIndex)
+	// GET /{$} matches "/" only: unknown paths get 404, never the dashboard.
+	mux.HandleFunc("GET /{$}", s.handleIndex)
 	mux.HandleFunc("GET /new", s.handleNewJob)
 
 	mux.HandleFunc("POST /jobs", s.handleCreateJob)
@@ -122,6 +131,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /jobs/{id}/stream", s.handleJobStream)
 	mux.HandleFunc("GET /jobs/{id}/download", s.handleJobDownload)
 	mux.HandleFunc("DELETE /jobs/{id}", s.handleDeleteJob)
+	mux.HandleFunc("POST /jobs/{id}/cancel", s.handleJobCancel)
 
 	mux.HandleFunc("GET /configs", s.handleListConfigs)
 	mux.HandleFunc("POST /configs", s.handleSaveConfig)
@@ -165,8 +175,10 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /login", s.handleLogin)
 	mux.HandleFunc("GET /setup", s.handleSetup)
 	mux.HandleFunc("POST /setup", s.handleSetup)
-	mux.HandleFunc("GET /logout", s.handleLogout)
 	mux.HandleFunc("POST /logout", s.handleLogout)
 
-	return logging(recover_(s.requireAuth(mux)))
+	// Order: log → recover → reject ambiguous encodings → security headers →
+	// cross-origin (CSRF) protection → session check → router.
+	return logging(recover_(pathGuard(securityHeaders(
+		http.NewCrossOriginProtection().Handler(s.requireAuth(mux, mux))))))
 }

@@ -1286,6 +1286,12 @@
             <input type="hidden" name="power_on" value="on">
           </template>
           <p x-show="wire || ks" x-cloak style="font-size:11.5px;color:var(--vg-deep);">{{t "deploy.power_on_required"}}</p>
+          <!-- Off by default: a new deploy refuses static IPs that already answer. -->
+          <label class="ad-checkrow">
+            <input type="checkbox" name="skip_ip_check" class="ad-check"
+                   x-init="$el.checked = !!(DEPLOY_PREFILL && DEPLOY_PREFILL.checks && DEPLOY_PREFILL.checks.skip_ip_check)">
+            {{t "deploy.skip_ip_check"}}
+          </label>
         </div>
       </div>
 

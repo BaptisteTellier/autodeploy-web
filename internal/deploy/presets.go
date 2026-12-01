@@ -23,7 +23,7 @@ type PresetStore struct {
 
 // NewPresetStore returns a store rooted at dir (created if absent).
 func NewPresetStore(dir string) *PresetStore {
-	_ = os.MkdirAll(dir, 0o755)
+	_ = os.MkdirAll(dir, 0o700)
 	return &PresetStore{dir: dir}
 }
 
@@ -100,7 +100,7 @@ func (s *PresetStore) Save(name string, snap FormSnapshot) error {
 		return err
 	}
 	tmp := p + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
 		return err
 	}
 	return os.Rename(tmp, p)

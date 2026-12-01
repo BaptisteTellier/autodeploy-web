@@ -97,7 +97,7 @@ func (c *Client) Authenticate(ctx context.Context) error {
 	var out struct {
 		AccessToken string `json:"access_token"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+	if err := decodeLimited(resp.Body, &out); err != nil {
 		return err
 	}
 	if out.AccessToken == "" {
@@ -155,7 +155,7 @@ func (c *Client) doOnce(ctx context.Context, method, path string, body, out any,
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusUnauthorized && allowReauth && c.cfg.Username != "" {
 		// Drain and discard the 401 body before re-authenticating.
-		_, _ = io.Copy(io.Discard, resp.Body)
+		drainLimited(resp.Body)
 		if err := c.reauthenticate(ctx, tok); err != nil {
 			return fmt.Errorf("veeam: re-authenticate after 401: %w", err)
 		}
@@ -165,10 +165,35 @@ func (c *Client) doOnce(ctx context.Context, method, path string, body, out any,
 		return apiError(method, path, resp)
 	}
 	if out != nil {
-		return json.NewDecoder(resp.Body).Decode(out)
+		return decodeLimited(resp.Body, out)
 	}
-	_, _ = io.Copy(io.Discard, resp.Body)
+	drainLimited(resp.Body)
 	return nil
+}
+
+// maxJSONRespBytes caps every decoded JSON response: whoever answers at an
+// appliance IP cannot make the server buffer an unbounded body.
+const maxJSONRespBytes = 8 << 20
+
+// errRespTooLarge is returned when a response exceeds maxJSONRespBytes.
+var errRespTooLarge = fmt.Errorf("veeam: response exceeded %d MiB", maxJSONRespBytes>>20)
+
+// decodeLimited decodes JSON from r, reading at most maxJSONRespBytes. The
+// size check runs before any decode error is reported, so an oversized body
+// yields errRespTooLarge rather than a truncation error.
+func decodeLimited(r io.Reader, out any) error {
+	lr := &io.LimitedReader{R: r, N: maxJSONRespBytes + 1}
+	err := json.NewDecoder(lr).Decode(out)
+	if lr.N <= 0 {
+		return errRespTooLarge
+	}
+	return err
+}
+
+// drainLimited discards at most maxJSONRespBytes of r (keep-alive reuse
+// without letting a peer stream forever).
+func drainLimited(r io.Reader) {
+	_, _ = io.CopyN(io.Discard, r, maxJSONRespBytes)
 }
 
 // reauthenticate coalesces concurrent re-auth attempts: if another goroutine
@@ -948,7 +973,7 @@ func (c *Client) rawOnce(ctx context.Context, method, path string, body []byte, 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusUnauthorized && allowReauth && c.cfg.Username != "" {
-		_, _ = io.Copy(io.Discard, resp.Body)
+		drainLimited(resp.Body)
 		if err := c.reauthenticate(ctx, tok); err != nil {
 			return 0, nil, fmt.Errorf("veeam: re-authenticate after 401: %w", err)
 		}

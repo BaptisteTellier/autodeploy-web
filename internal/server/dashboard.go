@@ -50,6 +50,9 @@ func listSourceISOs(dir string) []isoFile {
 // handleIndex renders the dashboard at "/" — the launcher (Launchpad) and an
 // ops overview (Console), toggled client-side. The expert build form lives at
 // /new (handleNewJob).
+// handleIndex must only be registered as "GET /{$}". Registered as "GET /"
+// it would also answer every unknown path, which once let /static%2Fx reach the
+// dashboard without a session.
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	jobs := s.deps.JobManager.List() // newest first
 	var deps []deploy.View

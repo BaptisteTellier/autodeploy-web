@@ -178,7 +178,10 @@ func (w *Wirer) Wire(ctx context.Context, nodes []deploy.NodeDeploy, log func(st
 		return fmt.Errorf("VSA node %q has no IP", primary.Name)
 	}
 
-	endpoint := fmt.Sprintf("https://%s:9419", primary.IP)
+	if net.ParseIP(primary.IP) == nil {
+		return fmt.Errorf("VSA node %q has an invalid IP %q", primary.Name, primary.IP)
+	}
+	endpoint := "https://" + net.JoinHostPort(primary.IP, "9419")
 	client := veeam.New(veeam.Config{
 		BaseURL:  endpoint,
 		Username: w.cfg.Username,
@@ -661,15 +664,13 @@ func (w *Wirer) removeDefaultRepository(ctx context.Context, client *veeam.Clien
 // (6160 = deployer service used for pairing, 443, 22). The overall deadline is
 // the caller's context (the deploy WireTimeout).
 func waitNodeUp(ctx context.Context, ip string, log func(string)) error {
-	ports := []string{"6160", "443", "22"}
 	dialer := net.Dialer{Timeout: 3 * time.Second}
 	for {
-		for _, port := range ports {
-			conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(ip, port))
-			if err == nil {
-				_ = conn.Close()
-				return nil
-			}
+		// Only an ACCEPTED connection means the appliance is up: an installing
+		// appliance actively refuses (RST) on these ports, and pairing it then
+		// would fail the whole wiring run.
+		if accepted, _ := deploy.ProbePorts(ctx, dialer.DialContext, ip, nodeUpPorts); len(accepted) > 0 {
+			return nil
 		}
 		select {
 		case <-ctx.Done():
@@ -679,6 +680,9 @@ func waitNodeUp(ctx context.Context, ip string, log func(string)) error {
 		}
 	}
 }
+
+// nodeUpPorts are the Veeam appliance ports waitNodeUp waits on.
+var nodeUpPorts = []int{6160, 443, 22}
 
 // waitReady polls the VSA OAuth endpoint until authentication succeeds.
 // It relies entirely on ctx for its deadline (set by the caller's WireTimeout).

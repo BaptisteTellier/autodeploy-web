@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"net"
+	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -45,6 +46,14 @@ func Validate(c Config) ValidationErrors {
 	}
 	if c.SourceISO == "" {
 		add("SourceISO", "required")
+	}
+	// OutputISO must be a bare *.iso file name: a path or another extension
+	// could make the download route serve job-config.json (secrets).
+	if c.OutputISO != "" {
+		if c.OutputISO != filepath.Base(c.OutputISO) || strings.ContainsAny(c.OutputISO, `/\`) ||
+			!strings.HasSuffix(strings.ToLower(c.OutputISO), ".iso") {
+			add("OutputISO", "must be a bare file name ending in .iso")
+		}
 	}
 	if c.GrubTimeout < 0 || c.GrubTimeout > 300 {
 		add("GrubTimeout", "must be between 0 and 300 seconds")

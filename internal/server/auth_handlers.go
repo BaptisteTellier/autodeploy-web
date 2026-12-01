@@ -1,11 +1,21 @@
 package server
 
 import (
+	"errors"
+	"log"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
 	"github.com/BaptisteTellier/autodeploy-web/internal/auth"
+)
+
+const (
+	// authBodyLimit caps the /login and /setup request bodies (NV-10).
+	authBodyLimit = 64 << 10
+	// authReadTimeout bounds how long /login and /setup wait for the body.
+	authReadTimeout = 10 * time.Second
 )
 
 // renderStandalone renders a full-page template (login/setup) WITHOUT the app
@@ -31,16 +41,37 @@ func (s *Server) renderStandalone(w http.ResponseWriter, r *http.Request, name s
 }
 
 // safeNext returns a same-site relative redirect target from the ?next= param,
-// defaulting to "/". Prevents open-redirects.
+// defaulting to "/". Prevents open redirects: the value must start with a single
+// "/", must not be followed by "/" or "\", must contain no control character,
+// and must not parse to a URL with a scheme or a host.
 func safeNext(r *http.Request) string {
 	n := r.URL.Query().Get("next")
 	if n == "" {
 		n = r.FormValue("next")
 	}
-	if strings.HasPrefix(n, "/") && !strings.HasPrefix(n, "//") {
+	if isSafeNext(n) {
 		return n
 	}
 	return "/"
+}
+
+func isSafeNext(n string) bool {
+	if len(n) == 0 || n[0] != '/' {
+		return false
+	}
+	if len(n) > 1 && (n[1] == '/' || n[1] == '\\') {
+		return false
+	}
+	for i := 0; i < len(n); i++ {
+		if n[i] < 0x20 || n[i] == 0x7f {
+			return false
+		}
+	}
+	u, err := url.Parse(n)
+	if err != nil || u.Scheme != "" || u.Host != "" {
+		return false
+	}
+	return true
 }
 
 func (s *Server) hasValidSession(r *http.Request) bool {
@@ -48,14 +79,29 @@ func (s *Server) hasValidSession(r *http.Request) bool {
 	return c != nil && auth.ValidSession(s.auth.sessionSecret(), c.Value, time.Now())
 }
 
+// readAuthForm parses a bounded /login or /setup body with a read deadline.
+// It returns false after writing 413 (or 400) when the body is unusable, before
+// any password check, so an oversized body never counts as a failed login.
+func readAuthForm(w http.ResponseWriter, r *http.Request) bool {
+	if err := http.NewResponseController(w).SetReadDeadline(time.Now().Add(authReadTimeout)); err != nil {
+		log.Printf("auth: cannot set read deadline: %v", err)
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, authBodyLimit)
+	if err := r.ParseForm(); err != nil {
+		var mbe *http.MaxBytesError
+		if errors.As(err, &mbe) {
+			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+			return false
+		}
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return false
+	}
+	return true
+}
+
 // handleLogin renders the login form (GET) and verifies the password (POST).
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	lang := langFromRequest(r)
-	// Auth off, or already signed in → nothing to do here.
-	if s.auth == nil || !s.auth.enabled {
-		http.Redirect(w, r, "/", http.StatusFound)
-		return
-	}
 	if !s.auth.isConfigured() {
 		http.Redirect(w, r, "/setup", http.StatusFound)
 		return
@@ -68,13 +114,11 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		s.renderStandalone(w, r, "views/login.html", map[string]any{"Next": safeNext(r)})
 		return
 	}
-	// POST
-	if !sameOrigin(r) {
-		http.Error(w, "cross-origin request blocked", http.StatusForbidden)
+	// POST (cross-origin requests are rejected by http.CrossOriginProtection)
+	if !readAuthForm(w, r) {
 		return
 	}
-	_ = r.ParseForm()
-	ok, retry := s.auth.checkLogin(r.FormValue("password"))
+	ok, retry := s.auth.checkLogin(r.FormValue("password"), r.RemoteAddr)
 	if !ok {
 		msg := translate(lang, "auth.err_bad_password")
 		if retry > 0 {
@@ -92,10 +136,6 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 // when no password is configured and the hash is not pinned by the environment.
 func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 	lang := langFromRequest(r)
-	if s.auth == nil || !s.auth.enabled {
-		http.Redirect(w, r, "/", http.StatusFound)
-		return
-	}
 	if s.auth.isConfigured() {
 		http.Redirect(w, r, "/login", http.StatusFound)
 		return
@@ -104,17 +144,20 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		s.renderStandalone(w, r, "views/setup.html", map[string]any{})
 		return
 	}
-	// POST
-	if !sameOrigin(r) {
-		http.Error(w, "cross-origin request blocked", http.StatusForbidden)
+	// POST (cross-origin requests are rejected by http.CrossOriginProtection)
+	if !readAuthForm(w, r) {
 		return
 	}
-	_ = r.ParseForm()
 	pw := r.FormValue("password")
 	confirm := r.FormValue("confirm")
 	if pw != confirm {
 		w.WriteHeader(http.StatusBadRequest)
 		s.renderStandalone(w, r, "views/setup.html", map[string]any{"Error": translate(lang, "auth.err_mismatch")})
+		return
+	}
+	if len(strings.TrimSpace(pw)) > maxPasswordBytes {
+		w.WriteHeader(http.StatusBadRequest)
+		s.renderStandalone(w, r, "views/setup.html", map[string]any{"Error": translate(lang, "auth.err_too_long")})
 		return
 	}
 	if err := s.auth.setPassword(pw); err != nil {
@@ -126,7 +169,7 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
-// handleLogout clears the session. Accepts POST (from the UI) or GET.
+// handleLogout clears the session. POST only (the UI posts a form).
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	if s.auth != nil {
 		s.clearSession(w, r)

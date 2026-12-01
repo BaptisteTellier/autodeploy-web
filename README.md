@@ -43,6 +43,17 @@ autodeploy-web bundles three Veeam deployment workflows behind one web UI:
 
 ## What's New
 
+**Security hardening** — fixes from a vulnerability scan of the web UI:
+- A crafted URL (`/static%2Fx`) could reach the dashboard without logging in. Access is now decided from the route the server actually serves; unknown paths return 404.
+- Kickstart files (`/ks/...`) hold clear-text secrets. They are now served only while a remote-kickstart deployment of that job is running, for 15 minutes after it succeeds, or for 15 minutes after you click **Open kickstart link** on the job's output page.
+- New build forms get random Veeam passwords, MFA seeds and recovery token instead of the public examples; building with a known example value needs an explicit confirmation. Secret fields are masked (eye button to show them).
+- `AUTH_DISABLED` is removed: the login is always on. Changing `ADMIN_PASSWORD` / `ADMIN_PASSWORD_HASH` now signs every session out at restart. Security headers, POST-only logout, a login body limit and serialised login attempts are added.
+- Files under `/data` are now `0600` / `0700`; the per-build pwsh input is deleted after the build.
+- A build can be cancelled; a pwsh output line over 1 MiB no longer freezes the build queue; the server no longer crashes when a live log stream closes.
+- A Retry of a DHCP kickstart node now types `ip=dhcp`; a removed deployment refuses the console and re-wiring (409).
+- A new deploy fails early when a static IP already answers on 9419/443/22/6160 (tick **Skip IP-in-use check** to bypass).
+- Hyper-V and Workstation: Destroy only deletes inside the configured VM folder, and ISO uploads go through a `.partial` file so an interrupted upload never leaves a truncated ISO.
+
 **Deploy** — pre-flight warns when REST wiring would run unlicensed (Community Edition refuses it); MFA secrets are sanitised as typed (Base32 drops 0/1/8/9); vSphere gains a separate ISO datastore, free-space labels, and alphabetical dropdowns.
 
 **Custom `/etc/hosts` entries** — a new `HostsEntries` key, mirroring [autodeploy v2.9](https://github.com/BaptisteTellier/autodeploy). Add one `<ip> <name> [alias...]` line per entry in the network section of *New job* or the *Guided wizard*; they are **appended** to the appliance's `/etc/hosts`, so the stock `localhost` / `::1` lines are kept. Comment lines (`# ...`) pass through. Leave it empty to change nothing. Import/Export JSON round-trips it as an array, and two inputs are rejected up front because they would corrupt the generated kickstart: an entry containing a line break, and an entry that is exactly `EOF`.
@@ -82,13 +93,12 @@ Change the host port or build concurrency by copying `.env.example` → `.env`:
 |---|---|---|
 | `PORT` | `8080` | Host port |
 | `WORKER_CONCURRENCY` | `1` | Parallel ISO builds — raise carefully (disk-bound) |
-| `AUTH_DISABLED` | `false` | Turn off the built-in admin login (only if bound to localhost or behind your own authenticating proxy) |
 | `ADMIN_PASSWORD_HASH` | — | Pre-provision the admin login with a bcrypt hash (skips the first-run setup screen) |
-| `ADMIN_PASSWORD` | — | Pre-provision with a plaintext password (hashed at startup; prefer `ADMIN_PASSWORD_HASH`) |
+| `ADMIN_PASSWORD` | — | Pre-provision with a plaintext password (hashed at startup, at most 72 bytes; prefer `ADMIN_PASSWORD_HASH`) |
 
 ### Authentication
 
-A single-admin session login is **on by default**. On first load you're taken to a
+A single-admin session login is **always on**. On first load you're taken to a
 one-time **setup** page (`/setup`) to create an admin password; after that you sign
 in at `/login` and log out from the top-bar menu. Sessions last **30 days with no
 idle timeout** (a signed cookie that survives restarts), so you rarely re-enter it.
@@ -98,7 +108,8 @@ malicious web page you visit while the app is reachable (a "drive-by" / CSRF) �
 drive the tool: upload and run an arbitrary `autodeploy.ps1` (**remote code
 execution on the server**), start ISO builds and hypervisor deployments, and read
 the credentials baked into saved configs. The login plus a `SameSite=Strict`
-session cookie and a same-origin check on state-changing requests close that off.
+session cookie and Go's cross-origin protection on state-changing requests close
+that off.
 
 **Where the credential lives.** A single file, `<data>/auth.json` (with the compose
 setup, `./data/auth.json` on the host — mode `0600`). It holds a **bcrypt** hash of
@@ -111,27 +122,31 @@ image and never leaves the box.
 less securely, `ADMIN_PASSWORD` (plaintext, hashed at startup). Either skips the
 setup screen.
 
-**Turning it off.** Set `AUTH_DISABLED=true` **only** when the app is bound to
-`localhost` or sits behind your own authenticating reverse proxy. Never expose
-autodeploy-web to an untrusted network without authentication.
+**It cannot be turned off.** `AUTH_DISABLED` was removed. If it is still set, the
+app logs a warning and keeps the login; it refuses to start if it is set and no
+password is configured, because `/setup` would then be open to the first visitor.
+
+**Signing everyone out.** Changing `ADMIN_PASSWORD` or `ADMIN_PASSWORD_HASH` and
+restarting invalidates every session. Without an environment password, clear the
+`"secret"` value in `auth.json` and restart: a new signing secret is generated.
 
 ### Resetting a lost admin password
 
 There is no email recovery (it's a single-operator tool with no mail server) — you
 reset it from the host, which you control:
 
-1. **Delete the credential file and restart** — the app returns to first-run setup:
+1. **Provision a new password via the environment** and restart (preferred) — put
+   `ADMIN_PASSWORD=new-password` (or `ADMIN_PASSWORD_HASH=<bcrypt>`) in your `.env` /
+   compose `environment:` and `docker compose up -d`. The environment value takes
+   precedence over `auth.json`, and every existing session is signed out.
+2. **Or delete the credential file and restart** — the app returns to first-run
+   setup. **Only do this with port 8080 firewalled**: until you set the new password,
+   `/setup` is open to anyone who reaches the port.
    ```bash
    docker compose down
    rm ./data/auth.json        # the bcrypt hash + session secret
    docker compose up -d
    ```
-   Open the app and you'll be sent to `/setup` to create a new password. This also
-   rotates the session secret, so every existing session is invalidated.
-2. **Or provision a new password via the environment** and restart — put
-   `ADMIN_PASSWORD=new-password` (or `ADMIN_PASSWORD_HASH=<bcrypt>`) in your `.env` /
-   compose `environment:` and `docker compose up -d`. The environment value takes
-   precedence over `auth.json`.
 
 (If auth is running under a bare `docker run`, do the same against the host path you
 mounted at `/data`, e.g. `rm /srv/autodeploy/data/auth.json`.)
@@ -140,41 +155,51 @@ To pull a new version later: `docker compose pull && docker compose up -d`.
 
 ---
 
-## Security considerations
+## Security model
 
 autodeploy-web is a **single-operator infrastructure tool**: by design it runs
 PowerShell, builds bootable ISOs, and drives hypervisors. Treat it like the
 credential-bearing admin console it is.
 
-- **Run it on a trusted network, authenticated.** The admin login (above) is the
-  primary control. Only disable it (`AUTH_DISABLED=true`) behind `localhost` or your
-  own authenticating proxy.
-- **Prefer HTTPS.** Serve it behind a TLS-terminating reverse proxy (or set
-  `X-Forwarded-Proto: https`); the session cookie is then flagged `Secure`
-  automatically. Over plain HTTP on a LAN the cookie stays usable but unencrypted.
+**What it is built for.** One admin, on a LAN. It defends against a host on that
+LAN that does not know the admin password and can only connect to ports. It does
+**not** defend against someone who can intercept traffic between other machines
+(ARP/DHCP spoofing, taking over an IP, sniffing): the web UI, WinRM and the
+kickstart files all travel over plain HTTP. Restrict port 8080 to the admin
+workstation and the appliance subnet.
+
+- **Login.** Always on (see Authentication). Sessions last 30 days; logout clears
+  the cookie in your browser only. Change `ADMIN_PASSWORD` / `ADMIN_PASSWORD_HASH`
+  (or clear `secret` in `auth.json`) and restart to sign every session out.
+- **Never delete `auth.json` on an open network**: until a new password is set,
+  `/setup` is open to the first visitor.
 - **Secrets are stored in cleartext under `/data`** because the build must bake them
   into the appliance: Veeam admin/SO passwords, MFA secrets, recovery token, VCSP
-  and S3 keys live in `./data/configs/*.json`, in each job's
-  `./data/output/<id>/job-config.json`, and (transiently) in the build config. Keep
-  `./data` on a protected volume, restrict its filesystem permissions, and don't back
-  it up to untrusted storage. (The job-config snapshot is not downloadable through
-  the UI, but it is on disk.) Saved **deploy/Craft templates never contain secrets.**
+  and S3 keys live in `./data/configs/*.json` and in each job's
+  `./data/output/<id>/job-config.json`. Files are created `0600` and folders `0700`
+  (existing ones are tightened at start-up). Keep `./data` on a protected volume.
+  The job-config snapshot is never listed nor downloadable through the UI.
+- **Secret form fields are masked**, but the page still carries the stored values
+  (the browser needs them to build). New forms get random secrets; building with a
+  publicly known example value needs an explicit confirmation.
 - **The `autodeploy.ps1` override (Settings → upload/update) is remote code
-  execution by design** — an uploaded script runs on the server for every build. Only
-  trusted operators should have access (hence the login).
-- **The VSA REST API console** proxies arbitrary calls to a deployed appliance using
-  a server-side session — a deliberate power tool, scoped to that deployment.
-- **Remote-kickstart `.cfg` is served unauthenticated** at `/ks/<output-id>/<file>.cfg`
-  — a netbooting appliance (anaconda `inst.ks=`) cannot sign in. Access control is the
-  unguessable output UUID in the URL, and only `.cfg` files are served (never the
-  config snapshot or any other artefact). Because a `.cfg` contains the credentials it
-  bakes into the appliance, treat the deployment network as trusted during boot. This
-  is the single route exempt from the login.
-- **Hypervisor / VBR TLS.** Connections to Proxmox, vSphere, Hyper-V, Workstation,
-  Nutanix, XCP-ng and a target VBR verify TLS unless you tick that connection's
-  *Skip TLS verification* box (default on for typical self-signed lab certs).
-  Connections to a freshly-deployed VSA always skip verification because its
-  self-signed certificate cannot be known in advance.
+  execution by design** — an uploaded script runs on the server for every build.
+- **Kickstart `.cfg` files contain clear-text secrets** and are served without a
+  session at `/ks/<output-id>/<file>.cfg` (a netbooting appliance cannot sign in).
+  They are only served while a remote-kickstart deployment of that output is
+  pending/running, for 15 minutes after it succeeds, or for 15 minutes after an admin
+  clicks **Open kickstart link**. Anyone who reads the URL in that window (VM
+  console, logs) can fetch the file.
+- **Customised ISOs stay on the hypervisor's ISO storage** after a classic deploy,
+  and they embed the same clear-text kickstart. Delete
+  `<OutputISO>.iso` from the hypervisor's ISO library once the appliance is
+  installed, and restrict who can read that library.
+- **VMware Workstation VNC has no password.** Restrict the host firewall rule for
+  the VNC ports to the Docker host and the admin workstation (see below).
+- **Hypervisor / VBR TLS.** Connections verify TLS unless you tick *Skip TLS
+  verification* (default on for self-signed lab certs). Connections to a freshly
+  deployed VSA always skip verification. Hyper-V/Workstation WinRM over HTTP sends
+  the Windows password with Basic auth in clear.
 - **Web fonts are self-hosted** (`static/fonts/`, no external CDN), so the UI works
   fully offline / air-gapped.
 
@@ -248,7 +273,7 @@ Manage the files the app works with: **upload source ISOs**, license files, and 
 
 Browse and **download** every job's results — the generated ISO and all per-job config/kickstart files. Browsing and downloads go through the authenticated `/media/output/<jobid>/<filename>/content` route (requires a session).
 
-It also doubles as a **live kickstart server** (a lightweight Packer alternative). Every `.cfg` file gets a **🔗 Link** button exposing the dedicated **unauthenticated** kickstart URL — a netbooting appliance can't sign in, so this route is deliberately on the auth allow-list (it serves only `.cfg` files under the unguessable job UUID and refuses the credential-bearing config snapshot):
+It also doubles as a **live kickstart server** (a lightweight Packer alternative). Every `.cfg` file gets a **🔗 Link** button exposing the dedicated **unauthenticated** kickstart URL — a netbooting appliance can't sign in. For manual use, click **Open kickstart link (15 min)** in that dialog first: the URL only answers while a remote-kickstart deployment of this output is running, for 15 minutes after it succeeds, or for 15 minutes after that click. It serves only `.cfg` files and refuses the credential-bearing config snapshot:
 
 ```
 http://<server>/ks/<jobid>/<filename>.cfg
@@ -272,7 +297,7 @@ boot
 - **`boot` (line 3) is mandatory** — the first two lines only load kernel + initrd; nothing starts until `boot`.
 - **`ip=dhcp`** brings networking up so Anaconda can fetch the HTTP kickstart. For a static address use `ip=<ip>::<gw>:<mask>:<host>::none`. (The **Deploy** page generates this automatically for fixed-IP nodes.)
 - `linuxefi`/`initrdefi` are UEFI; on legacy BIOS use `linux`/`initrd`.
-- This endpoint (`/ks/<output-id>/<file>.cfg`) is unauthenticated by design (so Anaconda can read it during boot, before any login is possible) — it serves only `.cfg` files under an unguessable job UUID and refuses the credential-bearing config snapshot. Still, keep autodeploy-web on a trusted LAN.
+- This endpoint (`/ks/<output-id>/<file>.cfg`) is unauthenticated by design (so Anaconda can read it during boot, before any login is possible) but only answers inside its window (see Security model). The `.cfg` holds clear-text secrets: keep autodeploy-web on a trusted LAN.
 
 ### 🔑 Licenses (`/media/license`)
 
@@ -378,7 +403,7 @@ The VMware Workstation back-end drives a **Windows host** over **WinRM** (same t
 
 **Two settings that matter most:**
 
-- **VNC host** — must be the host's **LAN IP** (reachable from outside Docker), *not* `localhost` / `127.0.0.1`. The container connects to VMware's VNC listener from a different network namespace. Open the host firewall for the VNC port range (base port **5910**, +1 per VM).
+- **VNC host** — must be the host's **LAN IP** (reachable from outside Docker), *not* `localhost` / `127.0.0.1`. The container connects to VMware's VNC listener from a different network namespace. Open the host firewall for the VNC port range (base port **5910**, +1 per VM) **only from the Docker host and your admin workstation** — the console has no password: `New-NetFirewallRule -DisplayName "Workstation VNC" -Direction Inbound -Protocol TCP -LocalPort 5910-5930 -RemoteAddress 192.168.1.50,192.168.1.20 -Action Allow` (Docker host, admin workstation).
 - **Kickstart base URL** (`ks_base_url`) — must be reachable **from the bridged VM** (i.e. the Docker host's LAN IP + the web UI port). Allow inbound on that port in the host firewall.
 
 **Black screen in the Workstation GUI (expected behaviour):** VMs are started headless via WMI so they survive the WinRM session — they run in Windows **session 0**, which has no interactive desktop. If you open the VM through *"Open all background virtual machines"* in the Workstation tray, the console window renders **black**. This does not mean the install failed. To watch the real console, point a VNC viewer at `<host-LAN-IP>:5910` (base 5910 + VM index).

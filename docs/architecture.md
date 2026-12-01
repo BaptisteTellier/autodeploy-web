@@ -89,20 +89,25 @@ browser fetches /jobs/<id>/download → ISO (http.ServeContent, sendfile)
 
 ## Security notes
 
-- **Single-admin authentication is on by default.** A bcrypt-hashed password
+- **Single-admin authentication is always on.** A bcrypt-hashed password
   and a random HMAC secret live in `/data/auth.json` (mode 0600); sessions are
-  stateless signed cookies (`SameSite=Strict`, 30-day absolute lifetime).
-  State-changing requests are protected by a same-origin check + session-derived
-  CSRF token. Opt out with `AUTH_DISABLED=true` only behind your own proxy /
-  localhost. See the README "Authentication" section.
+  stateless signed cookies (`SameSite=Strict`, 30-day absolute lifetime). When
+  `ADMIN_PASSWORD` / `ADMIN_PASSWORD_HASH` is set, the signing key is derived from
+  the secret and that value, so changing it signs every session out.
+- **Request gate.** Every request goes through: log, recover, `pathGuard` (400 on
+  encoded `/`, `\`, NUL or dot segments), security headers (`no-store`,
+  `nosniff`, `DENY`, `frame-ancestors 'none'`, `no-referrer`), Go's
+  `http.CrossOriginProtection` (`Sec-Fetch-Site`, else `Origin` vs `Host`), then
+  `requireAuth`, which decides from the route pattern the mux will actually serve.
+  Only exact public patterns skip the session check; unknown paths return 404.
 - **One route is intentionally unauthenticated:** `GET /ks/<output-id>/<file>.cfg`.
-  A netbooting appliance (Anaconda `inst.ks=`) cannot sign in, so this capability
-  URL serves *only* `.cfg` files under the unguessable job UUID and refuses the
-  credential-bearing config snapshot. The authenticated `/media/output/.../content`
-  route is for humans; `/ks/` is for the installer.
+  A netbooting appliance (Anaconda `inst.ks=`) cannot sign in. The `.cfg` holds
+  clear-text secrets, so it is only served while a remote-kickstart deployment of
+  that output is pending/running, for 15 minutes after it succeeds, or for
+  15 minutes after an admin opens it by hand. It never serves the config snapshot.
 - Passwords / MFA secrets pass through the PS1 unmodified. The Go runner
-  scrubs them from captured log lines via regex before they reach SSE or
-  the log buffer.
+  scrubs them from captured log lines (by value, then by regex) before they
+  reach SSE or the log buffer.
 - Values interpolated into PowerShell single-quoted literals are escaped
   (`psLit`) to prevent command injection via config fields.
 - Saved presets and job configs are unencrypted JSON on disk — treat `/data`

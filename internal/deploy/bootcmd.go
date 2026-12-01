@@ -22,9 +22,10 @@ const (
 
 // ipKernelArg builds the dracut/anaconda `ip=` boot argument. A node with a
 // static IP pins its address (so the installer can fetch the remote kickstart
-// on a network without DHCP); an empty ip yields the DHCP form.
-func ipKernelArg(ip, gateway, netmask, hostname string) string {
-	if ip == "" {
+// on a network without DHCP). A DHCP node — or an empty ip — yields the DHCP
+// form, so a retried DHCP node never types the address of its old VM.
+func ipKernelArg(dhcp bool, ip, gateway, netmask, hostname string) string {
+	if dhcp || ip == "" {
 		return "ip=dhcp"
 	}
 	return "ip=" + ip + "::" + gateway + ":" + netmask + ":" + hostname + "::none"

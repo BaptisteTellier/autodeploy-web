@@ -24,7 +24,23 @@ type Options struct {
 	MaxConcurrent int
 	KeepCompleted int
 	Store         *Store // optional; nil disables persistence
+
+	// Command is the executable that runs the PS1 (default "pwsh"). Tests
+	// point it at the test binary (TestHelperProcess pattern).
+	Command string
+	// ExtraEnv is appended to the child environment (tests only).
+	ExtraEnv []string
 }
+
+// maxBuildDuration is the outer wall-clock limit of one build, counted from
+// the moment the worker slot is acquired (queue time excluded).
+const maxBuildDuration = 6 * time.Hour
+
+// Errors returned by Manager.Cancel.
+var (
+	ErrNotFound = errors.New("job: not found")
+	ErrFinished = errors.New("job: already finished")
+)
 
 // Manager owns the in-memory job registry and the worker pool.
 type Manager struct {
@@ -103,7 +119,7 @@ func (m *Manager) Submit(c config.Config) (*Job, error) {
 	// Persist the config file inside DATA_DIR/configs/.jobs/<id>.json
 	// (separate from the user-named presets folder).
 	jobsConfigDir := filepath.Join(m.opts.DataDir, "configs", ".jobs")
-	if err := os.MkdirAll(jobsConfigDir, 0o755); err != nil {
+	if err := os.MkdirAll(jobsConfigDir, 0o700); err != nil {
 		return nil, err
 	}
 	cfgPath := filepath.Join(jobsConfigDir, id+".json")
@@ -144,11 +160,12 @@ func (m *Manager) Submit(c config.Config) (*Job, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(cfgPath, b, 0o644); err != nil {
+	if err := os.WriteFile(cfgPath, b, 0o600); err != nil {
 		return nil, err
 	}
 
 	j := newJob(id, c.Hostname, c.ApplianceType, c.SourceISO, out, cfgPath)
+	j.secrets = config.SecretValues(c)
 
 	m.mu.Lock()
 	m.jobs[id] = j
@@ -211,19 +228,42 @@ func (m *Manager) pruneLocked() {
 func (m *Manager) runWorker(j *Job) {
 	defer m.wg.Done()
 
-	// Acquire concurrency slot.
+	// Acquire concurrency slot, unless the job is cancelled or the manager
+	// shuts down while it waits in the queue.
 	select {
 	case m.sem <- struct{}{}:
+	case <-j.cancelCh:
+		j.markCanceled()
+		m.persist(j)
+		_ = os.Remove(j.ConfigPath)
+		j.closeSubs()
+		close(j.done)
+		return
 	case <-m.stopCh:
 		j.markCanceled()
+		j.closeSubs()
 		close(j.done)
 		return
 	}
 	defer func() { <-m.sem }()
 
+	ctx, cancel := context.WithTimeout(context.Background(), maxBuildDuration)
+	defer cancel()
+	j.mu.Lock()
+	j.cancel = cancel
+	cancelled := j.cancelRequested
+	j.mu.Unlock()
+	if cancelled { // Cancel raced the slot acquisition.
+		cancel()
+	}
+
 	j.markRunning()
 	m.persist(j) // state=running
 
+	cmd := m.opts.Command
+	if cmd == "" {
+		cmd = "pwsh"
+	}
 	r := Runner{
 		AutodeployDir:  m.opts.AutodeployDir,
 		PSScript:       m.opts.PSScript,
@@ -237,35 +277,88 @@ func (m *Manager) runWorker(j *Job) {
 		SourceISO:      j.SourceISO,
 		WorkDir:        filepath.Join(m.opts.DataDir, "work"),
 		OnLine:         j.AppendLine,
+		Command:        cmd,
+		ExtraEnv:       m.opts.ExtraEnv,
+		Secrets:        j.secrets,
 	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 
 	exit, err := r.Run(ctx)
+	j.mu.Lock()
+	userCancel := j.cancelRequested
+	j.mu.Unlock()
+	timedOut := errors.Is(ctx.Err(), context.DeadlineExceeded)
+
 	var finalState State
 	var errMsg string
-	if err != nil {
+	switch {
+	case userCancel:
+		finalState = StateCanceled
+		errMsg = "cancelled by user"
+	case timedOut:
+		finalState = StateFailed
+		errMsg = fmt.Sprintf("build timed out after %s", maxBuildDuration)
+	case err != nil:
 		finalState = StateFailed
 		errMsg = err.Error()
-	} else if exit != 0 {
+	case exit != 0:
 		finalState = StateFailed
 		errMsg = fmt.Sprintf("pwsh exited with code %d", exit)
-	} else {
+	default:
 		finalState = StateDone
 	}
-	j.markResult(finalState, exit, errMsg)
-	m.persist(j) // state=done/failed
+	if finalState == StateCanceled {
+		j.markCanceled()
+		j.mu.Lock()
+		j.ExitCode = exit
+		j.ErrorMessage = errMsg
+		j.mu.Unlock()
+	} else {
+		j.markResult(finalState, exit, errMsg)
+	}
+	m.persist(j) // state=done/failed/canceled
 
 	// Snapshot the job config JSON into the output folder so it can be
-	// reimported from the "Import config into new job" button and used to
-	// display human-readable names on the output index page.
+	// reimported from the "Import config into new job" button, used by deploy
+	// wiring and the console, and to display human-readable names. Once the
+	// copy exists, the per-job input under configs/.jobs is deleted.
 	jobOut := filepath.Join(m.opts.DataDir, "output", j.ID)
-	_ = os.MkdirAll(jobOut, 0o755)
-	_ = copyFile(j.ConfigPath, filepath.Join(jobOut, "job-config.json"))
+	_ = os.MkdirAll(jobOut, 0o700)
+	if cerr := copyFile(j.ConfigPath, filepath.Join(jobOut, "job-config.json")); cerr != nil {
+		log.Printf("job %s: snapshot job-config.json: %v (keeping %s)", j.ID, cerr, j.ConfigPath)
+	} else if rerr := os.Remove(j.ConfigPath); rerr != nil && !os.IsNotExist(rerr) {
+		log.Printf("job %s: remove %s: %v", j.ID, j.ConfigPath, rerr)
+	}
 
 	j.closeSubs()
 	close(j.done)
+}
+
+// Cancel stops a job. A pending job leaves the queue without running; a
+// running job has its context cancelled (pwsh is killed). Returns ErrNotFound
+// or ErrFinished.
+func (m *Manager) Cancel(id string) error {
+	m.mu.RLock()
+	j, ok := m.jobs[id]
+	m.mu.RUnlock()
+	if !ok {
+		return ErrNotFound
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	switch j.State {
+	case StateDone, StateFailed, StateCanceled:
+		return ErrFinished
+	}
+	if j.cancelRequested {
+		return nil
+	}
+	j.cancelRequested = true
+	if j.cancel != nil {
+		j.cancel()
+	} else {
+		close(j.cancelCh)
+	}
+	return nil
 }
 
 // Get returns a job by ID.

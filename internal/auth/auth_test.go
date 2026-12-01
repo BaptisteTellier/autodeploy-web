@@ -65,27 +65,6 @@ func TestSession(t *testing.T) {
 	}
 }
 
-func TestCSRF(t *testing.T) {
-	sec := mustSecret(t)
-	session := NewSession(sec, time.Now())
-	tok := CSRFToken(sec, session)
-	if tok == "" {
-		t.Fatal("empty CSRF token for valid session")
-	}
-	if !ValidCSRF(sec, session, tok) {
-		t.Error("valid CSRF token rejected")
-	}
-	if ValidCSRF(sec, session, "bad") {
-		t.Error("bad CSRF token accepted")
-	}
-	if ValidCSRF(sec, "", tok) || ValidCSRF(sec, session, "") {
-		t.Error("empty session/token accepted")
-	}
-	if CSRFToken(sec, "") != "" {
-		t.Error("CSRF token for empty session should be empty")
-	}
-}
-
 func TestValidatePassword(t *testing.T) {
 	if err := ValidatePassword("short7!"); err == nil {
 		t.Error("7-char password should be rejected")

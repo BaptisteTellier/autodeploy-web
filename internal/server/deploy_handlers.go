@@ -381,7 +381,7 @@ func (s *Server) handleDeployStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("X-Accel-Buffering", "no")
 
@@ -476,6 +476,7 @@ func (s *Server) resolveOutputNode(jobid, role string, diskSizes []int, ks ksPar
 		Gateway:     gw,
 		Netmask:     netmask,
 		PairingCode: wiring.DefaultPairingCode,
+		DHCP:        c.UseDHCP,
 	}
 
 	if ks.enabled {
@@ -665,6 +666,10 @@ func (s *Server) handleDeployRewire(w http.ResponseWriter, r *http.Request) {
 	}
 	wireTimeout := time.Duration(atoiMin(r.FormValue("wire_timeout"), 45, 5)) * time.Minute
 	d, err := s.deps.DeployManager.RetryWire(r.PathValue("id"), wireTimeout)
+	if errors.Is(err, deploy.ErrRemoved) {
+		http.Error(w, translate(lang, "deploy.err_removed"), http.StatusConflict)
+		return
+	}
 	if err != nil {
 		http.Error(w, translate(lang, "deploy.err_rewire")+err.Error(), http.StatusUnprocessableEntity)
 		return
@@ -726,6 +731,7 @@ func deployFormSnapshot(r *http.Request, n int) deploy.FormSnapshot {
 		"wire_s3_compatible":     r.FormValue("wire_s3_compatible") != "",
 		"wire_s3_overwrite":      r.FormValue("wire_s3_overwrite") != "",
 		"target_insecure":        r.FormValue("target_insecure") != "",
+		"skip_ip_check":          r.FormValue("skip_ip_check") != "",
 	}
 
 	nodeOutputs := make([]string, n)
@@ -906,6 +912,10 @@ func (s *Server) handleDeployStart(w http.ResponseWriter, r *http.Request) {
 
 		if standalone {
 			tv, errKey := s.resolveTargetVBR(r)
+			if errKey == "deploy.err_target_removed" {
+				http.Error(w, translate(lang, errKey), http.StatusConflict)
+				return
+			}
 			if errKey != "" {
 				http.Error(w, translate(lang, errKey), http.StatusUnprocessableEntity)
 				return
@@ -942,6 +952,7 @@ func (s *Server) handleDeployStart(w http.ResponseWriter, r *http.Request) {
 		WireTimeout: time.Duration(atoiMin(r.FormValue("wire_timeout"), 45, 5)) * time.Minute,
 		BootWait:    time.Duration(atoiMin(r.FormValue("boot_wait"), 10, 3)) * time.Second,
 		Form:        snap,
+		SkipIPCheck: r.FormValue("skip_ip_check") != "",
 	})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -1036,6 +1047,10 @@ func (s *Server) resolveTargetVBR(r *http.Request) (wiring.TargetVBR, string) {
 			return wiring.TargetVBR{}, "deploy.err_target_deploy_not_found"
 		}
 		pastView := pastDep.View()
+		if pastView.State == deploy.StateRemoved {
+			// Its VMs were destroyed; the recorded IP may now belong to anything.
+			return wiring.TargetVBR{}, "deploy.err_target_removed"
+		}
 		vsaIdx := -1
 		for i, n := range pastView.Nodes {
 			if strings.HasPrefix(n.Role, "VSA") {

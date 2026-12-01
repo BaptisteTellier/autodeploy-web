@@ -17,8 +17,8 @@ services:
     volumes:
       - ./data:/data
     environment:
-      # Auth is ON by default; open the UI once to set the password at /setup.
-      # - AUTH_DISABLED=true              # only behind your own proxy / localhost
+      # Auth is always on; open the UI once to set the password at /setup
+      # (keep the port firewalled until then), or pre-provision it:
       # - ADMIN_PASSWORD_HASH=<bcrypt>    # pre-provision (skips /setup)
       # - ADMIN_PASSWORD=<plaintext>      # pre-provision (hashed at startup)
       - TZ=Europe/Paris
@@ -39,28 +39,13 @@ docker run -d --name autodeploy-web \
 > the `/data` root) or you'll be sent back to `/setup` and lose history after
 > any recreate.
 
-## Behind a reverse proxy (HTTPS)
+## Network exposure
 
-Caddy snippet:
-
-```caddyfile
-veeam-builder.example.lan {
-    reverse_proxy localhost:8080 {
-        flush_interval -1   # required for SSE
-    }
-}
-```
-
-Traefik labels:
-
-```yaml
-labels:
-  - "traefik.enable=true"
-  - "traefik.http.routers.adw.rule=Host(`veeam-builder.example.lan`)"
-  - "traefik.http.services.adw.loadbalancer.server.port=8080"
-  # SSE needs no buffering:
-  - "traefik.http.middlewares.no-buffer.buffering.maxResponseBodyBytes=0"
-```
+The app serves its UI, its API and the kickstart files over plain HTTP on one
+port. Run it on a trusted LAN and restrict port 8080 to the admin workstation and
+the appliance subnet. TLS termination and reverse proxies are not supported:
+the app ignores `X-Forwarded-Proto`, and a proxy that rewrites `Host` or strips
+`Origin` makes state-changing requests fail with 403.
 
 ## Sizing
 

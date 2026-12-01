@@ -130,6 +130,7 @@ func (h *HyperV) UploadISO(ctx context.Context, localPath string, progress Progr
 
 	name := filepath.Base(localPath)
 	destPath := h.cfg.ISOPath + `\` + name
+	partialPath := partialName(destPath)
 
 	f, err := os.Open(localPath)
 	if err != nil {
@@ -157,25 +158,9 @@ func (h *HyperV) UploadISO(ctx context.Context, localPath string, progress Progr
 			chunk := buf[:n]
 			b64 := base64.StdEncoding.EncodeToString(chunk)
 
-			var script string
-			if first {
-				// Create (or truncate) the destination file with the first chunk.
-				script = fmt.Sprintf(`
-$bytes = [Convert]::FromBase64String('%s')
-$dest  = '%s'
-$dir   = Split-Path $dest
-if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
-[IO.File]::WriteAllBytes($dest, $bytes)
-`, psLit(b64), psLit(destPath))
-				first = false
-			} else {
-				// Append via a FileStream so the remote host never buffers the full file.
-				script = fmt.Sprintf(`
-$bytes = [Convert]::FromBase64String('%s')
-$fs = [IO.File]::Open('%s', [IO.FileMode]::Append, [IO.FileAccess]::Write, [IO.FileShare]::None)
-try { $fs.Write($bytes, 0, $bytes.Length) } finally { $fs.Close() }
-`, psLit(b64), psLit(destPath))
-			}
+			// Chunks go to "<name>.partial"; the first one creates or truncates it.
+			script := uploadChunkScript(partialPath, first, b64)
+			first = false
 
 			if _, err := h.runPS(ctx, script); err != nil {
 				return "", fmt.Errorf("hyperv: UploadISO: write chunk at offset %d: %w", done, err)
@@ -193,6 +178,16 @@ try { $fs.Write($bytes, 0, $bytes.Length) } finally { $fs.Close() }
 			}
 			return "", fmt.Errorf("hyperv: UploadISO: read %q: %w", localPath, readErr)
 		}
+	}
+
+	// An empty file never sent a chunk: create the partial so the move works.
+	if first {
+		if _, err := h.runPS(ctx, uploadChunkScript(partialPath, true, "")); err != nil {
+			return "", fmt.Errorf("hyperv: UploadISO: create %q: %w", partialPath, err)
+		}
+	}
+	if _, err := h.runPS(ctx, finalizeUploadScript(partialPath, destPath)); err != nil {
+		return "", fmt.Errorf("hyperv: UploadISO: finalize %q: %w", destPath, err)
 	}
 
 	if progress != nil {
@@ -354,9 +349,9 @@ func (h *HyperV) SetBootFromCD(ctx context.Context, vm VMRef) error {
 	script := fmt.Sprintf(`
 $ErrorActionPreference = 'Stop'
 $dvd = Get-VMDvdDrive -VMName '%s' | Select-Object -First 1
-if (-not $dvd) { throw "no DVD drive on VM '%s'" }
+if (-not $dvd) { throw ('no DVD drive on VM {0}' -f '%s') }
 Set-VMFirmware -VMName '%s' -FirstBootDevice $dvd
-`, psLit(name), name, psLit(name))
+`, psLit(name), psLit(name), psLit(name))
 	if _, err := h.runPS(ctx, script); err != nil {
 		return fmt.Errorf("hyperv: SetBootFromCD VM %s: %w", vm.ID, err)
 	}
@@ -373,9 +368,9 @@ func (h *HyperV) SetBootFromDisk(ctx context.Context, vm VMRef) error {
 	script := fmt.Sprintf(`
 $ErrorActionPreference = 'Stop'
 $disk = Get-VMHardDiskDrive -VMName '%s' | Select-Object -First 1
-if (-not $disk) { throw "no hard disk on VM '%s'" }
+if (-not $disk) { throw ('no hard disk on VM {0}' -f '%s') }
 Set-VMFirmware -VMName '%s' -FirstBootDevice $disk
-`, psLit(name), name, psLit(name))
+`, psLit(name), psLit(name), psLit(name))
 	if _, err := h.runPS(ctx, script); err != nil {
 		return fmt.Errorf("hyperv: SetBootFromDisk VM %s: %w", vm.ID, err)
 	}
@@ -461,45 +456,16 @@ func (h *HyperV) Status(ctx context.Context, vm VMRef) (PowerState, error) {
 // Destroy hard-stops the VM (tolerating already-off), removes it, deletes its
 // VHDX files, and removes the VM's dedicated folder under VMPath so a later
 // re-create doesn't fall back to a "-2" suffixed name.
+//
+// Every disk and folder is deleted only when it resolves strictly under VMPath
+// and is not a reparse point (see hypervDestroyScript). Disks outside VMPath
+// are skipped and logged, not treated as an error.
 func (h *HyperV) Destroy(ctx context.Context, vm VMRef) error {
-	script := fmt.Sprintf(`
-$ErrorActionPreference = 'Stop'
-$base = '%s'
-$vm = Get-VM -Id '%s' -ErrorAction SilentlyContinue
-if (-not $vm) { return }
-# Capture name / folder / disks BEFORE the VM object is destroyed.
-$vmName = $vm.Name
-$vmDir  = $vm.Path
-$vhds   = @(Get-VMHardDiskDrive -VM $vm | Select-Object -ExpandProperty Path)
-# Hard-stop; ignore errors if already off.
-if ($vm.State -ne 'Off') {
-    Stop-VM -VM $vm -TurnOff -Force -ErrorAction SilentlyContinue
-}
-Remove-VM -VM $vm -Force
-# Delete the VHDX files.
-foreach ($v in $vhds) {
-    if ($v -and (Test-Path $v)) { Remove-Item -Path $v -Force -ErrorAction SilentlyContinue }
-}
-# Remove a folder only when it is STRICTLY inside $base (never the shared VMPath
-# root — protects older flat-layout VMs). Retry briefly: vmms may still hold
-# file locks for a moment right after Remove-VM.
-$root = [IO.Path]::GetFullPath($base).TrimEnd('\')
-function Remove-VMFolder($p) {
-    if (-not $p) { return }
-    $full = [IO.Path]::GetFullPath($p).TrimEnd('\')
-    if (-not $full.StartsWith($root + '\', [System.StringComparison]::OrdinalIgnoreCase)) { return }
-    for ($i = 0; $i -lt 5 -and (Test-Path $full); $i++) {
-        try { Remove-Item -Path $full -Recurse -Force -ErrorAction Stop; break }
-        catch { Start-Sleep -Milliseconds 500 }
-    }
-}
-# Both the path Hyper-V reports and the folder we create at <base>\<name>.
-Remove-VMFolder $vmDir
-Remove-VMFolder (Join-Path $base $vmName)
-`, psLit(h.cfg.VMPath), psLit(vm.ID))
-	if _, err := h.runPS(ctx, script); err != nil {
+	out, err := h.runPS(ctx, hypervDestroyScript(h.cfg.VMPath, vm.ID))
+	if err != nil {
 		return fmt.Errorf("hyperv: Destroy VM %s: %w", vm.ID, err)
 	}
+	logSkipped("hyperv", vm.ID, out)
 	return nil
 }
 

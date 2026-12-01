@@ -20,7 +20,7 @@ type Store struct {
 }
 
 func NewStore(dir string) *Store {
-	_ = os.MkdirAll(dir, 0o755)
+	_ = os.MkdirAll(dir, 0o700)
 	return &Store{dir: dir}
 }
 
@@ -101,7 +101,7 @@ func (s *Store) Save(name string, c Config) error {
 		return err
 	}
 	tmp := p + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
 		return err
 	}
 	return os.Rename(tmp, p)
@@ -119,7 +119,7 @@ func (s *Store) Delete(name string) error {
 func EnsureDataLayout(root string) error {
 	subs := []string{"iso", "output", "license", "conf", "configs", "work", "deploy-presets"}
 	for _, s := range subs {
-		if err := os.MkdirAll(filepath.Join(root, s), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Join(root, s), 0o700); err != nil {
 			return err
 		}
 	}

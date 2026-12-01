@@ -36,8 +36,11 @@ func modeFromRequest(r *http.Request) string {
 // data the classic form needs so the wizard's inputs (which reuse the exact
 // form field names) can be pre-filled and validated identically.
 func (s *Server) handleWizard(w http.ResponseWriter, r *http.Request) {
+	// Fresh random secrets: the wizard never shows the public example values.
+	cfg := config.Defaults()
+	config.FreshSecrets().Apply(&cfg)
 	s.render(w, r, "views/wizard.html", map[string]any{
-		"Config":          config.Defaults(),
+		"Config":          cfg,
 		"ApplianceTypes":  config.ApplianceTypes,
 		"KeyboardLayouts": config.KeyboardLayouts,
 		"Timezones":       config.Timezones,

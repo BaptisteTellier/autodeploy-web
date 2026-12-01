@@ -213,7 +213,7 @@
           <div>
             <span class="ad-flabel" style="display:flex;align-items:center;gap:6px;">{{t "form.password_mixed15"}} {{helpTip "wiz.help.VeeamAdminPassword"}}</span>
             <div style="display:flex;gap:8px;">
-              <input type="text" name="VeeamAdminPassword" value="{{.Config.VeeamAdminPassword}}" class="ad-input mono" style="flex:1;">
+              <input type="password" data-secret autocomplete="new-password" spellcheck="false" name="VeeamAdminPassword" value="{{.Config.VeeamAdminPassword}}" class="ad-input mono" style="flex:1;">
               <button type="button" @click="fillPassword('VeeamAdminPassword')" class="ad-gen" title="Generate"><span class="mi">casino</span></button>
             </div>
           </div>
@@ -228,7 +228,7 @@
           <div x-show="cfg.VeeamAdminIsMfaEnabled" style="padding-left:23px;">
             <span class="ad-flabel" style="display:flex;align-items:center;gap:6px;">{{t "form.mfa_secret_b32"}} {{helpTip "wiz.help.VeeamAdminMfaSecretKey"}}</span>
             <div style="display:flex;gap:8px;">
-              <input type="text" name="VeeamAdminMfaSecretKey" data-base32 data-base32-msg="{{t "form.mfa_invalid_chars"}}" maxlength="32" autocapitalize="characters" autocomplete="off" spellcheck="false" value="{{.Config.VeeamAdminMfaSecretKey}}" class="ad-input mono" style="flex:1;text-transform:uppercase;">
+              <input type="password" data-secret autocomplete="new-password" spellcheck="false" name="VeeamAdminMfaSecretKey" data-base32 data-base32-msg="{{t "form.mfa_invalid_chars"}}" maxlength="32" autocapitalize="characters" value="{{.Config.VeeamAdminMfaSecretKey}}" class="ad-input mono" style="flex:1;text-transform:uppercase;">
               <button type="button" @click="fillBase32('VeeamAdminMfaSecretKey')" class="ad-gen" title="Generate"><span class="mi">casino</span></button>
             </div>
           </div>
@@ -246,7 +246,7 @@
               <div>
                 <span class="ad-flabel" style="display:flex;align-items:center;gap:6px;">{{t "form.password_so"}} {{helpTip "wiz.help.VeeamSoPassword"}}</span>
                 <div style="display:flex;gap:8px;">
-                  <input type="text" name="VeeamSoPassword" value="{{.Config.VeeamSoPassword}}" class="ad-input mono" style="flex:1;">
+                  <input type="password" data-secret autocomplete="new-password" spellcheck="false" name="VeeamSoPassword" value="{{.Config.VeeamSoPassword}}" class="ad-input mono" style="flex:1;">
                   <button type="button" @click="fillPassword('VeeamSoPassword')" class="ad-gen" title="Generate"><span class="mi">casino</span></button>
                 </div>
               </div>
@@ -263,7 +263,7 @@
               <div x-show="cfg.VeeamSoIsMfaEnabled" style="grid-column:span 2;">
                 <span class="ad-flabel" style="display:flex;align-items:center;gap:6px;">{{t "form.mfa_secret_b32"}} {{helpTip "wiz.help.VeeamSoMfaSecretKey"}}</span>
                 <div style="display:flex;gap:8px;">
-                  <input type="text" name="VeeamSoMfaSecretKey" data-base32 data-base32-msg="{{t "form.mfa_invalid_chars"}}" maxlength="32" autocapitalize="characters" autocomplete="off" spellcheck="false" value="{{.Config.VeeamSoMfaSecretKey}}" class="ad-input mono" style="flex:1;text-transform:uppercase;">
+                  <input type="password" data-secret autocomplete="new-password" spellcheck="false" name="VeeamSoMfaSecretKey" data-base32 data-base32-msg="{{t "form.mfa_invalid_chars"}}" maxlength="32" autocapitalize="characters" value="{{.Config.VeeamSoMfaSecretKey}}" class="ad-input mono" style="flex:1;text-transform:uppercase;">
                   <button type="button" @click="fillBase32('VeeamSoMfaSecretKey')" class="ad-gen" title="Generate"><span class="mi">casino</span></button>
                 </div>
               </div>
@@ -272,7 +272,7 @@
               <div x-show="cfg.VeeamSoIsMfaEnabled" style="grid-column:span 2;">
                 <span class="ad-flabel" style="display:flex;align-items:center;gap:6px;">{{t "form.recovery_token"}} {{helpTip "wiz.help.VeeamSoRecoveryToken"}}</span>
                 <div style="display:flex;gap:8px;">
-                  <input type="text" name="VeeamSoRecoveryToken" value="{{.Config.VeeamSoRecoveryToken}}" class="ad-input mono" style="flex:1;">
+                  <input type="password" data-secret autocomplete="new-password" spellcheck="false" name="VeeamSoRecoveryToken" value="{{.Config.VeeamSoRecoveryToken}}" class="ad-input mono" style="flex:1;">
                   <button type="button" @click="fillGUID('VeeamSoRecoveryToken')" class="ad-gen" title="Generate"><span class="mi">casino</span></button>
                 </div>
               </div>
@@ -436,7 +436,7 @@
                 </div>
                 <div>
                   <span class="ad-flabel">{{t "form.vcsp_password"}}</span>
-                  <input type="text" name="VCSPPassword" value="{{.Config.VCSPPassword}}" class="ad-input mono">
+                  <input type="password" data-secret autocomplete="new-password" spellcheck="false" name="VCSPPassword" value="{{.Config.VCSPPassword}}" class="ad-input mono">
                 </div>
               </div>
             </div>
@@ -456,7 +456,7 @@
                 </label>
                 <div>
                   <span class="ad-flabel">{{t "form.so_config_password"}}</span>
-                  <input type="text" name="ConfigPasswordSo" value="{{.Config.ConfigPasswordSo}}" class="ad-input mono">
+                  <input type="password" data-secret autocomplete="new-password" spellcheck="false" name="ConfigPasswordSo" value="{{.Config.ConfigPasswordSo}}" class="ad-input mono">
                 </div>
               </div>
             </div>
