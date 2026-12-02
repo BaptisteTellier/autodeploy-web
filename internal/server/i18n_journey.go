@@ -101,6 +101,25 @@ var journeyEN = map[string]string{
 	"host.copy":             "Copy",
 	"host.copied":           "Copied",
 	"host.risk":             "These commands allow Basic authentication over HTTP: credentials travel in clear text. Keep the host on an isolated lab network, or use HTTPS (5986).",
+
+	// step 5: review panel
+	"review.totals":           "Total",
+	"review.rest_steps":       "REST steps: see the preview",
+	"review.connection":       "Connection",
+	"review.test":             "Test",
+	"review.test_ok":          "tested OK",
+	"review.test_err":         "test failed",
+	"review.test_none":        "not tested",
+	"review.test_na":          "no test available",
+	"review.creates":          "Creates {n} VM(s) on {target}",
+	"review.missing_output":   "no built media selected",
+	"review.ha_single":        "this VSA media was built with High Availability, but the topology has a single VSA",
+	"review.test_failed":      "The hypervisor connection test failed: check the address and credentials.",
+	"review.test_missing":     "The hypervisor connection is not tested yet (Connect & load, or Test).",
+	"review.media_seed":       "configuration disk",
+	"review.media_ks":         "kickstart",
+	"review.media_iso":        "patched ISO upload",
+	"deploy.test_unavailable": "No connection test is available for this provider.",
 }
 
 var journeyFR = map[string]string{
@@ -189,4 +208,22 @@ var journeyFR = map[string]string{
 	"host.copy":             "Copier",
 	"host.copied":           "Copié",
 	"host.risk":             "Ces commandes autorisent l'authentification Basic en HTTP : les identifiants circulent en clair. Gardez l'hôte sur un réseau de lab isolé, ou utilisez HTTPS (5986).",
+
+	"review.totals":           "Total",
+	"review.rest_steps":       "Étapes REST : voir l'aperçu",
+	"review.connection":       "Connexion",
+	"review.test":             "Tester",
+	"review.test_ok":          "testée, OK",
+	"review.test_err":         "échec du test",
+	"review.test_none":        "non testée",
+	"review.test_na":          "pas de test disponible",
+	"review.creates":          "Crée {n} VM sur {target}",
+	"review.missing_output":   "aucun média construit choisi",
+	"review.ha_single":        "ce média VSA a été construit avec la haute disponibilité, mais la topologie n'a qu'un VSA",
+	"review.test_failed":      "Le test de connexion à l'hyperviseur a échoué : vérifiez l'adresse et les identifiants.",
+	"review.test_missing":     "La connexion à l'hyperviseur n'est pas encore testée (Connecter & charger, ou Tester).",
+	"review.media_seed":       "disque de configuration",
+	"review.media_ks":         "kickstart",
+	"review.media_iso":        "envoi de l'ISO patchée",
+	"deploy.test_unavailable": "Aucun test de connexion n'est disponible pour ce fournisseur.",
 }

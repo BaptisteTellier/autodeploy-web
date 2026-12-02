@@ -141,12 +141,18 @@ func TestDeployStartSeedRefusals(t *testing.T) {
 	s.deps.DeployManager = deploy.NewManager(nil)
 	seedOutput(t, s, "seed1", map[string]any{"VeeamAdminIsTempPassword": true})
 	seedOutput(t, s, "seed2", nil)
+	seedOutput(t, s, "seedvia", map[string]any{"ApplianceType": "VIA"})
 	classicOutput(t, s, "classic1")
+	// A patched-ISO VIA output, for the mixed-method case.
+	viaDir := filepath.Join(s.deps.DataDir, "output", "classicvia")
+	_ = os.MkdirAll(viaDir, 0o700)
+	_ = os.WriteFile(filepath.Join(viaDir, jobConfigName), []byte(`{"LegacyISOPatch": true, "ApplianceType": "VIA", "Hostname": "oldvia"}`), 0o600)
+	_ = os.WriteFile(filepath.Join(viaDir, "oldvia.iso"), []byte("iso"), 0o600)
 
 	base := func() url.Values {
 		return url.Values{
 			"kind": {"vsa+proxy"}, "provider": {"proxmox"}, "vsa_base_iso": {"a.iso"}, "via_base_iso": {"a.iso"},
-			"node_0_output": {"seed2"}, "node_1_output": {"seed1"},
+			"node_0_output": {"seed2"}, "node_1_output": {"seedvia"},
 			// Building the client makes no network call; these only let it be built
 			// for the refusals that come after it (the address is never contacted).
 			"pve_url": {"https://127.0.0.1:1/api2/json"}, "pve_node": {"pve"}, "pve_storage": {"local-lvm"},
@@ -159,15 +165,22 @@ func TestDeployStartSeedRefusals(t *testing.T) {
 		status int
 		want   string
 	}{
-		{"mixed outputs", func(v url.Values) { v.Set("node_1_output", "classic1") }, 422, "either configuration disks or patched ISOs"},
+		{"mixed outputs", func(v url.Values) { v.Set("node_1_output", "classicvia") }, 422, "either configuration disks or patched ISOs"},
+		{"role mismatch", func(v url.Values) { v.Set("node_1_output", "seed1") }, 422, "does not match the slot role"},
+		{"same static IP", func(v url.Values) {
+			seedOutput(t, s, "ipvsa", map[string]any{"UseDHCP": false, "StaticIP": "10.0.0.5", "MacAddress": "00:50:56:aa:bb:01"})
+			seedOutput(t, s, "ipvia", map[string]any{"ApplianceType": "VIA", "UseDHCP": false, "StaticIP": "10.0.0.5", "MacAddress": "00:50:56:aa:bb:02"})
+			v.Set("node_0_output", "ipvsa")
+			v.Set("node_1_output", "ipvia")
+		}, 422, "10.0.0.5"},
 		{"kickstart and seed", func(v url.Values) { v.Set("remote_ks", "on") }, 422, "kickstart cannot be combined"},
 		{"seed with install mode none", func(v url.Values) {
-			seedOutput(t, s, "seed3", map[string]any{"InstallMode": "none"})
+			seedOutput(t, s, "seed3", map[string]any{"ApplianceType": "VIA", "InstallMode": "none"})
 			v.Set("node_1_output", "seed3")
 		}, 422, "install mode"},
 		{"wiring with a temporary admin password", func(v url.Values) {
 			v.Set("node_0_output", "seed1")
-			v.Set("node_1_output", "seed2")
+			v.Set("node_1_output", "seedvia")
 			v.Set("wire", "on")
 		}, 422, "temporary admin password"},
 	}

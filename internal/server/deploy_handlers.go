@@ -1057,6 +1057,7 @@ func (s *Server) handleDeployStart(w http.ResponseWriter, r *http.Request) {
 	nodes := make([]deploy.NodeDeploy, nodeCount)
 	seedCfgs := map[string]config.Config{} // seed outputs by job id, for the readiness hook
 	var primaryCfg config.Config           // first VSA's config — wiring creds come from it (non-standalone)
+	seenIP := map[string]bool{}
 	for i := 0; i < nodeCount; i++ {
 		jobid := strings.TrimSpace(r.FormValue(fmt.Sprintf("node_%d_output", i)))
 		if jobid == "" {
@@ -1088,6 +1089,20 @@ func (s *Server) handleDeployStart(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
 			return
+		}
+		// Blocking review-panel checks, re-done here so a direct POST cannot
+		// bypass them: the media must match the node role, and two nodes cannot
+		// share a static IP.
+		if strings.HasPrefix(role, "VSA") != (c.ApplianceType == "VSA") {
+			http.Error(w, translate(lang, "deploy.role_mismatch")+" ("+role+")", http.StatusUnprocessableEntity)
+			return
+		}
+		if !c.UseDHCP && c.StaticIP != "" {
+			if seenIP[c.StaticIP] {
+				http.Error(w, translate(lang, "deploy.ip_conflict")+" "+c.StaticIP, http.StatusUnprocessableEntity)
+				return
+			}
+			seenIP[c.StaticIP] = true
 		}
 		n.CPUs = atoiDefault(r.FormValue(fmt.Sprintf("node_%d_cpus", i)), 4)
 		n.MemoryMiB = atoiDefault(r.FormValue(fmt.Sprintf("node_%d_memory", i)), 8192)
@@ -1394,8 +1409,16 @@ func (s *Server) handleTestConnection(w http.ResponseWriter, r *http.Request) {
 		defer logoutCancel()
 		client.Logout(logoutCtx)
 		writeJSONStatus(w, http.StatusOK, result{OK: true, Message: translate(lang, "deploy.test_ok")})
+	case "hypervisor":
+		// The discovery call authenticates and lists resources: it is the
+		// connection test. Nutanix and XCP-ng have no discovery.
+		switch strings.TrimSpace(r.FormValue("provider")) {
+		case "nutanix", "xcpng":
+			writeJSONStatus(w, http.StatusOK, result{OK: false, Message: translate(lang, "deploy.test_unavailable")})
+			return
+		}
+		s.handleHypervisorDiscover(w, r)
 	default:
-		// TODO: kind=="hypervisor" → buildHypervisor + Hypervisor.Ping(ctx)
 		writeJSONStatus(w, http.StatusOK, result{OK: false, Message: "unsupported test kind: " + kind})
 	}
 }

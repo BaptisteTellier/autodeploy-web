@@ -144,3 +144,18 @@ func TestJourneyStripRendered(t *testing.T) {
 		}
 	}
 }
+
+// TestDeployReviewPanel: the deploy page carries the review panel and no
+// longer the permanent banner; Launch depends on the blocking warnings.
+func TestDeployReviewPanel(t *testing.T) {
+	s, h := newSeedServer(t)
+	body := getPage(t, s, h, "/deploy", "")
+	for _, want := range []string{`id="review-warnings"`, `:disabled="blocking"`, "REVIEW_MSG", `id="rest-preview"`, `id="deploy-provider"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("deploy page: %s missing", want)
+		}
+	}
+	if strings.Contains(body, "This provisions real VMs") {
+		t.Error("the permanent banner is still shown")
+	}
+}

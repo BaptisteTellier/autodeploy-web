@@ -18,9 +18,6 @@
 <div class="ad-card" style="padding:10px 14px;margin-bottom:14px;font-size:13px;"><span class="mi" style="font-size:16px;vertical-align:-3px;color:var(--vg-deep);">check_circle</span> {{t "journey.output_prefill"}} <a href="/jobs/{{.OutputID}}" class="mono">{{short8 .OutputID}}</a></div>
 {{end}}
 
-<div class="ad-warn" style="margin-bottom:18px;">
-  <span class="mi">warning</span>{{t "deploy.warning"}}
-</div>
 
 {{if or .RecentDeps .RecentOutputs}}
 <!-- Start from: recent deployments (Redeploy) and built media (Deploy this) -->
@@ -98,9 +95,17 @@
   const OUTPUTS_BY_ID = Object.fromEntries(OUTPUTS.map(o => [o.job_id, o]));
   const DEPLOY_PREFILL = {{.PrefillJSON}};
   const DEPLOY_SEED_PROVIDERS = {{.SeedProviders}};
+  const REVIEW_MSG = {
+    missing_output: {{tjs "review.missing_output"}}, role_mismatch: {{tjs "deploy.role_mismatch"}},
+    grub: {{tjs "deploy.warn_grub_bootwait"}}, ha_disabled: {{tjs "deploy.warn_ha_disabled"}}, ha_single: {{tjs "review.ha_single"}},
+    seed_mixed: {{tjs "deploy.warn_seed_mixed"}}, seed_unsupported: {{tjs "deploy.warn_seed_unsupported"}},
+    ip_conflict: {{tjs "deploy.ip_conflict"}}, license: {{tjs "deploy.wiring_needs_license"}}, seed_old: {{tjs "deploy.warn_seed_old_iso"}},
+    test_unavailable: {{tjs "deploy.test_unavailable"}}, test_failed: {{tjs "review.test_failed"}}, test_missing: {{tjs "review.test_missing"}},
+    media_seed: {{tjs "review.media_seed"}}, media_ks: {{tjs "review.media_ks"}}, media_iso: {{tjs "review.media_iso"}}
+  };
 </script>
 
-<form id="deploy-form" method="POST" action="/deploy"
+<form id="deploy-form" method="POST" action="/deploy" @input="tick++" @change="tick++"
       x-init="
         $watch('wire', function(v){ if(v) powerOn=true; });
         $watch('ks',   function(v){ if(v) powerOn=true; });
@@ -161,6 +166,46 @@
       "
       x-data="{ kind:'', sel:{}, ks:false, wire:false, wireAdv:false, wireNodeExp:false, wireS3:false, wireS3Compat:false, wireS3Overwrite:false, s3MountNode:'', ksbase:'{{.KSBaseURL}}', adv:{}, bootcmd:{}, edited:{}, provider:'proxmox', powerOn:false, licenseFile:'', bootWait:10, vsaISO:'', viaISO:'',
                 targetDeployID:'', targetInsecure:true,
+                tick:0,
+                /* Review panel (Component 4): reads the plain sizing inputs by name;
+                   reading this.tick makes Alpine re-evaluate on every form input. */
+                fval(name){ this.tick; const el=document.getElementsByName(name)[0]; return el ? el.value : ''; },
+                get reviewRows(){
+                  return this.displayOrder.map(idx => {
+                    const o=this.summ(idx), n=this.diskCountFor(idx);
+                    let disk=parseInt(this.fval('node_'+idx+'_disk_0'))||this.diskDefault(idx);
+                    if(n>1) disk+=parseInt(this.fval('node_'+idx+'_disk_1'))||this.diskDefault(idx);
+                    return { idx, role:this.roles[idx], host:o?.hostname||'', ip:o?.network||'',
+                      cpu:parseInt(this.fval('node_'+idx+'_cpus'))||4, mem:parseInt(this.fval('node_'+idx+'_memory'))||8192, disk,
+                      media: !o ? '' : (o.seed ? REVIEW_MSG.media_seed : (this.ks ? REVIEW_MSG.media_ks : REVIEW_MSG.media_iso)) };
+                  });
+                },
+                get reviewTotals(){ return this.reviewRows.reduce((t,r)=>({cpu:t.cpu+r.cpu, mem:t.mem+r.mem, disk:t.disk+r.disk}), {cpu:0,mem:0,disk:0}); },
+                get testable(){ return ['proxmox','vsphere','hyperv','workstation'].includes(this.provider); },
+                get warnings(){
+                  this.tick;
+                  const w=[], add=(level,text,anchor)=>w.push({level,text,anchor});
+                  this.displayOrder.forEach((idx,pos)=>{
+                    const o=this.summ(idx), label=(pos+1)+'. '+this.roles[idx];
+                    if(!this.sel[idx]) { add('blocking', label+' — '+REVIEW_MSG.missing_output, 'node-'+idx); return; }
+                    if(!o) return;
+                    if(this.roles[idx].indexOf('VSA')===0 ? o.appliance!=='VSA' : o.appliance==='VSA') add('blocking', label+' — '+REVIEW_MSG.role_mismatch, 'node-'+idx);
+                    if(this.ks && (o.grub_timeout||0) <= this.bootWait) add('advisory', label+' — '+REVIEW_MSG.grub, 'node-'+idx);
+                    if(this.roles[idx].startsWith('VSA') && this.isHA && !o.ha) add('advisory', label+' — '+REVIEW_MSG.ha_disabled, 'node-'+idx);
+                    if(this.roles[idx].startsWith('VSA') && !this.isHA && o.ha) add('advisory', label+' — '+REVIEW_MSG.ha_single, 'node-'+idx);
+                  });
+                  if(this.seedMixed) add('blocking', REVIEW_MSG.seed_mixed, 'deploy-provider');
+                  if(this.seedUnsupported) add('blocking', REVIEW_MSG.seed_unsupported, 'deploy-provider');
+                  if(this.ipConflict.length) add('blocking', REVIEW_MSG.ip_conflict+' '+this.ipConflict.join(', '), 'node-'+this.displayOrder[0]);
+                  if(this.wire && this.wiringNeedsLicense) add('advisory', REVIEW_MSG.license, 'rest-preview');
+                  if(this.seedOldISO) add('advisory', REVIEW_MSG.seed_old, 'deploy-provider');
+                  if(!this.testable) add('advisory', REVIEW_MSG.test_unavailable, 'deploy-provider');
+                  else if(this.disco.state==='err') add('advisory', REVIEW_MSG.test_failed, 'deploy-provider');
+                  else if(this.disco.state!=='ok') add('advisory', REVIEW_MSG.test_missing, 'deploy-provider');
+                  return w;
+                },
+                get blocking(){ return this.warnings.some(x=>x.level==='blocking'); },
+                jump(id){ const el=document.getElementById(id); if(el){ el.scrollIntoView({behavior:'smooth',block:'center'}); el.style.outline='2px solid #E5A100'; setTimeout(()=>el.style.outline='',1600); } },
                 testConn:{busy:false,state:'',msg:''},
                 res:{pve_node:'',pve_storage:'',pve_iso_storage:'',vm_bridge:'',vs_datacenter:'',vs_cluster:'',vs_resource_pool:'',vs_datastore:'',vs_iso_datastore:'',vs_network:'',vs_folder:'',hv_switch:'',hv_vm_path:'',ws_install_dir:'',ws_vnet:''},
                 manual:{},
@@ -334,7 +379,7 @@
                      x-text="groupLabel(roles[idx])"></div>
 
                 <!-- Node card -->
-                <div style="border:1px solid var(--bd2);border-radius:9px;padding:13px 14px;margin-bottom:10px;">
+                <div :id="'node-'+idx" style="border:1px solid var(--bd2);border-radius:9px;padding:13px 14px;margin-bottom:10px;">
                   <input type="hidden" :name="'node_'+idx+'_role'" :value="roles[idx]">
                   <div class="flex items-center gap-[10px]" style="margin-bottom:11px;">
                     <span class="ad-role" :class="'ad-role-'+roleKind(roles[idx])">
@@ -498,7 +543,7 @@
         <div class="ad-card-body space-y-3">
 
           <label class="block"><span class="ad-flabel">{{t "deploy.provider"}}</span>
-            <select name="provider" x-model="provider" @change="if(!ksCapable) ks=false" class="ad-select">
+            <select name="provider" id="deploy-provider" x-model="provider" @change="if(!ksCapable) ks=false" class="ad-select">
               <option value="proxmox">Proxmox VE</option>
               <option value="vsphere">VMware vSphere / vCenter (experimental)</option>
               <option value="hyperv">Microsoft Hyper-V</option>
@@ -1338,7 +1383,7 @@ Set-NetFirewallRule -Name "WINRM-HTTP-In-TCP" -RemoteAddress &lt;docker-host-ip&
                   </div>
                 </div>
 
-                <div style="margin-top:4px;">
+                <div style="margin-top:4px;" id="rest-preview">
                   <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap;">
                     <div style="display:flex;gap:2px;">
                       <button type="button" @click="restTab='ps'" :style="restTab==='ps'?'font-weight:700;':'opacity:.6;'" class="ad-btn ad-btn-secondary" style="height:28px;padding:0 10px;font-size:11.5px;">{{t "craft.tab_ps"}}</button>
@@ -1427,33 +1472,54 @@ Set-NetFirewallRule -Name "WINRM-HTTP-In-TCP" -RemoteAddress &lt;docker-host-ip&
           <template x-if="!roles.length">
             <div style="font-size:12px;color:var(--faint);padding:4px 0 8px;">{{t "deploy.select_topology"}}</div>
           </template>
-          <template x-for="idx in displayOrder" :key="idx">
-            <div style="display:flex;align-items:center;gap:8px;padding:6px 0;font-size:12.5px;border-bottom:1px solid var(--line);">
-              <span style="width:7px;height:7px;border-radius:999px;flex-shrink:0;" :style="'background:'+roleDot(roles[idx])"></span>
-              <span style="font-family:var(--font-mono);color:var(--ink);" x-text="(summ(idx)?.hostname) || roles[idx]"></span>
-              <span style="margin-left:auto;font-family:var(--font-mono);color:var(--muted);" x-text="(summ(idx)?.network) || '—'"></span>
+          <template x-for="r in reviewRows" :key="r.idx">
+            <div style="padding:6px 0;font-size:12px;border-bottom:1px solid var(--line);">
+              <div style="display:flex;align-items:center;gap:8px;">
+                <span style="width:7px;height:7px;border-radius:999px;flex-shrink:0;" :style="'background:'+roleDot(r.role)"></span>
+                <span style="font-family:var(--font-mono);color:var(--ink);" x-text="r.host || r.role"></span>
+                <span style="margin-left:auto;font-family:var(--font-mono);color:var(--muted);" x-text="r.ip || '—'"></span>
+              </div>
+              <div style="color:var(--faint);font-size:11px;margin:2px 0 0 15px;font-family:var(--font-mono);"
+                   x-text="r.role+' · '+r.cpu+' vCPU · '+Math.round(r.mem/1024)+' GiB · '+r.disk+' GiB'+(r.media?' · '+r.media:'')"></div>
             </div>
           </template>
+          <div x-show="reviewRows.length" x-cloak style="display:flex;justify-content:space-between;padding:7px 0 3px;font-size:12px;">
+            <span style="color:var(--muted);">{{t "review.totals"}}</span>
+            <span style="font-weight:600;font-family:var(--font-mono);" x-text="reviewTotals.cpu+' vCPU · '+Math.round(reviewTotals.mem/1024)+' GiB · '+reviewTotals.disk+' GiB'"></span>
+          </div>
           <div style="display:flex;justify-content:space-between;padding:9px 0 3px;font-size:12.5px;"><span style="color:var(--muted);">{{t "deploy.plan_provider"}}</span><span style="font-weight:600;" x-text="document.querySelector('[name=provider] option:checked')?.textContent || provider"></span></div>
           <div style="display:flex;justify-content:space-between;padding:5px 0;font-size:12.5px;"><span style="color:var(--muted);">{{t "deploy.plan_boot_mode"}}</span><span style="font-weight:600;" x-text="anySeed ? {{tjs "deploy.boot_mode_seed"}} : (ks ? {{tjs "deploy.boot_mode_ks"}} : {{tjs "deploy.boot_mode_iso"}})"></span></div>
           <div style="display:flex;justify-content:space-between;padding:5px 0;font-size:12.5px;"><span style="color:var(--muted);">{{t "deploy.plan_rest_wiring"}}</span><span style="font-weight:600;" :style="wire ? 'color:var(--vg-deep);' : 'color:var(--muted);'" x-text="wire ? {{tjs "deploy.on"}} : {{tjs "deploy.off"}}"></span></div>
+          <div x-show="wire" x-cloak style="font-size:11.5px;padding:0 0 4px;"><a href="#rest-preview" @click.prevent="jump('rest-preview')" class="ad-btn-link" style="font-size:11.5px;">{{t "review.rest_steps"}}</a></div>
+          <div style="display:flex;justify-content:space-between;align-items:center;padding:5px 0;font-size:12.5px;">
+            <span style="color:var(--muted);">{{t "review.connection"}}</span>
+            <span style="display:flex;align-items:center;gap:6px;">
+              <span style="font-weight:600;" :style="disco.state==='ok' ? 'color:var(--vg-deep);' : (disco.state==='err' ? 'color:#8C2A1F;' : 'color:var(--muted);')"
+                    x-text="!testable ? {{tjs "review.test_na"}} : (disco.busy ? '…' : (disco.state==='ok' ? {{tjs "review.test_ok"}} : (disco.state==='err' ? {{tjs "review.test_err"}} : {{tjs "review.test_none"}})))"></span>
+              <button type="button" x-show="testable" x-cloak @click="connectLoad(provider)" :disabled="disco.busy" class="ad-btn ad-btn-secondary" style="height:26px;padding:0 8px;font-size:11px;">{{t "review.test"}}</button>
+            </span>
+          </div>
         </div>
-        <!-- Pre-flight footer: green when OK, amber when duplicate IPs detected -->
-        <div x-show="!ipConflict.length && !wiringNeedsLicense" x-cloak style="padding:10px 16px;background:var(--vg-tint);border-top:1px solid var(--vg-100);display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--vg-deep);">
+        <!-- Warnings: blocking ones disable Launch (the server refuses them too) -->
+        <div x-show="!warnings.length" x-cloak style="padding:10px 16px;background:var(--vg-tint);border-top:1px solid var(--vg-100);display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--vg-deep);">
           <span class="mi" style="font-size:15px;">verified</span>{{t "deploy.preflight_ok"}}
         </div>
-        <div x-show="!ipConflict.length && wiringNeedsLicense" x-cloak style="padding:10px 16px;background:#FDF4E3;border-top:1px solid #EFDCB4;display:flex;align-items:flex-start;gap:8px;font-size:11.5px;color:#8A5A00;">
-          <span class="mi" style="font-size:15px;">warning</span><span>{{t "deploy.wiring_needs_license"}}</span>
-        </div>
-        <div x-show="ipConflict.length" x-cloak style="padding:10px 16px;background:#FCEEEC;border-top:1px solid #F3D6D1;display:flex;align-items:flex-start;gap:8px;font-size:11.5px;color:#8C2A1F;">
-          <span class="mi" style="font-size:15px;">error</span><span x-text="'{{t "deploy.ip_conflict"}} ' + ipConflict.join(', ')"></span>
+        <div x-show="warnings.length" x-cloak id="review-warnings" style="border-top:1px solid var(--line);">
+          <template x-for="(w, i) in warnings" :key="i">
+            <a href="#" @click.prevent="jump(w.anchor)" style="display:flex;align-items:flex-start;gap:8px;padding:8px 16px;font-size:11.5px;text-decoration:none;border-bottom:1px solid var(--line);"
+               :style="w.level==='blocking' ? 'background:#FCEEEC;color:#8C2A1F;' : 'background:#FDF4E3;color:#8A5A00;'">
+              <span class="mi" style="font-size:15px;" x-text="w.level==='blocking' ? 'error' : 'warning'"></span><span x-text="w.text"></span>
+            </a>
+          </template>
         </div>
       </div>
 
-      <button type="submit" :disabled="ipConflict.length > 0 || seedMixed || seedUnsupported"
+      <button type="submit" :disabled="blocking"
               class="ad-btn ad-btn-primary ad-btn-lg ad-btn-hero ad-btn-block">
         <span class="mi" style="font-size:21px;">rocket_launch</span>{{t "deploy.launch"}}
       </button>
+      <div x-show="roles.length" x-cloak style="font-size:12px;color:var(--body);text-align:center;font-weight:600;"
+           x-text="{{tjs "review.creates"}}.replace('{n}', roles.length).replace('{target}', document.querySelector('[name=provider] option:checked')?.textContent || provider)"></div>
       <div style="font-size:11.5px;color:var(--faint);text-align:center;line-height:1.5;">{{t "deploy.plan_footnote"}}</div>
     </div>
   </div>

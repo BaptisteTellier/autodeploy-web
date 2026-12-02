@@ -116,3 +116,35 @@ func TestHandleTestConnectionVBR_BadTarget(t *testing.T) {
 		t.Error("expected a non-empty error message")
 	}
 }
+
+// TestHandleTestConnectionHypervisor: kind=hypervisor runs the provider's
+// discovery as the connection test; Nutanix and XCP-ng have none.
+func TestHandleTestConnectionHypervisor(t *testing.T) {
+	routes := testServerForConn(t)
+	post := func(form url.Values) (bool, string) {
+		req := httptest.NewRequest(http.MethodPost, "/deploy/test-connection", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rr := httptest.NewRecorder()
+		routes.ServeHTTP(rr, req)
+		var out struct {
+			OK      bool   `json:"ok"`
+			Message string `json:"message"`
+		}
+		if err := json.NewDecoder(rr.Body).Decode(&out); err != nil {
+			t.Fatalf("decode: %v (%s)", err, rr.Body.String())
+		}
+		return out.OK, out.Message
+	}
+	for _, p := range []string{"nutanix", "xcpng"} {
+		ok, msg := post(url.Values{"kind": {"hypervisor"}, "provider": {p}})
+		if ok || !strings.Contains(msg, "No connection test") {
+			t.Errorf("%s: ok=%v msg=%q, want no test available", p, ok, msg)
+		}
+	}
+	// Proxmox on a closed port: the discovery fails, so the test fails.
+	ok, msg := post(url.Values{"kind": {"hypervisor"}, "provider": {"proxmox"},
+		"pve_url": {"https://127.0.0.1:1/api2/json"}, "pve_token_id": {"u@pam!t"}, "pve_token_secret": {"x"}})
+	if ok || msg == "" {
+		t.Errorf("unreachable proxmox: ok=%v msg=%q", ok, msg)
+	}
+}
