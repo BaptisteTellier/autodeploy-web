@@ -78,19 +78,22 @@ func TestUploadScriptsFinalNameOnlyInFinalize(t *testing.T) {
 		t.Fatalf("partialName = %q", partial)
 	}
 	for _, first := range []bool{true, false} {
-		s := uploadChunkScript(partial, first, "QUJD")
+		s := uploadStdinScript(partial, first)
 		if !strings.Contains(s, "'"+partial+"'") {
-			t.Errorf("chunk script (first=%v) does not write the partial file:\n%s", first, s)
+			t.Errorf("upload script (first=%v) does not write the partial file:\n%s", first, s)
 		}
 		if strings.Contains(s, "'"+final+"'") {
-			t.Errorf("chunk script (first=%v) references the final name:\n%s", first, s)
+			t.Errorf("upload script (first=%v) references the final name:\n%s", first, s)
+		}
+		if !strings.Contains(s, "$input") {
+			t.Errorf("upload script (first=%v) must read its data from stdin:\n%s", first, s)
 		}
 	}
-	if !strings.Contains(uploadChunkScript(partial, true, "QUJD"), "WriteAllBytes") {
-		t.Errorf("first chunk must create/truncate the partial file")
+	if !strings.Contains(uploadStdinScript(partial, true), "FileMode]::Create") {
+		t.Errorf("first batch must create/truncate the partial file")
 	}
-	if !strings.Contains(uploadChunkScript(partial, false, "QUJD"), "FileMode]::Append") {
-		t.Errorf("later chunks must append")
+	if !strings.Contains(uploadStdinScript(partial, false), "FileMode]::Append") {
+		t.Errorf("later batches must append")
 	}
 	f := finalizeUploadScript(partial, final)
 	for _, want := range []string{"Move-Item", "-LiteralPath '" + partial + "'", "-Destination '" + final + "'", "-Force"} {

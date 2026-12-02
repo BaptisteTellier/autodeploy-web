@@ -2,11 +2,9 @@ package hypervisor
 
 import (
 	"context"
-	"encoding/base64"
 	"fmt"
 	"io"
 	"net"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -150,9 +148,9 @@ func (w *Workstation) getClient() (*winrm.Client, error) {
 		nil, nil, nil,
 		0,
 	)
-	// Raise the WinRM envelope from the 150 KB default so the chunked ISO upload's
-	// per-command payload isn't truncated client-side (server still caps at its
-	// MaxEnvelopeSizekb, default 500 KB — UploadISO keeps chunks small to fit).
+	// Raise the WinRM envelope from the 150 KB default (the server still caps at
+	// its MaxEnvelopeSizekb, default 500 KB — winrmUpload keeps each stdin Send
+	// request around 256 KB).
 	params := winrm.NewParameters("PT60S", "en-US", 1024*1024)
 	c, err := winrm.NewClientWithParameters(ep, w.cfg.Username, w.cfg.Password, params)
 	if err != nil {
@@ -170,14 +168,22 @@ func (w *Workstation) getClient() (*winrm.Client, error) {
 // vmrun.exe writes its error messages to stdout rather than stderr, so stderr
 // alone is often empty on failure — both streams are surfaced.
 func (w *Workstation) runPS(ctx context.Context, script string) (string, error) {
+	return w.runPSInput(ctx, script, nil)
+}
+
+// runPSInput is runPS with the script's stdin fed from stdin (nil for none).
+func (w *Workstation) runPSInput(ctx context.Context, script string, stdin io.Reader) (string, error) {
 	if w.runner != nil {
+		if stdin != nil {
+			_, _ = io.Copy(io.Discard, stdin)
+		}
 		return w.runner(ctx, script)
 	}
 	c, err := w.getClient()
 	if err != nil {
 		return "", err
 	}
-	stdout, stderr, code, err := c.RunPSWithContext(ctx, script)
+	stdout, stderr, code, err := runWinRMPS(ctx, c, script, stdin)
 	if err != nil {
 		return "", fmt.Errorf("workstation: winrm transport: %w", err)
 	}
@@ -197,78 +203,12 @@ func (w *Workstation) runPS(ctx context.Context, script string) (string, error) 
 	return strings.TrimSpace(stdout), nil
 }
 
-// UploadISO transfers a local ISO to the host's ISODir via WinRM using
-// base64-chunked upload (same approach as hyperv.go). The first chunk creates
-// (or truncates) the destination file; subsequent chunks append.
+// UploadISO transfers a local ISO to the host's ISODir over WinRM, streamed
+// on the remote command's stdin like the Hyper-V backend (see winrmUpload).
 func (w *Workstation) UploadISO(ctx context.Context, localPath string, progress ProgressFunc) (string, error) {
-	// 64 KiB raw → ~235 KB per WinRM command, under the server's default 500 KB
-	// MaxEnvelopeSizekb (a 2 MiB chunk produced a ~2.7 MB command → HTTP 413).
-	const chunkSize = 64 * 1024
-
-	name := filepath.Base(localPath)
-	destPath := w.cfg.ISODir + `\` + name
-	partialPath := partialName(destPath)
-
-	f, err := os.Open(localPath)
-	if err != nil {
-		return "", fmt.Errorf("workstation: UploadISO: open %q: %w", localPath, err)
-	}
-	defer func() { _ = f.Close() }()
-
-	st, err := f.Stat()
-	if err != nil {
-		return "", fmt.Errorf("workstation: UploadISO: stat %q: %w", localPath, err)
-	}
-	total := st.Size()
-
-	buf := make([]byte, chunkSize)
-	var done int64
-	first := true
-
-	for {
-		if ctx.Err() != nil {
-			return "", fmt.Errorf("workstation: UploadISO: %w", ctx.Err())
-		}
-
-		n, readErr := f.Read(buf)
-		if n > 0 {
-			chunk := buf[:n]
-			b64 := base64.StdEncoding.EncodeToString(chunk)
-
-			// Chunks go to "<name>.partial"; the first one creates or truncates it.
-			script := uploadChunkScript(partialPath, first, b64)
-			first = false
-
-			if _, err := w.runPS(ctx, script); err != nil {
-				return "", fmt.Errorf("workstation: UploadISO: write chunk at offset %d: %w", done, err)
-			}
-
-			done += int64(n)
-			if progress != nil {
-				progress(done, total)
-			}
-		}
-
-		if readErr != nil {
-			if readErr == io.EOF {
-				break
-			}
-			return "", fmt.Errorf("workstation: UploadISO: read %q: %w", localPath, readErr)
-		}
-	}
-
-	// An empty file never sent a chunk: create the partial so the move works.
-	if first {
-		if _, err := w.runPS(ctx, uploadChunkScript(partialPath, true, "")); err != nil {
-			return "", fmt.Errorf("workstation: UploadISO: create %q: %w", partialPath, err)
-		}
-	}
-	if _, err := w.runPS(ctx, finalizeUploadScript(partialPath, destPath)); err != nil {
-		return "", fmt.Errorf("workstation: UploadISO: finalize %q: %w", destPath, err)
-	}
-
-	if progress != nil {
-		progress(total, total)
+	destPath := w.cfg.ISODir + `\` + filepath.Base(localPath)
+	if err := winrmUpload(ctx, w.runPSInput, localPath, partialName(destPath), destPath, progress); err != nil {
+		return "", fmt.Errorf("workstation: UploadISO: %w", err)
 	}
 	return destPath, nil
 }

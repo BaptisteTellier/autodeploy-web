@@ -10,27 +10,33 @@ import (
 // VMware Workstation). They are pure functions so tests can assert on the exact
 // text that is sent to the host.
 
-// uploadChunkScript writes one base64 chunk of an ISO to dest on the Windows
-// host. The first chunk creates (or truncates) dest, later chunks append. dest
-// is always the temporary "<name>.partial" path: the final name only appears
-// in finalizeUploadScript, so an interrupted upload never leaves a truncated
-// file under the name that FindISO looks for.
-func uploadChunkScript(dest string, first bool, b64 string) string {
+// uploadStdinScript writes the base64 lines it reads on stdin to dest on the
+// Windows host and prints the file length. The first batch creates (or
+// truncates) dest, later batches append. dest is always the temporary
+// "<name>.partial" path: the final name only appears in finalizeUploadScript,
+// so an interrupted upload never leaves a truncated file under the name that
+// FindISO looks for. A FileStream keeps the host from buffering the file.
+func uploadStdinScript(dest string, first bool) string {
+	mode := "Append"
 	if first {
-		return fmt.Sprintf(`
-$bytes = [Convert]::FromBase64String('%s')
-$dest  = '%s'
-$dir   = Split-Path $dest
-if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
-[IO.File]::WriteAllBytes($dest, $bytes)
-`, psLit(b64), psLit(dest))
+		mode = "Create"
 	}
-	// Append via a FileStream so the remote host never buffers the full file.
 	return fmt.Sprintf(`
-$bytes = [Convert]::FromBase64String('%s')
-$fs = [IO.File]::Open('%s', [IO.FileMode]::Append, [IO.FileAccess]::Write, [IO.FileShare]::None)
-try { $fs.Write($bytes, 0, $bytes.Length) } finally { $fs.Close() }
-`, psLit(b64), psLit(dest))
+$ErrorActionPreference = 'Stop'
+$dest = '%s'
+$dir  = Split-Path $dest
+if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+$fs = [IO.File]::Open($dest, [IO.FileMode]::%s, [IO.FileAccess]::Write, [IO.FileShare]::None)
+try {
+    foreach ($line in $input) {
+        if ($line.Length -gt 0) {
+            $bytes = [Convert]::FromBase64String($line)
+            $fs.Write($bytes, 0, $bytes.Length)
+        }
+    }
+} finally { $fs.Close() }
+(Get-Item -LiteralPath $dest).Length
+`, psLit(dest), mode)
 }
 
 // finalizeUploadScript moves a completed "<name>.partial" upload over the final

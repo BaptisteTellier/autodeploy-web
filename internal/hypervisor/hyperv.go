@@ -2,10 +2,8 @@ package hypervisor
 
 import (
 	"context"
-	"encoding/base64"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -83,10 +81,9 @@ func (h *HyperV) getClient() (*winrm.Client, error) {
 		nil, nil, nil, // no custom CA/cert/key
 		0, // use library default 60 s timeout
 	)
-	// Raise the WinRM envelope from the 150 KB default so the chunked ISO upload's
-	// per-command payload isn't truncated client-side. The server still caps at
-	// its MaxEnvelopeSizekb (default 500 KB), which is why UploadISO keeps chunks
-	// small.
+	// Raise the WinRM envelope from the 150 KB default. The server still caps
+	// at its MaxEnvelopeSizekb (default 500 KB), which is why winrmUpload keeps
+	// each stdin Send request around 256 KB.
 	params := winrm.NewParameters("PT60S", "en-US", 1024*1024)
 	c, err := winrm.NewClientWithParameters(ep, h.cfg.Username, h.cfg.Password, params)
 	if err != nil {
@@ -104,14 +101,22 @@ func (h *HyperV) getClient() (*winrm.Client, error) {
 // On a non-zero exit code the stderr output is included in the returned error
 // so callers get actionable diagnostics.
 func (h *HyperV) runPS(ctx context.Context, script string) (string, error) {
+	return h.runPSInput(ctx, script, nil)
+}
+
+// runPSInput is runPS with the script's stdin fed from stdin (nil for none).
+func (h *HyperV) runPSInput(ctx context.Context, script string, stdin io.Reader) (string, error) {
 	if h.runner != nil {
+		if stdin != nil {
+			_, _ = io.Copy(io.Discard, stdin)
+		}
 		return h.runner(ctx, script)
 	}
 	c, err := h.getClient()
 	if err != nil {
 		return "", err
 	}
-	stdout, stderr, code, err := c.RunPSWithContext(ctx, script)
+	stdout, stderr, code, err := runWinRMPS(ctx, c, script, stdin)
 	if err != nil {
 		return "", fmt.Errorf("hyperv: winrm transport: %w", err)
 	}
@@ -121,86 +126,17 @@ func (h *HyperV) runPS(ctx context.Context, script string) (string, error) {
 	return strings.TrimSpace(stdout), nil
 }
 
-// UploadISO transfers a local ISO to the host's ISOPath via WinRM by streaming
-// the file in base64-encoded chunks (~2 MiB each). The first chunk creates (or
-// truncates) the destination file; subsequent chunks append. The ProgressFunc is
-// called after each chunk so the deploy UI progress bar stays live.
+// UploadISO transfers a local ISO to the host's ISOPath over WinRM: the file
+// is streamed as base64 lines on the remote command's stdin (see
+// winrmUpload) into "<name>.partial", then moved to its final name.
 //
-// NOTE: Streaming a 15–20 GiB Veeam ISO over WinRM with base64 encoding is
-// slow (typically 35–60 min on a LAN). Administrators are strongly encouraged
-// to pre-stage ISOs directly at cfg.ISOPath on the Windows host; FindISO will
-// then short-circuit and skip the upload entirely.
+// NOTE: streaming a 15–20 GiB Veeam ISO over WinRM is slow. Administrators are
+// strongly encouraged to pre-stage ISOs directly at cfg.ISOPath on the Windows
+// host; FindISO will then short-circuit and skip the upload entirely.
 func (h *HyperV) UploadISO(ctx context.Context, localPath string, progress ProgressFunc) (string, error) {
-	// 64 KiB raw → ~235 KB per WinRM command (base64 + UTF-16 EncodedCommand),
-	// well under the server's default 500 KB MaxEnvelopeSizekb (a 2 MiB chunk
-	// produced a ~2.7 MB command → HTTP 413). ISO upload over WinRM is slow
-	// regardless — pre-stage the ISO to skip it.
-	const chunkSize = 64 * 1024
-
-	name := filepath.Base(localPath)
-	destPath := h.cfg.ISOPath + `\` + name
-	partialPath := partialName(destPath)
-
-	f, err := os.Open(localPath)
-	if err != nil {
-		return "", fmt.Errorf("hyperv: UploadISO: open %q: %w", localPath, err)
-	}
-	defer func() { _ = f.Close() }()
-
-	st, err := f.Stat()
-	if err != nil {
-		return "", fmt.Errorf("hyperv: UploadISO: stat %q: %w", localPath, err)
-	}
-	total := st.Size()
-
-	buf := make([]byte, chunkSize)
-	var done int64
-	first := true
-
-	for {
-		if ctx.Err() != nil {
-			return "", fmt.Errorf("hyperv: UploadISO: %w", ctx.Err())
-		}
-
-		n, readErr := f.Read(buf)
-		if n > 0 {
-			chunk := buf[:n]
-			b64 := base64.StdEncoding.EncodeToString(chunk)
-
-			// Chunks go to "<name>.partial"; the first one creates or truncates it.
-			script := uploadChunkScript(partialPath, first, b64)
-			first = false
-
-			if _, err := h.runPS(ctx, script); err != nil {
-				return "", fmt.Errorf("hyperv: UploadISO: write chunk at offset %d: %w", done, err)
-			}
-
-			done += int64(n)
-			if progress != nil {
-				progress(done, total)
-			}
-		}
-
-		if readErr != nil {
-			if readErr == io.EOF {
-				break
-			}
-			return "", fmt.Errorf("hyperv: UploadISO: read %q: %w", localPath, readErr)
-		}
-	}
-
-	// An empty file never sent a chunk: create the partial so the move works.
-	if first {
-		if _, err := h.runPS(ctx, uploadChunkScript(partialPath, true, "")); err != nil {
-			return "", fmt.Errorf("hyperv: UploadISO: create %q: %w", partialPath, err)
-		}
-	}
-	if _, err := h.runPS(ctx, finalizeUploadScript(partialPath, destPath)); err != nil {
-		return "", fmt.Errorf("hyperv: UploadISO: finalize %q: %w", destPath, err)
-	}
-
-	if progress != nil {
-		progress(total, total) // guarantee 100 %
+	destPath := h.cfg.ISOPath + `\` + filepath.Base(localPath)
+	if err := winrmUpload(ctx, h.runPSInput, localPath, partialName(destPath), destPath, progress); err != nil {
+		return "", fmt.Errorf("hyperv: UploadISO: %w", err)
 	}
 	return destPath, nil
 }
