@@ -53,8 +53,29 @@ func (s *Server) handleWizard(w http.ResponseWriter, r *http.Request) {
 	} else {
 		config.FreshSecrets().Apply(&cfg)
 	}
+	// ?preset= starts from an example or a saved template; its method wins.
+	presetName := r.URL.Query().Get("preset")
+	var exampleReq []string
+	if presetName != "" {
+		if e, ok := exampleForForm(presetName); ok {
+			cfg, exampleReq = e.Config, e.RequiredFields
+		} else if s.deps.Store != nil {
+			if c, err := s.deps.Store.Load(presetName); err == nil {
+				cfg = c
+			}
+		}
+		method = cfg.Method()
+	}
+	var presets []config.PresetInfo
+	if s.deps.Store != nil {
+		presets, _ = s.deps.Store.List()
+	}
 	data := map[string]any{
 		"Config":          cfg,
+		"Presets":         presets,
+		"PresetName":      presetName,
+		"Examples":        examples,
+		"ExampleRequired": exampleReq,
 		"Seed":            method == config.MethodSeed,
 		"Method":          map[bool]string{true: "seed", false: "legacy"}[method == config.MethodSeed],
 		"InstallModes":    config.InstallModesBuild,

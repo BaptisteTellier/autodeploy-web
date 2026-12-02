@@ -1396,3 +1396,11 @@ window.adwUpload = function (input, statusId) {
       adwAlert(adwMsg('uploadFailed') + ' ' + e.message);
     });
 };
+
+// Example templates: outline the fields the user must fill or check
+// (window.ADW_EXAMPLE_REQUIRED, set by the form and the wizard).
+document.addEventListener('DOMContentLoaded', () => {
+  (window.ADW_EXAMPLE_REQUIRED || []).forEach(name => {
+    document.querySelectorAll('[name="' + CSS.escape(name) + '"]').forEach(el => el.classList.add('adw-need'));
+  });
+});

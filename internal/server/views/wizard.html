@@ -10,7 +10,7 @@
        method: '{{if .Seed}}seed{{else}}legacy{{end}}',
        stepLabel0: {{tjs "wiz.steplabel.0"}},
        {{if .Seed}}stepLabels: [{{tjs "wiz.steplabel.seed.1"}},{{tjs "wiz.steplabel.seed.2"}},{{tjs "wiz.steplabel.seed.3"}},{{tjs "wiz.steplabel.seed.4"}},{{tjs "wiz.steplabel.seed.5"}},{{tjs "wiz.steplabel.seed.6"}}],
-       init: {InstallMode: {{jsonStr .Config.InstallMode}}, UseDHCP: {{if .Config.UseDHCP}}true{{else}}false{{end}}, VeeamAdminIsMfaEnabled: {{if .Config.VeeamAdminIsMfaEnabled}}true{{else}}false{{end}}, VeeamSoIsEnabled: {{if .Config.VeeamSoIsEnabled}}true{{else}}false{{end}}, VeeamSoIsMfaEnabled: {{if .Config.VeeamSoIsMfaEnabled}}true{{else}}false{{end}}, NtpStrict: {{if .Config.NtpStrict}}true{{else}}false{{end}}},
+       init: {ApplianceType: {{jsonStr .Config.ApplianceType}}, InstallMode: {{jsonStr .Config.InstallMode}}, UseDHCP: {{if .Config.UseDHCP}}true{{else}}false{{end}}, VeeamAdminIsMfaEnabled: {{if .Config.VeeamAdminIsMfaEnabled}}true{{else}}false{{end}}, VeeamSoIsEnabled: {{if .Config.VeeamSoIsEnabled}}true{{else}}false{{end}}, VeeamSoIsMfaEnabled: {{if .Config.VeeamSoIsMfaEnabled}}true{{else}}false{{end}}, NtpStrict: {{if .Config.NtpStrict}}true{{else}}false{{end}}},
        {{else}}stepLabels: [{{tjs "wiz.steplabel.1"}},{{tjs "wiz.steplabel.2"}},{{tjs "wiz.steplabel.3"}},{{tjs "wiz.steplabel.4"}},{{tjs "wiz.steplabel.5"}},{{tjs "wiz.steplabel.6"}}],
        {{end}}stepOf: {{tjs "wiz.step_of"}},
        stepConfigSuffix: {{tjs "wiz.step5_configure"}},
@@ -26,6 +26,11 @@
      })" x-cloak style="max-width:780px;margin:0 auto;">
 
   {{template "journey_strip" (journey "configure" "")}}
+{{if .ExampleRequired}}
+<div id="example-banner" class="ad-warn" style="margin-bottom:14px;"><span class="mi">lightbulb</span>{{t "example.banner"}}</div>
+<script>window.ADW_EXAMPLE_REQUIRED = {{.ExampleRequired}};</script>
+{{end}}
+
   <!-- header -->
   <div style="text-align:center;margin-bottom:8px;">
     <div class="ad-h1">{{t "wiz.page_title"}}</div>
@@ -85,6 +90,15 @@
         </div>
         {{template "method_diff" .}}
         <div style="font-size:11.5px;color:var(--faint);margin-top:10px;">{{t "form.method_switch_note"}}</div>
+        <label style="display:flex;flex-direction:column;gap:5px;margin-top:16px;max-width:380px;">
+          <span class="ad-grouplabel">{{t "wiz.start_from"}}</span>
+          <select id="wizard-start-from" class="ad-select" data-method="{{.Method}}"
+                  onchange="location.href = this.value ? '/wizard?preset=' + encodeURIComponent(this.value) : '/wizard?method=' + this.dataset.method">
+            <option value="">{{t "wiz.start_blank"}}</option>
+            {{if .Examples}}<optgroup label="{{t "tpl.examples"}}">{{range .Examples}}<option value="{{.Name}}" {{if eq .Name $.PresetName}}selected{{end}}>{{.Name}}</option>{{end}}</optgroup>{{end}}
+            {{if .Presets}}<optgroup label="{{t "tpl.title"}}">{{range .Presets}}<option value="{{.Name}}" {{if eq .Name $.PresetName}}selected{{end}}>{{.Name}}</option>{{end}}</optgroup>{{end}}
+          </select>
+        </label>
       </div>
 
       <!-- ===== STEP 1: Source ISO & appliance ===== -->

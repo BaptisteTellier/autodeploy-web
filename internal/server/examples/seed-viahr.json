@@ -1,0 +1,27 @@
+{
+  "_example": {
+    "script_version": "2.10",
+    "required_fields": [
+      "Hostname",
+      "VeeamAdminPassword",
+      "VeeamAdminMfaSecretKey",
+      "VeeamSoPassword",
+      "VeeamSoMfaSecretKey",
+      "VeeamSoRecoveryToken"
+    ]
+  },
+  "LegacyISOPatch": false,
+  "ApplianceType": "VIAHR",
+  "Hostname": "vhr01",
+  "VeeamAdminPassword": "",
+  "VeeamAdminIsMfaEnabled": true,
+  "VeeamAdminMfaSecretKey": "",
+  "VeeamSoIsEnabled": true,
+  "VeeamSoPassword": "",
+  "VeeamSoMfaSecretKey": "",
+  "VeeamSoRecoveryToken": "",
+  "NtpServer": [
+    "time.nist.gov"
+  ],
+  "NtpRunSync": true
+}

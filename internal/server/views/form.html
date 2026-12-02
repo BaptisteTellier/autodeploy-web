@@ -43,6 +43,10 @@
   </div>
 </div>
 
+{{if .ExampleRequired}}
+<div id="example-banner" class="ad-warn" style="margin-bottom:14px;"><span class="mi">lightbulb</span>{{t "example.banner"}}</div>
+<script>window.ADW_EXAMPLE_REQUIRED = {{.ExampleRequired}};</script>
+{{end}}
 <!-- preset toolbar -->
 <div class="ad-card" style="padding:13px 16px;display:flex;flex-wrap:wrap;gap:16px;align-items:flex-end;margin-bottom:18px;">
   <div>
@@ -52,6 +56,7 @@
               onchange="if (this.value) { document.getElementById('preset_name').value=this.value; location.href='/new?preset='+encodeURIComponent(this.value); }">
         <option value="">{{t "form.select_dash"}}</option>
         {{range .Presets}}<option value="{{.Name}}" {{if eq .Name $.PresetName}}selected{{end}}>{{.Name}}</option>{{end}}
+        {{if .Examples}}<optgroup label="{{t "tpl.examples"}}">{{range .Examples}}<option value="{{.Name}}" {{if eq .Name $.PresetName}}selected{{end}}>{{.Name}}</option>{{end}}</optgroup>{{end}}
       </select>
       <button type="button" title="{{t "form.delete_preset"}}" class="ad-del" @click="deletePreset()"><span class="mi">delete</span></button>
     </div>

@@ -176,6 +176,14 @@ var journeyEN = map[string]string{
 	"media.exit_hint":         "Exit code of autodeploy.ps1: 0 means success.",
 	"deploy.remove_history":   "Remove from history",
 	"deploy.remove_history_q": "Remove deployment {id} from the history? Its VMs are not touched.",
+
+	// step 8: example templates
+	"tpl.examples":       "Examples",
+	"tpl.example":        "example",
+	"tpl.example_locked": "Examples are read-only: save a copy under another name.",
+	"example.banner":     "Example template: fill or check the outlined fields. The passwords and MFA keys were generated: note them before you build.",
+	"wiz.start_from":     "Start from",
+	"wiz.start_blank":    "— a blank form —",
 }
 
 var journeyFR = map[string]string{
@@ -333,4 +341,11 @@ var journeyFR = map[string]string{
 	"media.exit_hint":         "Code de sortie d'autodeploy.ps1 : 0 signifie succès.",
 	"deploy.remove_history":   "Retirer de l'historique",
 	"deploy.remove_history_q": "Retirer le déploiement {id} de l'historique ? Ses VM ne sont pas touchées.",
+
+	"tpl.examples":       "Exemples",
+	"tpl.example":        "exemple",
+	"tpl.example_locked": "Les exemples sont en lecture seule : enregistrez une copie sous un autre nom.",
+	"example.banner":     "Modèle d'exemple : remplissez ou vérifiez les champs encadrés. Les mots de passe et clés MFA ont été générés : notez-les avant de construire.",
+	"wiz.start_from":     "Partir de",
+	"wiz.start_blank":    "— un formulaire vierge —",
 }

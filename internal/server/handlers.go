@@ -41,8 +41,11 @@ func (s *Server) handleNewJob(w http.ResponseWriter, r *http.Request) {
 	}
 	cfg := config.BaseFor(method)
 	loaded := false
+	var exampleReq []string
 	if presetName != "" {
-		if c, err := s.deps.Store.Load(presetName); err == nil {
+		if e, ok := exampleForForm(presetName); ok {
+			cfg, loaded, exampleReq = e.Config, true, e.RequiredFields
+		} else if c, err := s.deps.Store.Load(presetName); err == nil {
 			cfg, loaded = c, true
 		}
 	}
@@ -77,6 +80,8 @@ func (s *Server) handleNewJob(w http.ResponseWriter, r *http.Request) {
 		"InterfaceHelp":   config.InterfaceNameHelp,
 		"Presets":         presets,
 		"PresetName":      presetName,
+		"Examples":        examples,
+		"ExampleRequired": exampleReq,
 		"ApplianceTypes":  config.ApplianceTypes,
 		"KeyboardLayouts": config.KeyboardLayouts,
 		"Timezones":       config.Timezones,
@@ -235,6 +240,7 @@ type templateRow struct {
 	UpdatedAt time.Time
 	OpenURL   string
 	DeleteURL string
+	Example   bool // shipped example: read-only
 }
 
 // handleTemplatesPage lists every saved template of the three stores (build
@@ -244,26 +250,30 @@ func (s *Server) handleTemplatesPage(w http.ResponseWriter, r *http.Request) {
 	if s.deps.Store != nil {
 		if items, err := s.deps.Store.List(); err == nil {
 			for _, it := range items {
-				rows = append(rows, templateRow{"build", it.Name, it.UpdatedAt,
-					"/new?preset=" + url.QueryEscape(it.Name), "/configs/" + url.PathEscape(it.Name)})
+				rows = append(rows, templateRow{Kind: "build", Name: it.Name, UpdatedAt: it.UpdatedAt,
+					OpenURL: "/new?preset=" + url.QueryEscape(it.Name), DeleteURL: "/configs/" + url.PathEscape(it.Name)})
 			}
 		}
 	}
 	if s.deps.DeployPresets != nil {
 		if items, err := s.deps.DeployPresets.List(); err == nil {
 			for _, it := range items {
-				rows = append(rows, templateRow{"deploy", it.Name, it.UpdatedAt,
-					"/deploy?preset=" + url.QueryEscape(it.Name), "/deploy/presets/" + url.PathEscape(it.Name)})
+				rows = append(rows, templateRow{Kind: "deploy", Name: it.Name, UpdatedAt: it.UpdatedAt,
+					OpenURL: "/deploy?preset=" + url.QueryEscape(it.Name), DeleteURL: "/deploy/presets/" + url.PathEscape(it.Name)})
 			}
 		}
 	}
 	if s.deps.CraftPresets != nil {
 		if names, err := s.deps.CraftPresets.List(); err == nil {
 			for _, n := range names {
-				rows = append(rows, templateRow{"wiring", n, time.Time{},
-					"/craft-api?tpl=" + url.QueryEscape(n), "/craft-api/presets/" + url.PathEscape(n)})
+				rows = append(rows, templateRow{Kind: "wiring", Name: n,
+					OpenURL: "/craft-api?tpl=" + url.QueryEscape(n), DeleteURL: "/craft-api/presets/" + url.PathEscape(n)})
 			}
 		}
+	}
+	for _, e := range examples {
+		rows = append(rows, templateRow{Kind: "build", Name: e.Name, Example: true,
+			OpenURL: "/wizard?preset=" + url.QueryEscape(e.Name)})
 	}
 	s.render(w, r, "views/templates_list.html", map[string]any{
 		"Templates": rows,
@@ -382,6 +392,10 @@ func (s *Server) handleSaveConfig(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "preset name required", http.StatusBadRequest)
 		return
 	}
+	if isExampleName(req.Name) {
+		http.Error(w, translate(langFromRequest(r), "tpl.example_locked"), http.StatusForbidden)
+		return
+	}
 	if err := s.deps.Store.Save(req.Name, req.Config); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -396,6 +410,10 @@ func (s *Server) handleSaveConfig(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleLoadConfig(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
+	if e, ok := exampleForForm(name); ok {
+		writeJSON(w, e.Config)
+		return
+	}
 	cfg, err := s.deps.Store.Load(name)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
@@ -410,6 +428,10 @@ func (s *Server) handleLoadConfig(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDeleteConfig(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
+	if isExampleName(name) {
+		http.Error(w, translate(langFromRequest(r), "tpl.example_locked"), http.StatusForbidden)
+		return
+	}
 	if err := s.deps.Store.Delete(name); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			http.NotFound(w, r)

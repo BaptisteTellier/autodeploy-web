@@ -28,12 +28,12 @@ async function deleteTemplate(url, name) {
     <tbody>
     {{range .Templates}}
     <tr>
-      <td><span class="ad-tag">{{t (printf "tpl.kind_%s" .Kind)}}</span></td>
+      <td><span class="ad-tag">{{t (printf "tpl.kind_%s" .Kind)}}</span>{{if .Example}} <span class="ad-tag" style="background:var(--vg-tint);color:var(--vg-deep);">{{t "tpl.example"}}</span>{{end}}</td>
       <td><a href="{{.OpenURL}}" class="ad-btn-link">{{.Name}}</a></td>
       <td class="mono" style="font-size:11.5px;color:var(--muted);">{{if not .UpdatedAt.IsZero}}{{shortTime .UpdatedAt}}{{else}}—{{end}}</td>
       <td style="text-align:right;white-space:nowrap;">
         <a href="{{.OpenURL}}" class="ad-iconbtn" title="{{t "tpl.open"}}" aria-label="{{t "tpl.open"}}" style="display:inline-flex;color:var(--body);"><span class="mi">open_in_new</span></a>
-        <button type="button" class="ad-del" title="{{t "tpl.delete"}}" aria-label="{{t "tpl.delete"}}" style="display:inline-flex;vertical-align:middle;" onclick="deleteTemplate('{{.DeleteURL}}', '{{.Name}}')"><span class="mi">delete</span></button>
+        {{if not .Example}}<button type="button" class="ad-del" title="{{t "tpl.delete"}}" aria-label="{{t "tpl.delete"}}" style="display:inline-flex;vertical-align:middle;" onclick="deleteTemplate('{{.DeleteURL}}', '{{.Name}}')"><span class="mi">delete</span></button>{{end}}
       </td>
     </tr>
     {{end}}
