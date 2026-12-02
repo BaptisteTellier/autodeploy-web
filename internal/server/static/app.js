@@ -1319,6 +1319,7 @@ function wizardApp(initialIsos = [], msgs = {}) {
     pre.textContent = ls.length ? ls.join('\n') + '\n' : '';
     scroll(pre);
   }
+  window.adwCopyText = function (text) { return copyText(text); };
   window.adwLogAppend = function (pre, line) {
     lines(pre).push(line);
     const q = filterOf(pre);

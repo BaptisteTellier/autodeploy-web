@@ -99,6 +99,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /deploy/{id}/retry", s.handleDeployRetry)
 	mux.HandleFunc("POST /deploy/{id}/seed-cleared", s.handleDeploySeedCleared)
 	mux.HandleFunc("POST /deploy/{id}/rewire", s.handleDeployRewire)
+	mux.HandleFunc("POST /deploy/{id}/reveal", s.handleDeployReveal)
 	mux.HandleFunc("DELETE /deploy/{id}", s.handleDeployDelete)
 
 	// VSA REST API console (sessions in-memory; proxied through this server).

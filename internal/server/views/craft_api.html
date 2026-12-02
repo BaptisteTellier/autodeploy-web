@@ -146,7 +146,7 @@
           },
           copy(){
             const txt = this.tab==='ps' ? this.result.powershell : this.result.curl;
-            navigator.clipboard.writeText(txt).catch(()=>{});
+            window.adwCopyText(txt).catch(()=>{});
           },
           download(){
             const txt = this.tab==='ps' ? this.result.powershell : this.result.curl;

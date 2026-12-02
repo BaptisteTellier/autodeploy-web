@@ -109,10 +109,40 @@
 
   {{if and (eq (printf "%s" .Deployment.State) "done") .ApplianceURL}}
   <!-- next step -->
-  <div class="ad-card" style="padding:14px 16px;border-left:3px solid var(--vg);">
-    <div style="font-weight:700;margin-bottom:4px;">{{t "journey.next_title"}}</div>
+  <div id="result-card" class="ad-card" style="padding:14px 16px;border-left:3px solid var(--vg);"
+       x-data="{ cred:null, err:'', busy:false, copied:false,
+                 async reveal() {
+                   this.busy = true; this.err = '';
+                   try {
+                     const res = await fetch('/deploy/{{.Deployment.ID}}/reveal', {method:'POST'});
+                     const j = await res.json().catch(() => ({}));
+                     if (!res.ok) { this.err = j.error || res.statusText; return; }
+                     this.cred = j;
+                   } finally { this.busy = false; }
+                 },
+                 copy() { window.adwCopyText(this.cred.password).then(() => { this.copied = true; setTimeout(() => this.copied = false, 1500); }); } }">
+    <div style="font-weight:700;margin-bottom:4px;">{{t "result.title"}}</div>
     <div style="font-size:13px;color:var(--muted);margin-bottom:10px;">{{t "journey.next_deploy"}}</div>
-    <a href="{{.ApplianceURL}}" target="_blank" rel="noopener" class="ad-btn ad-btn-primary"><span class="mi">open_in_new</span>{{t "journey.open_appliance"}}</a>
+    <dl style="display:grid;grid-template-columns:max-content 1fr;gap:6px 14px;font-size:13px;margin:0 0 12px;">
+      <dt style="color:var(--muted);">{{t "result.url"}}</dt>
+      <dd class="mono" style="margin:0;"><a href="{{.ApplianceURL}}" target="_blank" rel="noopener">{{.ApplianceURL}}</a></dd>
+      <dt style="color:var(--muted);">{{t "result.user"}}</dt>
+      <dd class="mono" style="margin:0;">veeamadmin</dd>
+      <dt style="color:var(--muted);">{{t "result.password"}}</dt>
+      <dd style="margin:0;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <span class="mono" x-show="!cred">••••••••</span>
+        <span class="mono" x-show="cred" x-cloak x-text="cred && cred.password"></span>
+        <button type="button" class="ad-btn ad-btn-secondary" style="height:28px;font-size:12px;" x-show="!cred" @click="reveal()" :disabled="busy"><span class="mi" style="font-size:15px;">visibility</span>{{t "result.reveal"}}</button>
+        <button type="button" class="ad-btn ad-btn-secondary" style="height:28px;font-size:12px;" x-show="cred" x-cloak @click="copy()"><span class="mi" style="font-size:15px;" x-text="copied ? 'check' : 'content_copy'"></span><span x-text="copied ? {{tjs "host.copied"}} : {{tjs "host.copy"}}"></span></button>
+        <span x-show="err" x-cloak x-text="err" style="color:#8C2A1F;font-size:12px;"></span>
+      </dd>
+    </dl>
+    <p x-show="cred && cred.temporary" x-cloak style="font-size:12px;color:#8A5A00;margin:0 0 10px;">{{t "result.temporary"}}</p>
+    <p x-show="cred && cred.mfa" x-cloak style="font-size:12px;color:var(--muted);margin:0 0 10px;">{{t "result.mfa"}}</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <a href="{{.ApplianceURL}}" target="_blank" rel="noopener" class="ad-btn ad-btn-primary"><span class="mi">open_in_new</span>{{t "journey.open_appliance"}}</a>
+      {{if .SwaggerURL}}<a href="{{.SwaggerURL}}" target="_blank" rel="noopener" class="ad-btn ad-btn-secondary"><span class="mi">api</span>{{t "result.swagger"}}</a>{{end}}
+    </div>
   </div>
   {{end}}
 

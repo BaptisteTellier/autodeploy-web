@@ -138,6 +138,18 @@ var journeyEN = map[string]string{
 	"log.copy":              "Copy the log",
 	"log.copied":            "Copied",
 	"log.download":          "Download the log (.txt)",
+
+	// step 6a: result card
+	"result.title":           "Your appliance is ready",
+	"result.url":             "Address",
+	"result.user":            "User",
+	"result.password":        "Password",
+	"result.reveal":          "Show",
+	"result.temporary":       "This is a temporary password: the appliance asks for a new one at the first login.",
+	"result.mfa":             "MFA is enabled for this account: the code comes from the secret key of the build.",
+	"result.swagger":         "REST API (Swagger)",
+	"deploy.reveal_not_done": "The password is shown once the deployment is done.",
+	"deploy.reveal_gone":     "The built media of this appliance is gone: its password is no longer available here.",
 }
 
 var journeyFR = map[string]string{
@@ -261,4 +273,15 @@ var journeyFR = map[string]string{
 	"log.copy":              "Copier le log",
 	"log.copied":            "Copié",
 	"log.download":          "Télécharger le log (.txt)",
+
+	"result.title":           "Votre appliance est prête",
+	"result.url":             "Adresse",
+	"result.user":            "Utilisateur",
+	"result.password":        "Mot de passe",
+	"result.reveal":          "Afficher",
+	"result.temporary":       "Mot de passe temporaire : l'appliance en demande un nouveau à la première connexion.",
+	"result.mfa":             "La MFA est activée pour ce compte : le code vient de la clé secrète de la construction.",
+	"result.swagger":         "API REST (Swagger)",
+	"deploy.reveal_not_done": "Le mot de passe s'affiche une fois le déploiement terminé.",
+	"deploy.reveal_gone":     "Le média construit de cette appliance a été supprimé : son mot de passe n'est plus disponible ici.",
 }

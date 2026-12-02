@@ -36,7 +36,7 @@
        linkModal:{open:false,url:'',name:''},
        copied:false,
        showLink(name){ this.linkModal.url=location.origin+'/ks/'+{{jsonStr .JobID}}+'/'+encodeURIComponent(name); this.linkModal.name=name; this.linkModal.open=true; this.copied=false; },
-       async copyLink(){ try{ await navigator.clipboard.writeText(this.linkModal.url); this.copied=true; setTimeout(()=>this.copied=false,1500);}catch(e){} },
+       async copyLink(){ try{ await window.adwCopyText(this.linkModal.url); this.copied=true; setTimeout(()=>this.copied=false,1500);}catch(e){} },
        ksUntil:'',
        async openKS(){ const r=await fetch('/ks/'+{{jsonStr .JobID}}+'/open',{method:'POST'}); if(!r.ok){ alert(await r.text()); return; } const j=await r.json(); this.ksUntil=new Date(j.expires_at).toLocaleTimeString(); },
      }">

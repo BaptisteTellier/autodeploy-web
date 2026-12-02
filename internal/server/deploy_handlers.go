@@ -1325,27 +1325,18 @@ func (s *Server) resolveTargetVBR(r *http.Request) (wiring.TargetVBR, string) {
 			// Its VMs were destroyed; the recorded IP may now belong to anything.
 			return wiring.TargetVBR{}, "deploy.err_target_removed"
 		}
-		vsaIdx := -1
-		for i, n := range pastView.Nodes {
-			if strings.HasPrefix(n.Role, "VSA") {
-				vsaIdx = i
-				break
-			}
-		}
-		if vsaIdx < 0 {
-			return wiring.TargetVBR{}, "deploy.err_target_no_vsa"
+		pastCfg, vsaIdx, errKey := s.vsaOutputConfig(pastView)
+		if errKey == "deploy.err_target_no_vsa" {
+			return wiring.TargetVBR{}, errKey
 		}
 		vsaIP := pastView.Nodes[vsaIdx].IP
 		if vsaIP == "" {
 			return wiring.TargetVBR{}, "deploy.err_target_no_ip"
 		}
-		if vsaIdx >= len(pastView.Form.NodeOutputs) {
-			return wiring.TargetVBR{}, "deploy.err_target_no_output"
+		if errKey == "deploy.err_target_no_output" {
+			return wiring.TargetVBR{}, errKey
 		}
-		jobID := filepath.Base(pastView.Form.NodeOutputs[vsaIdx])
-		dir := filepath.Join(s.deps.DataDir, "output", jobID)
-		pastCfg, _, _, cfgOK := loadOutputConfig(dir)
-		if !cfgOK || pastCfg.VeeamAdminPassword == "" {
+		if errKey != "" || pastCfg.VeeamAdminPassword == "" {
 			return wiring.TargetVBR{}, "deploy.err_no_admin_pw"
 		}
 		if bool(pastCfg.VeeamAdminIsTempPassword) {
@@ -1565,4 +1556,70 @@ func stageLabels(lang string) map[string]string {
 		m[st] = translate(lang, "stage."+st)
 	}
 	return m
+}
+
+// vsaOutputConfig loads the build output configuration of a deployment's first
+// VSA node. errKey is deploy.err_target_no_vsa (no VSA node),
+// deploy.err_target_no_output (no output recorded for it) or
+// deploy.reveal_gone (the output folder is gone); vsaIdx is valid unless
+// errKey is deploy.err_target_no_vsa.
+func (s *Server) vsaOutputConfig(v deploy.View) (cfg config.Config, vsaIdx int, errKey string) {
+	vsaIdx = -1
+	for i, n := range v.Nodes {
+		if strings.HasPrefix(n.Role, "VSA") {
+			vsaIdx = i
+			break
+		}
+	}
+	if vsaIdx < 0 {
+		return cfg, -1, "deploy.err_target_no_vsa"
+	}
+	out := v.Nodes[vsaIdx].OutputID
+	if out == "" && vsaIdx < len(v.Form.NodeOutputs) {
+		out = v.Form.NodeOutputs[vsaIdx]
+	}
+	if out == "" {
+		return cfg, vsaIdx, "deploy.err_target_no_output"
+	}
+	cfg, _, _, ok := loadOutputConfig(filepath.Join(s.deps.DataDir, "output", filepath.Base(out)))
+	if !ok {
+		return cfg, vsaIdx, "deploy.reveal_gone"
+	}
+	return cfg, vsaIdx, ""
+}
+
+// handleDeployReveal answers the VSA admin credentials of a finished
+// deployment, read from its build output, for the result card. The answer is
+// never cached and the request is not logged (single-admin tool).
+func (s *Server) handleDeployReveal(w http.ResponseWriter, r *http.Request) {
+	lang := langFromRequest(r)
+	if s.deps.DeployManager == nil {
+		http.NotFound(w, r)
+		return
+	}
+	d, ok := s.deps.DeployManager.Get(r.PathValue("id"))
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	v := d.View()
+	w.Header().Set("Cache-Control", "no-store")
+	if v.State != deploy.StateDone {
+		writeJSONError(w, http.StatusConflict, translate(lang, "deploy.reveal_not_done"))
+		return
+	}
+	cfg, _, errKey := s.vsaOutputConfig(v)
+	if errKey == "" && cfg.VeeamAdminPassword == "" {
+		errKey = "deploy.reveal_gone"
+	}
+	if errKey != "" {
+		writeJSONError(w, http.StatusNotFound, translate(lang, errKey))
+		return
+	}
+	writeJSON(w, map[string]any{
+		"user":      "veeamadmin",
+		"password":  cfg.VeeamAdminPassword,
+		"temporary": bool(cfg.VeeamAdminIsTempPassword),
+		"mfa":       bool(cfg.VeeamAdminIsMfaEnabled),
+	})
 }

@@ -342,7 +342,7 @@
                   }catch(e){ this.restErr=String(e); }
                   this.restBusy=false;
                 },
-                copyPreview(){ const t=this.restTab==='ps'?this.restPreview.ps:this.restPreview.curl; if(t&&navigator.clipboard) navigator.clipboard.writeText(t);
+                copyPreview(){ const t=this.restTab==='ps'?this.restPreview.ps:this.restPreview.curl; if(t) window.adwCopyText(t);
                 } }">
 
   <div class="ad-2col">
@@ -568,7 +568,7 @@ Set-NetConnectionProfile -InterfaceAlias "Ethernet" -NetworkCategory Private
 # {{t "host.scope"}}
 Set-NetFirewallRule -Name "WINRM-HTTP-In-TCP" -RemoteAddress &lt;docker-host-ip&gt;</pre>
               <button type="button" class="ad-btn ad-btn-secondary" style="height:28px;font-size:12px;margin-top:6px;"
-                      x-data="{done:false}" @click="navigator.clipboard.writeText(document.getElementById('prepare-host-cmds').innerText).then(()=>{done=true; setTimeout(()=>done=false,1500)})">
+                      x-data="{done:false}" @click="window.adwCopyText(document.getElementById('prepare-host-cmds').innerText).then(()=>{done=true; setTimeout(()=>done=false,1500)})">
                 <span class="mi" style="font-size:15px;" x-text="done ? 'check' : 'content_copy'"></span><span x-text="done ? {{tjs "host.copied"}} : {{tjs "host.copy"}}"></span>
               </button>
             </div>
