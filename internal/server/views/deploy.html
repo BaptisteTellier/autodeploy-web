@@ -313,7 +313,7 @@
         </div>
         <div class="ad-card-body">
           <label class="block" style="margin-bottom:16px;">
-            <span class="ad-flabel">{{t "deploy.topology"}}</span>
+            <span class="ad-flabel" style="display:flex;align-items:center;">{{t "deploy.topology"}}{{helpTip "help.topology"}}</span>
             <select name="kind" x-model="kind" @change="sel={}; extra=[]; bootcmd={}; adv={}; edited={}; targetDeployID=''" required class="ad-select mono">
               <option value="">{{t "deploy.select_topology"}}</option>
               <optgroup label="{{t "deploy.optgroup_new"}}">
@@ -383,7 +383,7 @@
                     <p x-show="roles[idx].indexOf('VSA')===0 ? summ(idx)?.appliance!=='VSA' : summ(idx)?.appliance==='VSA'"
                        style="color:#8A5A00;font-size:12px;margin-bottom:8px;">{{t "deploy.role_mismatch"}}</p>
                     <p x-show="summ(idx)?.seed" x-cloak
-                       style="color:var(--muted);font-size:12px;margin-bottom:8px;">{{t "deploy.seed_note"}}</p>
+                       style="color:var(--muted);font-size:12px;margin-bottom:8px;">{{t "deploy.seed_note"}}{{helpTip "help.config_disk"}}</p>
                     <p x-show="ks && summ(idx)?.license_baked" x-cloak
                        style="color:#8A5A00;font-size:12px;margin-bottom:8px;">{{t "deploy.license_baked_warn"}}</p>
                     <p x-show="ks && summ(idx) && (summ(idx).grub_timeout||0) <= bootWait" x-cloak
@@ -507,6 +507,28 @@
               <option value="workstation">{{t "deploy.provider_workstation"}}</option>
             </select>
           </label>
+
+          <!-- Hyper-V / Workstation: WinRM must be enabled on the Windows host first -->
+          <details x-show="provider==='hyperv' || provider==='workstation'" x-cloak id="prepare-host"
+                   style="border:1px solid var(--line);border-radius:8px;padding:10px 12px;background:var(--sunken);">
+            <summary style="cursor:pointer;font-weight:600;font-size:13px;color:var(--vg-deep);">{{t "host.title"}}</summary>
+            <p style="font-size:12px;color:var(--muted);margin:8px 0;line-height:1.5;">{{t "host.intro"}}</p>
+            <div>
+              <pre id="prepare-host-cmds" class="mono" style="font-size:11.5px;background:var(--ink);color:#E6E9EB;border-radius:6px;padding:10px 12px;overflow:auto;white-space:pre;">Enable-PSRemoting -Force
+winrm set winrm/config/service/auth '@{Basic="true"}'
+winrm set winrm/config/service '@{AllowUnencrypted="true"}'
+# {{t "host.public_profile"}}
+Get-NetConnectionProfile
+Set-NetConnectionProfile -InterfaceAlias "Ethernet" -NetworkCategory Private
+# {{t "host.scope"}}
+Set-NetFirewallRule -Name "WINRM-HTTP-In-TCP" -RemoteAddress &lt;docker-host-ip&gt;</pre>
+              <button type="button" class="ad-btn ad-btn-secondary" style="height:28px;font-size:12px;margin-top:6px;"
+                      x-data="{done:false}" @click="navigator.clipboard.writeText(document.getElementById('prepare-host-cmds').innerText).then(()=>{done=true; setTimeout(()=>done=false,1500)})">
+                <span class="mi" style="font-size:15px;" x-text="done ? 'check' : 'content_copy'"></span><span x-text="done ? {{tjs "host.copied"}} : {{tjs "host.copy"}}"></span>
+              </button>
+            </div>
+            <p style="font-size:11.5px;color:#8A5A00;margin-top:8px;line-height:1.5;"><span class="mi" style="font-size:14px;vertical-align:-2px;">warning</span> {{t "host.risk"}}</p>
+          </details>
 
           <!-- Proxmox -->
           <div x-show="provider==='proxmox'" x-cloak class="space-y-3">
@@ -1138,7 +1160,7 @@
             <label style="display:flex;align-items:flex-start;gap:10px;cursor:pointer;padding:12px 14px;border:1px solid var(--bd2);border-radius:8px;">
               <input type="checkbox" name="remote_ks" x-model="ks"class="ad-check" style="margin-top:2px;">
               <span>
-                <span style="font-size:13.5px;font-weight:600;color:var(--ink);">{{t "deploy.kickstart"}}</span>
+                <span style="font-size:13.5px;font-weight:600;color:var(--ink);">{{t "deploy.kickstart"}}</span>{{helpTip "help.kickstart"}}
                 <span style="display:block;font-size:11.5px;color:var(--faint);margin-top:1px;">{{t "deploy.kickstart_hint"}}</span>
               </span>
             </label>
@@ -1176,7 +1198,7 @@
           <label style="display:flex;align-items:flex-start;gap:10px;cursor:pointer;padding:12px 14px;border:1px solid var(--vg-100);background:var(--vg-50);border-radius:8px;">
             <input type="checkbox" name="wire" x-model="wire" class="ad-check" style="margin-top:2px;">
             <span>
-              <span style="font-size:13.5px;font-weight:600;color:var(--vg-deep);">{{t "deploy.wire"}}</span>
+              <span style="font-size:13.5px;font-weight:600;color:var(--vg-deep);">{{t "deploy.wire"}}</span>{{helpTip "help.wiring"}}
               <span style="display:block;font-size:11.5px;color:#3F6E1F;margin-top:1px;">{{t "deploy.wire_hint"}}</span>
             </span>
           </label>

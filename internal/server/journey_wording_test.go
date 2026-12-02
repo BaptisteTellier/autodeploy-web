@@ -50,3 +50,32 @@ func TestOneNamePerConcept(t *testing.T) {
 		}
 	}
 }
+
+// TestFirstRunChecklist: the dashboard shows the checklist on an empty
+// instance, with every item unticked, and the help bubbles and the "Prepare
+// the host" panel render.
+func TestFirstRunChecklist(t *testing.T) {
+	s, h := newSeedServer(t)
+	body := getPage(t, s, h, "/", "")
+	if !strings.Contains(body, `id="first-run"`) {
+		t.Fatal("checklist missing on an empty instance")
+	}
+	for _, link := range []string{`href="/media/workspace"`, `href="/media/license"`, `href="/wizard"`, `href="/deploy"`} {
+		if !strings.Contains(body, link) {
+			t.Errorf("checklist link %s missing", link)
+		}
+	}
+	if strings.Contains(body[strings.Index(body, `id="first-run"`):], "check_circle") {
+		t.Error("an item is ticked on an empty instance")
+	}
+	deploy := getPage(t, s, h, "/deploy", "")
+	if !strings.Contains(deploy, `id="prepare-host"`) || !strings.Contains(deploy, "Enable-PSRemoting") {
+		t.Error("Prepare the host panel missing")
+	}
+	for _, k := range []string{"check.title", "check.iso", "check.licence", "check.build", "check.deploy",
+		"help.topology", "help.config_disk", "help.kickstart", "help.wiring", "host.title", "host.risk"} {
+		if translate("en", k) == k || translate("fr", k) == k || translate("en", k) == translate("fr", k) {
+			t.Errorf("key %s missing or untranslated", k)
+		}
+	}
+}

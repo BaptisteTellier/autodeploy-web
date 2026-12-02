@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BaptisteTellier/autodeploy-web/internal/config"
 	"github.com/BaptisteTellier/autodeploy-web/internal/deploy"
 )
 
@@ -71,7 +72,26 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// First-run checklist: hidden once a deployment ended "done". A source ISO
+	// counts as present when an ISO is staged or a configuration-disk build
+	// exists (that method needs no ISO to build).
+	check := map[string]bool{}
+	check["ISO"] = len(listSourceISOs(filepath.Join(s.deps.DataDir, "iso"))) > 0
+	for _, j := range jobs {
+		if j.Method == config.MethodSeed {
+			check["ISO"] = true
+		}
+	}
+	check["Licence"] = len(listDir(filepath.Join(s.deps.DataDir, "license"), []string{".lic"})) > 0
+	check["Build"] = len(jobs) > 0
+	for _, d := range deps {
+		if d.State == deploy.StateDone {
+			check["Deploy"] = true
+		}
+	}
+
 	s.render(w, r, "views/dashboard.html", map[string]any{
+		"Check":      check,
 		"Attention":  attention,
 		"RecentJobs": firstN(jobs, 5),
 		"RecentDeps": firstN(deps, 5),

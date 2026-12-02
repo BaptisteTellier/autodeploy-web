@@ -14,16 +14,16 @@ var seedDeployEN = map[string]string{
 	"deploy.seed_note":             "Configuration disk: the stock Veeam ISO is the installer and this disk configures the appliance. The VM always powers on, and the disk is removed from the hypervisor after the install.",
 	"deploy.power_on_seed":         "Configuration disks need the VMs to be powered on: the disk is removed after the install.",
 	"deploy.boot_mode_seed":        "Configuration disk",
-	"deploy.warn_seed_mixed":       "A deployment uses either configuration disks or customised ISOs, not both.",
-	"deploy.warn_seed_unsupported": "This hypervisor cannot deploy configuration disks yet. Pick a customised ISO, or use Proxmox.",
+	"deploy.warn_seed_mixed":       "A deployment uses either configuration disks or patched ISOs, not both.",
+	"deploy.warn_seed_unsupported": "This hypervisor cannot deploy configuration disks yet. Pick a patched ISO, or use Proxmox.",
 	"deploy.warn_seed_ks":          "Remote kickstart cannot be combined with configuration disks.",
 	"deploy.warn_seed_old_iso":     "The ISO file name shows a build older than 13.2.0.193. Configuration disks need Veeam 13.2.0.193 or later; the install may not apply the configuration.",
 	"deploy.seed_base_iso_hint":    "The original Veeam ISO that installs the appliance. It is not modified.",
 
 	// server-side refusals
-	"deploy.err_seed_mixed":       "A deployment uses either configuration disks or customised ISOs, not both.",
+	"deploy.err_seed_mixed":       "A deployment uses either configuration disks or patched ISOs, not both.",
 	"deploy.err_seed_ks":          "Remote kickstart cannot be combined with configuration disks.",
-	"deploy.err_seed_unsupported": "This hypervisor cannot deploy configuration disks yet. Pick a customised ISO, or use Proxmox.",
+	"deploy.err_seed_unsupported": "This hypervisor cannot deploy configuration disks yet. Pick a patched ISO, or use Proxmox.",
 	"deploy.err_wire_temp_pw":     "Wiring needs to log in to the VSA, which a temporary admin password refuses. Untick wiring, or build the configuration disk without a temporary admin password.",
 
 	// deployment page
@@ -44,15 +44,15 @@ var seedDeployFR = map[string]string{
 	"deploy.seed_note":             "Disque de configuration : l'ISO Veeam d'origine installe et ce disque configure l'appliance. La VM est toujours démarrée, et le disque est retiré de l'hyperviseur après l'installation.",
 	"deploy.power_on_seed":         "Les disques de configuration nécessitent que les VMs soient démarrées : le disque est retiré après l'installation.",
 	"deploy.boot_mode_seed":        "Disque de configuration",
-	"deploy.warn_seed_mixed":       "Un déploiement utilise soit des disques de configuration, soit des ISO personnalisés, pas les deux.",
-	"deploy.warn_seed_unsupported": "Cet hyperviseur ne sait pas encore déployer des disques de configuration. Choisissez un ISO personnalisé, ou utilisez Proxmox.",
+	"deploy.warn_seed_mixed":       "Un déploiement utilise soit des disques de configuration, soit des ISO patchées, pas les deux.",
+	"deploy.warn_seed_unsupported": "Cet hyperviseur ne sait pas encore déployer des disques de configuration. Choisissez une ISO patchée, ou utilisez Proxmox.",
 	"deploy.warn_seed_ks":          "Le kickstart distant ne peut pas être combiné avec des disques de configuration.",
 	"deploy.warn_seed_old_iso":     "Le nom du fichier ISO indique un build antérieur à 13.2.0.193. Les disques de configuration demandent Veeam 13.2.0.193 ou plus récent ; l'installation risque de ne pas appliquer la configuration.",
 	"deploy.seed_base_iso_hint":    "L'ISO Veeam d'origine qui installe l'appliance. Il n'est pas modifié.",
 
-	"deploy.err_seed_mixed":       "Un déploiement utilise soit des disques de configuration, soit des ISO personnalisés, pas les deux.",
+	"deploy.err_seed_mixed":       "Un déploiement utilise soit des disques de configuration, soit des ISO patchées, pas les deux.",
 	"deploy.err_seed_ks":          "Le kickstart distant ne peut pas être combiné avec des disques de configuration.",
-	"deploy.err_seed_unsupported": "Cet hyperviseur ne sait pas encore déployer des disques de configuration. Choisissez un ISO personnalisé, ou utilisez Proxmox.",
+	"deploy.err_seed_unsupported": "Cet hyperviseur ne sait pas encore déployer des disques de configuration. Choisissez une ISO patchée, ou utilisez Proxmox.",
 	"deploy.err_wire_temp_pw":     "Le câblage doit se connecter au VSA, ce qu'un mot de passe admin temporaire refuse. Décochez le câblage, ou construisez le disque de configuration sans mot de passe admin temporaire.",
 
 	"deploy.seed_left_title":       "Disque de configuration encore sur le stockage de l'hyperviseur",

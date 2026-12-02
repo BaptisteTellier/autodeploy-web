@@ -10,6 +10,26 @@
     </div>
   </div>
 
+  {{if not .Check.Deploy}}
+  <!-- first-run checklist: hidden once a deployment is done, or when dismissed (per browser) -->
+  <div class="ad-card" id="first-run" x-data="{gone: localStorage.getItem('adw.checklist.dismissed') === '1'}" x-show="!gone" style="margin-bottom:18px;">
+    <div class="ad-card-head" style="justify-content:space-between;">
+      <span style="display:flex;align-items:center;gap:8px;"><span class="ad-card-ico"><span class="mi">checklist</span></span><span class="ad-card-title">{{t "check.title"}}</span></span>
+      <button type="button" class="ad-btn-link" @click="localStorage.setItem('adw.checklist.dismissed','1'); gone=true">{{t "check.dismiss"}}</button>
+    </div>
+    <div style="padding:6px 18px 12px;display:flex;flex-direction:column;gap:2px;font-size:13px;">
+      {{range $i, $it := list "ISO:/media/workspace:check.iso" "Licence:/media/license:check.licence" "Build:/wizard:check.build" "Deploy:/deploy:check.deploy"}}
+      {{$p := split3 $it}}
+      <a href="{{index $p 1}}" style="display:flex;align-items:center;gap:10px;padding:6px 0;text-decoration:none;color:var(--ink);">
+        {{if and $.Check (index $.Check (index $p 0))}}<span class="mi" style="color:var(--vg-deep);">check_circle</span><span style="color:var(--muted);text-decoration:line-through;">{{t (index $p 2)}}</span>
+        {{else}}<span class="mi" style="color:var(--faint);">radio_button_unchecked</span><span>{{t (index $p 2)}}</span>
+        <span class="mi" style="font-size:16px;color:var(--vg-deep);margin-left:auto;">arrow_forward</span>{{end}}
+      </a>
+      {{end}}
+    </div>
+  </div>
+  {{end}}
+
   {{if .Attention}}
   <!-- running / needs attention -->
   <div class="ad-card" style="margin-bottom:18px;">
@@ -31,7 +51,7 @@
 
       <div class="ad-card" style="border-radius:10px;padding:22px;display:flex;flex-direction:column;transition:box-shadow 160ms,transform 160ms;" onmouseover="this.style.boxShadow='0 10px 28px rgba(28,32,41,.12)';this.style.transform='translateY(-3px)'" onmouseout="this.style.boxShadow='';this.style.transform=''">
         <div style="width:52px;height:52px;border-radius:12px;background:var(--vg-50);color:var(--vg-deep);display:flex;align-items:center;justify-content:center;margin-bottom:16px;"><span class="mi" style="font-size:27px;">album</span></div>
-        <div style="font-family:var(--font-display);font-size:19px;font-weight:500;color:var(--ink);">{{t "dash.card_iso_title"}}</div>
+        <div style="font-family:var(--font-display);font-size:19px;font-weight:500;color:var(--ink);">{{t "dash.card_iso_title"}}{{helpTip "help.config_disk"}}</div>
         <div style="font-size:13px;color:var(--muted);line-height:1.5;margin-top:7px;flex:1;">{{t "dash.card_iso_desc"}}</div>
         <div style="display:flex;align-items:center;gap:14px;margin-top:18px;">
           <a href="/wizard" class="ad-btn ad-btn-primary"><span class="mi">auto_awesome</span>{{t "dash.card_iso_cta"}}</a>
@@ -41,7 +61,7 @@
 
       <div class="ad-card" style="border-radius:10px;padding:22px;display:flex;flex-direction:column;transition:box-shadow 160ms,transform 160ms;" onmouseover="this.style.boxShadow='0 10px 28px rgba(28,32,41,.12)';this.style.transform='translateY(-3px)'" onmouseout="this.style.boxShadow='';this.style.transform=''">
         <div style="width:52px;height:52px;border-radius:12px;background:var(--vg-50);color:var(--vg-deep);display:flex;align-items:center;justify-content:center;margin-bottom:16px;"><span class="mi" style="font-size:27px;">rocket_launch</span></div>
-        <div style="font-family:var(--font-display);font-size:19px;font-weight:500;color:var(--ink);">{{t "dash.card_deploy_title"}}</div>
+        <div style="font-family:var(--font-display);font-size:19px;font-weight:500;color:var(--ink);">{{t "dash.card_deploy_title"}}{{helpTip "help.topology"}}</div>
         <div style="font-size:13px;color:var(--muted);line-height:1.5;margin-top:7px;flex:1;">{{t "dash.card_deploy_desc"}}</div>
         <div style="display:flex;align-items:center;gap:14px;margin-top:18px;">
           <a href="/deploy" class="ad-btn ad-btn-primary"><span class="mi">lan</span>{{t "dash.card_deploy_cta"}}</a>
@@ -50,7 +70,7 @@
 
       <div class="ad-card" style="border-radius:10px;padding:22px;display:flex;flex-direction:column;transition:box-shadow 160ms,transform 160ms;" onmouseover="this.style.boxShadow='0 10px 28px rgba(28,32,41,.12)';this.style.transform='translateY(-3px)'" onmouseout="this.style.boxShadow='';this.style.transform=''">
         <div style="width:52px;height:52px;border-radius:12px;background:var(--vg-50);color:var(--vg-deep);display:flex;align-items:center;justify-content:center;margin-bottom:16px;"><span class="mi" style="font-size:27px;">terminal</span></div>
-        <div style="font-family:var(--font-display);font-size:19px;font-weight:500;color:var(--ink);">{{t "dash.card_craft_title"}}</div>
+        <div style="font-family:var(--font-display);font-size:19px;font-weight:500;color:var(--ink);">{{t "dash.card_craft_title"}}{{helpTip "help.wiring"}}</div>
         <div style="font-size:13px;color:var(--muted);line-height:1.5;margin-top:7px;flex:1;">{{t "dash.card_craft_desc"}}</div>
         <div style="display:flex;align-items:center;gap:14px;margin-top:18px;">
           <a href="/craft-api" class="ad-btn ad-btn-secondary"><span class="mi">code</span>{{t "dash.card_craft_cta"}}</a>

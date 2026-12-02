@@ -69,6 +69,9 @@ var baseFuncMap = template.FuncMap{
 		return map[string]string{"Current": current, "NextURL": nextURL}
 	},
 	"split": func(s string) []string { return strings.Fields(s) },
+	"list":  func(items ...string) []string { return items },
+	// split3 splits "a:b:c" in three (a URL path holds no colon here).
+	"split3": func(s string) []string { return strings.SplitN(s, ":", 3) },
 	"join": func(sep string, items []string) string {
 		out := ""
 		for i, s := range items {

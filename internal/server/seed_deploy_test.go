@@ -159,7 +159,7 @@ func TestDeployStartSeedRefusals(t *testing.T) {
 		status int
 		want   string
 	}{
-		{"mixed outputs", func(v url.Values) { v.Set("node_1_output", "classic1") }, 422, "either configuration disks or customised ISOs"},
+		{"mixed outputs", func(v url.Values) { v.Set("node_1_output", "classic1") }, 422, "either configuration disks or patched ISOs"},
 		{"kickstart and seed", func(v url.Values) { v.Set("remote_ks", "on") }, 422, "kickstart cannot be combined"},
 		{"seed with install mode none", func(v url.Values) {
 			seedOutput(t, s, "seed3", map[string]any{"InstallMode": "none"})
