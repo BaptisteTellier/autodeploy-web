@@ -156,6 +156,18 @@ var journeyEN = map[string]string{
 	"hint.seed_timeout":   "the appliance did not finish its install in time. Open the VM console on the hypervisor: an installer error, a wrong NIC name or a missing IP shows there.",
 	"hint.veeam_auth":     "the appliance refused the admin credentials of the build. Check that the VM was installed from this build (not an older one), then run the wiring again.",
 	"hint.ip_in_use":      "another machine already answers on this IP. Delete or stop it, or change the IP of the build.",
+
+	// step 7a: dialogs
+	"js.name_required":   "Enter a name first.",
+	"js.select_first":    "Select a template first.",
+	"js.delete_named":    "Delete \"{name}\"? This cannot be undone.",
+	"js.save_failed":     "Save failed:",
+	"js.delete_failed":   "Delete failed:",
+	"js.load_failed":     "Load failed:",
+	"js.invalid_json":    "Invalid JSON:",
+	"js.json_for_legacy": "This JSON file is for the patched ISO method. Switch the method first.",
+	"js.json_for_seed":   "This JSON file is for the configuration disk method. Switch the method first.",
+	"js.path_slash":      "The path must start with /",
 }
 
 var journeyFR = map[string]string{
@@ -295,4 +307,15 @@ var journeyFR = map[string]string{
 	"hint.seed_timeout":   "l'appliance n'a pas fini son installation à temps. Ouvrez la console de la VM sur l'hyperviseur : une erreur de l'installeur, un mauvais nom de carte réseau ou une IP absente s'y voit.",
 	"hint.veeam_auth":     "l'appliance a refusé les identifiants admin de la construction. Vérifiez que la VM a bien été installée avec cette construction (et pas une plus ancienne), puis relancez le câblage.",
 	"hint.ip_in_use":      "une autre machine répond déjà sur cette IP. Supprimez-la ou arrêtez-la, ou changez l'IP de la construction.",
+
+	"js.name_required":   "Saisissez d'abord un nom.",
+	"js.select_first":    "Choisissez d'abord un modèle.",
+	"js.delete_named":    "Supprimer « {name} » ? Action irréversible.",
+	"js.save_failed":     "Échec de l'enregistrement :",
+	"js.delete_failed":   "Échec de la suppression :",
+	"js.load_failed":     "Échec du chargement :",
+	"js.invalid_json":    "JSON invalide :",
+	"js.json_for_legacy": "Ce fichier JSON est pour la méthode ISO patchée. Changez d'abord de méthode.",
+	"js.json_for_seed":   "Ce fichier JSON est pour la méthode disque de configuration. Changez d'abord de méthode.",
+	"js.path_slash":      "Le chemin doit commencer par /",
 }

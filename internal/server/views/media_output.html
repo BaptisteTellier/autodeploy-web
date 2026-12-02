@@ -16,13 +16,13 @@
        toggleAll() { this.sel = this.allChecked ? {} : Object.fromEntries(this.allIDs.map(id=>[id,true])); },
        async deleteSel() {
          if(!this.count) return;
-         if(!confirm({{tjs "out.confirm_delete_dirs"}}.replace('{n}', this.count))) return;
+         if (!(await adwConfirm({{tjs "out.confirm_delete_dirs"}}.replace('{n}', this.count), { danger: true }))) return;
          let failures=0;
          for(const id of Object.keys(this.sel)){
            const r=await fetch('/media/output/'+encodeURIComponent(id), {method:'DELETE'});
            if(!r.ok) failures++;
          }
-         if(failures) alert({{tjs "js.deletions_failed"}}.replace('{n}', failures));
+         if(failures) adwAlert({{tjs "js.deletions_failed"}}.replace('{n}', failures));
          location.reload();
        }
      }">
@@ -90,7 +90,7 @@
           <a href="/media/output/{{.JobID}}" class="ad-iconbtn" title="{{t "out.open_label"}}" style="display:inline-flex;color:var(--vg-deep);"><span class="mi">folder_open</span></a>
           <a href="/jobs/{{.JobID}}" class="ad-iconbtn" title="{{t "out.job_label"}}" style="display:inline-flex;color:var(--body);"><span class="mi">search</span></a>
           <button type="button" class="ad-del" style="display:inline-flex;vertical-align:middle;" title="{{t "common.delete"}}"
-                  @click="if(confirm({{tjs "out.confirm_delete_one"}})) fetch('/media/output/'+{{jsonStr .JobID}},{method:'DELETE'}).then(()=>location.reload())">
+                  @click="adwConfirm({{tjs "out.confirm_delete_one"}}, {danger:true}).then(ok => { if (ok) fetch('/media/output/'+{{jsonStr .JobID}},{method:'DELETE'}).then(()=>location.reload()) })">
             <span class="mi">delete</span>
           </button>
         </td>

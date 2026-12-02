@@ -23,14 +23,14 @@
        toggleAll() { this.sel = this.allChecked ? {} : Object.fromEntries(this.allNames.map(n=>[n,true])); },
        async deleteSel() {
          if(!this.count) return;
-         if(!confirm({{tjs "ws.confirm_delete_n"}}.replace('{n}', this.count))) return;
+         if (!(await adwConfirm({{tjs "ws.confirm_delete_n"}}.replace('{n}', this.count), { danger: true }))) return;
          const jobID={{jsonStr .JobID}};
          let failures=0;
          for(const n of Object.keys(this.sel)){
            const r=await fetch('/media/output/'+jobID+'/'+encodeURIComponent(n), {method:'DELETE'});
            if(!r.ok) failures++;
          }
-         if(failures) alert({{tjs "js.deletions_failed"}}.replace('{n}', failures));
+         if(failures) adwAlert({{tjs "js.deletions_failed"}}.replace('{n}', failures));
          location.reload();
        },
        linkModal:{open:false,url:'',name:''},
@@ -38,7 +38,7 @@
        showLink(name){ this.linkModal.url=location.origin+'/ks/'+{{jsonStr .JobID}}+'/'+encodeURIComponent(name); this.linkModal.name=name; this.linkModal.open=true; this.copied=false; },
        async copyLink(){ try{ await window.adwCopyText(this.linkModal.url); this.copied=true; setTimeout(()=>this.copied=false,1500);}catch(e){} },
        ksUntil:'',
-       async openKS(){ const r=await fetch('/ks/'+{{jsonStr .JobID}}+'/open',{method:'POST'}); if(!r.ok){ alert(await r.text()); return; } const j=await r.json(); this.ksUntil=new Date(j.expires_at).toLocaleTimeString(); },
+       async openKS(){ const r=await fetch('/ks/'+{{jsonStr .JobID}}+'/open',{method:'POST'}); if(!r.ok){ adwAlert(await r.text()); return; } const j=await r.json(); this.ksUntil=new Date(j.expires_at).toLocaleTimeString(); },
      }">
 
   <!-- page header + breadcrumb -->
@@ -124,7 +124,7 @@
                   @click="showLink({{jsonStr .Name}})"><span class="mi">link</span></button>
           {{end}}
           <button type="button" class="ad-del" style="display:inline-flex;vertical-align:middle;" title="{{t "common.delete"}}"
-                  @click="if(confirm({{tjs "js.delete_q_pre"}}+{{jsonStr .Name}}+{{tjs "js.delete_q_post"}})) fetch('/media/output/'+{{jsonStr $.JobID}}+'/'+encodeURIComponent({{jsonStr .Name}}),{method:'DELETE'}).then(()=>location.reload())">
+                  @click="adwConfirm({{tjs "js.delete_q_pre"}}+{{jsonStr .Name}}+{{tjs "js.delete_q_post"}}, {danger:true}).then(ok => { if (ok) fetch('/media/output/'+{{jsonStr $.JobID}}+'/'+encodeURIComponent({{jsonStr .Name}}),{method:'DELETE'}).then(()=>location.reload()) })">
             <span class="mi">delete</span>
           </button>
         </td>

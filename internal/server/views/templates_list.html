@@ -3,10 +3,10 @@
 {{define "content"}}
 <script>
 async function deleteTemplate(url, name) {
-  if (!confirm('{{t "tpl.delete_confirm"}} "' + name + '"?')) return;
+  if (!(await adwConfirm('{{t "tpl.delete_confirm"}} "' + name + '"?', { danger: true }))) return;
   const res = await fetch(url, { method: 'DELETE' });
   if (res.ok) { location.reload(); }
-  else { alert('{{t "tpl.delete_failed"}} ' + (await res.text())); }
+  else { adwAlert('{{t "tpl.delete_failed"}} ' + (await res.text())); }
 }
 </script>
 

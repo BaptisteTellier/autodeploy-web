@@ -368,7 +368,7 @@
             const msg = await r.text();
             this.sessionOpen = false;
             if (silent) { const st = loadLS(); st.open = false; saveLS(st); }
-            else alert({{tjs "deploy.console_err_open"}} + msg);
+            else adwAlert({{tjs "deploy.console_err_open"}} + msg);
             return;
           }
           this.sessionOpen = true;
@@ -379,7 +379,7 @@
         } catch(e) {
           this.sessionOpen = false;
           if (silent) { const st = loadLS(); st.open = false; saveLS(st); }
-          else alert({{tjs "deploy.console_err_open"}} + e);
+          else adwAlert({{tjs "deploy.console_err_open"}} + e);
         } finally {
           this.loading = false;
         }
@@ -391,10 +391,10 @@
           const r = await fetch('/deploy/' + deployID + '/console/close', {method: 'POST'});
           if (!r.ok) {
             const msg = await r.text();
-            alert({{tjs "deploy.console_err_close"}} + msg);
+            adwAlert({{tjs "deploy.console_err_close"}} + msg);
           }
         } catch(e) {
-          alert({{tjs "deploy.console_err_close"}} + e);
+          adwAlert({{tjs "deploy.console_err_close"}} + e);
         } finally {
           this.sessionOpen = false;
           this.open = false;
@@ -407,7 +407,7 @@
 
       async sendRequest() {
         if (!this.sessionOpen) return;
-        if (!this.path.startsWith('/')) { alert('Path must start with /'); return; }
+        if (!this.path.startsWith('/')) { adwAlert({{tjs "js.path_slash"}}); return; }
         this.loading = true;
         const ts = new Date().toLocaleTimeString();
         try {
@@ -418,7 +418,7 @@
           });
           if (!r.ok) {
             const msg = await r.text();
-            alert({{tjs "deploy.console_err_request"}} + msg);
+            adwAlert({{tjs "deploy.console_err_request"}} + msg);
             return;
           }
           const d = await r.json();
@@ -438,7 +438,7 @@
             if (pane) pane.scrollTop = pane.scrollHeight;
           });
         } catch(e) {
-          alert({{tjs "deploy.console_err_request"}} + e);
+          adwAlert({{tjs "deploy.console_err_request"}} + e);
         } finally {
           this.loading = false;
         }

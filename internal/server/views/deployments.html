@@ -3,10 +3,10 @@
 {{define "content"}}
 <script>
 async function deleteDeployment(id) {
-  if (!confirm('{{t "jobs.delete"}} ' + id.slice(0, 8) + '…?')) return;
+  if (!(await adwConfirm('{{t "jobs.delete"}} ' + id.slice(0, 8) + '…?', { danger: true }))) return;
   const res = await fetch('/deploy/' + id, { method: 'DELETE' });
   if (res.ok) { location.reload(); }
-  else { alert('Delete failed: ' + (await res.text())); }
+  else { adwAlert({{tjs "js.delete_failed"}} + ' ' + (await res.text())); }
 }
 </script>
 

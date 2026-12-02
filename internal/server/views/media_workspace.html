@@ -24,13 +24,13 @@
        toggleAll() { this.sel = this.allChecked ? {} : Object.fromEntries(this.allNames.map(n=>[n,true])); },
        async deleteSel() {
          if(!this.count) return;
-         if(!confirm({{tjs "ws.confirm_delete_n"}}.replace('{n}', this.count))) return;
+         if (!(await adwConfirm({{tjs "ws.confirm_delete_n"}}.replace('{n}', this.count), { danger: true }))) return;
          let failures=0;
          for(const n of Object.keys(this.sel)){
            const r=await fetch('/media/workspace/'+encodeURIComponent(n), {method:'DELETE'});
            if(!r.ok) failures++;
          }
-         if(failures) alert({{tjs "js.deletions_failed"}}.replace('{n}', failures));
+         if(failures) adwAlert({{tjs "js.deletions_failed"}}.replace('{n}', failures));
          location.reload();
        }
      }">
@@ -163,7 +163,7 @@ async function submitRename(kind, oldName, newName) {
   const fd = new FormData();
   fd.set('new_name', newName);
   const res = await fetch(`/media/${kind}/${encodeURIComponent(oldName)}/rename`, { method: 'POST', body: fd });
-  if (res.ok) { location.reload(); } else { alert({{tjs "js.error_prefix"}} + await res.text()); }
+  if (res.ok) { location.reload(); } else { adwAlert({{tjs "js.error_prefix"}} + await res.text()); }
 }
 </script>
 {{end}}

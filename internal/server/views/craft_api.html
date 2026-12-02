@@ -469,7 +469,7 @@
   async function craftSaveTemplate() {
     const nameEl = document.getElementById('craft_tpl_name');
     const name = (nameEl ? nameEl.value : '').trim();
-    if (!name) { alert('{{t "craft.tpl_name_required"}}'); return; }
+    if (!name) { adwAlert('{{t "craft.tpl_name_required"}}'); return; }
     const form = document.getElementById('craft-form');
     if (!form) return;
     const fd = new FormData(form);
@@ -487,14 +487,14 @@
       sel.value = name;
       if (nameEl) nameEl.value = name;
     } else {
-      alert('Save failed: ' + (await res.text()));
+      adwAlert({{tjs "js.save_failed"}} + ' ' + (await res.text()));
     }
   }
 
   async function craftLoadTemplate(name) {
     if (!name) return;
     const res = await fetch('/craft-api/presets/' + encodeURIComponent(name));
-    if (!res.ok) { alert('Load failed: ' + (await res.text())); return; }
+    if (!res.ok) { adwAlert({{tjs "js.load_failed"}} + ' ' + (await res.text())); return; }
     const fields = await res.json();
     // Hand off to the Alpine component via a custom event so restoreFields runs
     // in the component's reactive scope (a direct _x_dataStack lookup could grab
@@ -515,15 +515,15 @@
   async function craftDeleteTemplate() {
     const sel = document.getElementById('craft_tpl_select');
     const name = sel ? sel.value : '';
-    if (!name) { alert('Select a template to delete first.'); return; }
-    if (!confirm('Delete template "' + name + '"?')) return;
+    if (!name) { adwAlert({{tjs "js.select_first"}}); return; }
+    if (!(await adwConfirm({{tjs "js.delete_named"}}.replace('{name}', name), { danger: true }))) return;
     const res = await fetch('/craft-api/presets/' + encodeURIComponent(name), { method: 'DELETE' });
     if (res.ok) {
       const opt = Array.from(sel.options).find(o => o.value === name);
       if (opt) sel.removeChild(opt);
       sel.value = '';
     } else {
-      alert('Delete failed: ' + (await res.text()));
+      adwAlert({{tjs "js.delete_failed"}} + ' ' + (await res.text()));
     }
   }
   </script>

@@ -55,7 +55,7 @@ function formApp() {
 
     async savePreset() {
       const name = document.getElementById('preset_name').value.trim();
-      if (!name) { alert('Preset name required'); return; }
+      if (!name) { adwAlert(adwMsg('nameRequired')); return; }
       const form = document.getElementById('config-form');
       const fd = new FormData(form);
       fd.set('preset_name', name);
@@ -63,20 +63,20 @@ function formApp() {
       if (res.ok) {
         location.href = '/new?preset=' + encodeURIComponent(name);
       } else {
-        alert('Save failed: ' + (await res.text()));
+        adwAlert(adwMsg('saveFailed') + ' ' + (await res.text()));
       }
     },
 
     async deletePreset() {
       const sel = document.getElementById('preset_select');
       const name = sel ? sel.value : '';
-      if (!name) { alert('Select a preset to delete first.'); return; }
-      if (!confirm('Delete preset "' + name + '"? This cannot be undone.')) return;
+      if (!name) { adwAlert(adwMsg('selectFirst')); return; }
+      if (!(await adwConfirm(adwMsg('deleteNamed').replace('{name}', name), { danger: true }))) return;
       const res = await fetch('/configs/' + encodeURIComponent(name), { method: 'DELETE' });
       if (res.ok) {
         location.href = '/new'; // reload without the deleted ?preset=
       } else {
-        alert('Delete failed: ' + (await res.text()));
+        adwAlert(adwMsg('deleteFailed') + ' ' + (await res.text()));
       }
     },
 
@@ -100,7 +100,7 @@ function formApp() {
         const data = JSON.parse(text);
         applyConfigToForm(data);
       } catch (e) {
-        alert('Invalid JSON: ' + e.message);
+        adwAlert(adwMsg('invalidJSON') + ' ' + e.message);
       }
     },
   };
@@ -272,6 +272,8 @@ function adwDialog(message, opts) {
 }
 window.adwConfirm = function (message, opts) { return adwDialog(message, Object.assign({}, opts, { confirm: true })); };
 window.adwAlert = function (message, opts) { return adwDialog(message, opts); };
+// adwMsg reads a translated text set by layout.html (window.ADW_MSG).
+window.adwMsg = function (key) { return (window.ADW_MSG || {})[key] || key; };
 
 // --- Method switch guard ------------------------------------------------------
 // The method cards of the wizard and the expert form are links that reload the
@@ -310,24 +312,24 @@ document.addEventListener('click', function (ev) {
 async function deploySaveTemplate() {
   const el = document.getElementById('deploy_preset_name');
   const name = (el ? el.value : '').trim();
-  if (!name) { alert('Template name required'); return; }
+  if (!name) { adwAlert(adwMsg('nameRequired')); return; }
   const form = document.getElementById('deploy-form');
   if (!form) return;
   const fd = new FormData(form);
   fd.set('preset_name', name);
   const res = await fetch('/deploy/presets', { method: 'POST', body: fd });
   if (res.ok) { location.href = '/deploy?preset=' + encodeURIComponent(name); }
-  else { alert('Save failed: ' + (await res.text())); }
+  else { adwAlert(adwMsg('saveFailed') + ' ' + (await res.text())); }
 }
 
 async function deployDeleteTemplate() {
   const sel = document.getElementById('deploy_preset_select');
   const name = sel ? sel.value : '';
-  if (!name) { alert('Select a template to delete first.'); return; }
-  if (!confirm('Delete template "' + name + '"?')) return;
+  if (!name) { adwAlert(adwMsg('selectFirst')); return; }
+  if (!(await adwConfirm(adwMsg('deleteNamed').replace('{name}', name), { danger: true }))) return;
   const res = await fetch('/deploy/presets/' + encodeURIComponent(name), { method: 'DELETE' });
   if (res.ok) { location.href = '/deploy'; }
-  else { alert('Delete failed: ' + (await res.text())); }
+  else { adwAlert(adwMsg('deleteFailed') + ' ' + (await res.text())); }
 }
 
 // --- Generators ----------------------------------------------------------
@@ -533,9 +535,7 @@ function applyConfigToForm(data) {
   if (data.LegacyISOPatch !== undefined) {
     const fileLegacy = (data.LegacyISOPatch === true || String(data.LegacyISOPatch).toLowerCase() === 'true');
     if (fileLegacy === formSeed) {
-      alert(formSeed
-        ? 'This JSON file is for the customised ISO method. Switch the install method first.'
-        : 'This JSON file is for the configuration disk method. Switch the install method first.');
+      adwAlert(adwMsg(formSeed ? 'jsonForLegacy' : 'jsonForSeed'));
       return;
     }
   }
