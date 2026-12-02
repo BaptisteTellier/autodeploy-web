@@ -48,6 +48,12 @@ func TestOneNamePerConcept(t *testing.T) {
 				t.Errorf("%s = %q still says %q", k, v, b)
 			}
 		}
+		fr := translate("fr", k)
+		for _, b := range []string{"sortie", "Sortie", "Espace de travail", "préréglage", "job"} {
+			if strings.Contains(fr, b) {
+				t.Errorf("fr %s = %q still says %q", k, fr, b)
+			}
+		}
 	}
 }
 

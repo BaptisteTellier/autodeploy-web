@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/BaptisteTellier/autodeploy-web/actions/workflows/ci.yml/badge.svg)](https://github.com/BaptisteTellier/autodeploy-web/actions/workflows/ci.yml)
 [![GHCR](https://img.shields.io/badge/ghcr.io-autodeploy--web-blue?logo=docker)](https://github.com/BaptisteTellier/autodeploy-web/pkgs/container/autodeploy-web)
-[![Veeam](https://img.shields.io/badge/Veeam-v13.1-00B336.svg)](https://www.veeam.com/)
+[![Veeam](https://img.shields.io/badge/Veeam-13.1%20%7C%2013.2-00B336.svg)](https://www.veeam.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 ---
@@ -28,6 +28,17 @@ autodeploy-web bundles three Veeam deployment workflows behind one web UI:
 
 3. **🔌 Craft the REST API** — describe a topology in a form and get the exact, **runnable Veeam REST wiring sequence as PowerShell or curl**. Render-only: copy/paste and run it yourself against appliances you deployed by hand. Same call sequence the Deploy page uses.
 
+### Two install methods
+
+The first question of every build is the Veeam version you will install:
+
+| Method | Veeam version | What is built | What the VM boots |
+|---|---|---|---|
+| **Configuration disk** | 13.2.0.193 or later | a small cloud-init disk (`<hostname>_seed.iso`) with the answers | the **stock** Veeam ISO, with the configuration disk attached next to it |
+| **Patched ISO** (legacy) | before 13.2 | a full Veeam ISO with the kickstart and GRUB changes inside | the patched ISO, or the stock ISO with a typed boot command (remote kickstart) |
+
+The configuration disk is the faster path: nothing is rebuilt, the build takes seconds, and the same stock ISO serves every appliance. Every hypervisor back-end can deploy it. A configuration disk holds clear-text secrets: the deployment removes it from the hypervisor storage once the appliance is installed.
+
 ---
 
 ## Preview
@@ -42,6 +53,15 @@ autodeploy-web bundles three Veeam deployment workflows behind one web UI:
 ---
 
 ## What's New
+
+**Guided journey** — the UI is organised around *Create → Deploy → Wire*:
+- The sidebar groups pages as **Create** (Build media, Deploy, Wiring script), **Inventory** (Deployments, Builds, Media) and **Library** (Licences, Templates). One name per concept: *build*, *built media*, *source ISOs*, *template*, *configuration disk*.
+- A first-run checklist on the dashboard, help bubbles on the terms (VSA, VIA, topology, kickstart, wiring), and a **Prepare the host** panel with the WinRM commands for Hyper-V and Workstation.
+- **Deploy this** on a finished build opens the deploy form with that build already placed in the right slot.
+- The deploy form has a **review panel**: the VMs it will create, the totals, the hypervisor connection test, and the problems that block the launch (wrong media for a slot, the same static IP twice).
+- The deployment page shows, per node, how long it has been in its current step, the age of the last log line, the wiring sub-steps live, and marks the browser tab with ✓ / ✗ when the run ends. Logs can be filtered, copied and downloaded.
+- A finished deployment shows a **result card**: the appliance address, the admin user and the password behind a **Show** button. A failed one shows a **possible cause** for the known errors (configuration-disk install timeout, refused appliance credentials, IP already in use).
+- Browser `alert` / `confirm` pop-ups are replaced by the app's dialogs; uploads show their progress.
 
 **Change password** — a *Change password* entry in the profile menu (current password required; every other session is signed out). Passwords set through `ADMIN_PASSWORD` / `ADMIN_PASSWORD_HASH` are still changed there.
 
@@ -251,9 +271,19 @@ Everything lives under a single `./data:/data` mount, so all state survives a co
 
 ## Pages
 
-The top navigation exposes everything the app does. Each page is detailed below.
+The sidebar groups the pages by step:
 
-### ✨ New job (`/`)
+| Group | Pages |
+|---|---|
+| — | **Dashboard** (`/`): first-run checklist, recent builds and deployments, launch cards |
+| **Create** | **Build media** (guided wizard `/wizard`, or all fields `/new`), **Deploy** (`/deploy`), **Wiring script** (`/craft-api`) |
+| **Inventory** | **Deployments** (`/deployments`), **Builds** (`/builds`), **Media** (source ISOs `/media/workspace`, built media `/media/output`) |
+| **Library** | **Licences** (`/media/license`), **Templates** (`/library/templates`) |
+| — | **Settings** (`/admin`) |
+
+Each page is detailed below.
+
+### ✨ Build media — all fields (`/new`)
 
 The main **ISO-build form** (expert mode) — every `autodeploy.ps1` configuration field on one page:
 
@@ -263,17 +293,17 @@ The main **ISO-build form** (expert mode) — every `autodeploy.ps1` configurati
 - **Preset save/load**, **⬆️ Import / ⬇️ Export JSON** (round-trips with the PowerShell script), and live field validation.
 - Choose **full custom ISO** or **config-only** (just the `.cfg`/kickstart, no ISO rebuild). Click **Generate** → watch the **live build log** (SSE, `xorriso` line-by-line) → download from Output.
 
-### 🧙 Wizard (`/wizard`)
+### 🧙 Guided wizard (`/wizard`)
 
-A **guided, step-by-step** version of the same configuration, with inline help tips on every field. Produces the identical job as *New job* — friendlier for first-time users; switch to *New job* for the dense all-in-one form.
+A **guided, step-by-step** version of the same configuration, with inline help tips on every field. Its last step, **Build**, saves the answers as a template (optional) and starts the build. It produces the same build as the all-fields form, which stays one click away (**Show all fields**).
 
-### 📁 Workspace (`/media/workspace`)
+### 📁 Source ISOs (`/media/workspace`)
 
-Manage the files the app works with: **upload source ISOs** and license files into `./data`, and see what's present. Saves copying files onto the host by hand.
+**Upload source ISOs** into `./data/iso` (with a progress percentage) and see what is present. For a 15–20 GB ISO, copying it into `./data/iso` on the host is faster than a browser upload.
 
-### 📦 Output (`/media/output`)
+### 📦 Built media (`/media/output`)
 
-Browse and **download** every job's results — the generated ISO and all per-job config/kickstart files. Browsing and downloads go through the authenticated `/media/output/<jobid>/<filename>/content` route (requires a session).
+One folder per build, listed with its hostname and appliance type, and a **Deploy this** button. Browse and **download** every build's results — the generated ISO and all per-job config/kickstart files. Browsing and downloads go through the authenticated `/media/output/<jobid>/<filename>/content` route (requires a session).
 
 It also doubles as a **live kickstart server** (a lightweight Packer alternative). Every `.cfg` file gets a **🔗 Link** button exposing the dedicated **unauthenticated** kickstart URL — a netbooting appliance can't sign in. For manual use, click **Open kickstart link (15 min)** in that dialog first: the URL only answers while a remote-kickstart deployment of this output is running, for 15 minutes after it succeeds, or for 15 minutes after that click. It serves only `.cfg` files and refuses the credential-bearing config snapshot:
 
@@ -305,12 +335,18 @@ boot
 
 Upload and manage Veeam `.lic` files. They're used when *LicenseVBRTune* bakes a license into an ISO, and picked from a dropdown for **license install over REST** during Deploy and Craft API.
 
-### 📋 Jobs (`/jobs`)
+### 🗂 Templates (`/library/templates`)
 
-Two histories, both persisted in SQLite and survive restarts:
+The saved build templates (`./data/configs`) and deploy templates (`./data/deploy-presets`), with their type, ready to load in the forms.
 
-- **ISO-creation jobs** — every build with state, timestamps, and a per-row delete.
-- **Deployments** — every Auto-Deploy run, with **Created** / **Finished** date-time columns, a **↻ retry of …** link when a run is a retry of another, and per-row actions: **retry** (re-run end-to-end), **re-wire** (re-run only the REST wiring against existing VMs — the wiring is **idempotent** (find-before-add), so it effectively *resumes*: already-registered hosts, repositories and proxies are detected and skipped, and only the failed/remaining steps are redone), and **🗑 delete** (removes the *record* only — does not touch the VMs). A run interrupted by a restart is reloaded as *failed ("interrupted by a restart")*. Opening a deployment shows its **live log** and a **node table with each machine's IP** (static IPs immediately; DHCP IPs stream in as they resolve).
+### 📋 Builds (`/builds`) and Deployments (`/deployments`)
+
+Two histories, both persisted in SQLite and survive restarts (the former `/jobs` page redirects to Deployments):
+
+- **Builds** — every build with state, timestamps, duration, and a per-row delete. The *Exit* column (exit code of `autodeploy.ps1`) shows only when a build failed with a non-zero code.
+- **Deployments** — every deploy run, with **Created** / **Finished** / **Duration** columns, a **↻ retry of …** link when a run is a retry of another, and per-row actions: **retry** (re-run end-to-end), **re-wire** (re-run only the REST wiring against existing VMs — the wiring is **idempotent** (find-before-add), so it effectively *resumes*: already-registered hosts, repositories and proxies are detected and skipped, and only the failed/remaining steps are redone), and **Remove from history** (removes the *record* only — does not touch the VMs). A run interrupted by a restart is reloaded as *failed ("interrupted by a restart")*.
+
+Opening a deployment shows its **live log** (filter, copy, download), a **node table with each machine's IP** (static IPs immediately; DHCP IPs stream in as they resolve) and the time spent in the current step, the wiring sub-steps, and once it is done, the **result card** (address, admin user, password behind **Show**, Swagger link).
 
 ### 🚀 Deploy (`/deploy`)
 
@@ -331,10 +367,12 @@ Provision and wire a complete topology in one shot.
 
 **Flow:**
 1. **Pick a topology** — VSA · VSA+Proxy · VSA+HR · VSA+Proxy+HR · VSA-HA+HR · VSA-HA+Proxy+HR. Click **＋** on any VIA slot to add more proxy/HR nodes.
-2. **Connection** — hypervisor host/credentials, entered in the form (nothing stored). VMs are created UEFI/OVMF (Secure Boot off for the unsigned ISO), with role-derived disks (VSA 2×256 GiB, VIA 2×128 GiB; single-disk 1×128 GiB) and editable CPU/RAM.
+2. **Connection** — hypervisor host/credentials, entered in the form (nothing stored). **Test** checks them before the launch (Proxmox, vSphere, Hyper-V, Workstation). VMs are created UEFI/OVMF (Secure Boot off for the unsigned ISO), with role-derived disks (VSA 2×256 GiB, VIA 2×128 GiB; single-disk 1×128 GiB) and editable CPU/RAM.
 3. **Per-node output** — choose which build output each VM uses; a summary card verifies the plan. Each node needs a distinct fixed IP (or DHCP) — the form blocks launch on duplicate IPs.
 4. **Boot mode** — *Customised ISO* (most robust; embedded kickstart self-runs) or *Remote kickstart* (boots an original ISO and injects the role-aware GRUB command over the console; fixed-IP nodes get a static `ip=` arg automatically).
 5. **Post-boot wiring (Veeam REST)** — registers every proxy & hardened repo, installs the license, and builds the HA cluster, waiting for each node to answer; bounded by a configurable timeout. VSA credentials come from the chosen output.
+
+The **review panel** next to the form lists the VMs to create, the totals, the connection status and the problems found. Blocking problems (media of the wrong type for a slot, a static IP used twice, no media chosen) disable **Launch**; the others are warnings.
 
 **Pre-flight checks** warn before launch when config and options don't match (e.g. GRUB timeout ≤ boot-wait under remote kickstart; a VSA output not built with HA on an HA topology).
 
@@ -426,7 +464,7 @@ On a deployment's **detail page** (`/deploy/{id}`), the header button **Open RES
 
 > ⚠️ This is a power/debug tool: it issues **authenticated** calls against the **live** VSA with **all** HTTP methods (including `DELETE`). Consistent with the app's LAN-only, no-auth model — use with care.
 
-### 🔌 Craft API (`/craft-api`)
+### 🔌 Wiring script (`/craft-api`)
 
 The same wiring as the Deploy page, but **render-only** — for appliances you deployed by hand. Fill a Deploy-style form (pick a topology, ＋ add proxy/HR nodes, enter each node's IP/hostname/pairing code, connection, and the advanced options), click **Generate**, and get the **exact REST call sequence as a runnable PowerShell or curl script** (toggle, copy, download `wire.ps1` / `wire.sh`).
 
