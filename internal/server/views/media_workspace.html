@@ -1,6 +1,7 @@
 {{define "views/media_workspace.html"}}{{template "layout.html" .}}{{end}}
 
 {{define "content"}}
+{{template "media_tabs" "source"}}
 <style>[x-cloak]{display:none}</style>
 <div x-data="{
        viewer:{open:false,title:'',text:'',loading:false},

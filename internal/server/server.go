@@ -130,6 +130,10 @@ func (s *Server) Routes() http.Handler {
 
 	mux.HandleFunc("POST /jobs", s.handleCreateJob)
 	mux.HandleFunc("GET /jobs", s.handleListJobs)
+	mux.HandleFunc("GET /builds", s.handleListBuilds)
+	mux.HandleFunc("GET /deployments", s.handleListDeployments)
+	mux.HandleFunc("GET /media", s.handleMedia)
+	mux.HandleFunc("GET /library/templates", s.handleTemplatesPage)
 	mux.HandleFunc("GET /jobs/{id}", s.handleJobDetail)
 	mux.HandleFunc("GET /jobs/{id}/stream", s.handleJobStream)
 	mux.HandleFunc("GET /jobs/{id}/download", s.handleJobDownload)

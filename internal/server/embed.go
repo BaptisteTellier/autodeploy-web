@@ -201,6 +201,7 @@ func funcMapForLang(lang string) template.FuncMap {
 var partialViews = map[string]bool{
 	"views/users_editor.html":    true,
 	"views/interface_names.html": true,
+	"views/media_tabs.html":      true,
 }
 
 // parseTemplates returns lang → (page-name → parsed template). Each page is

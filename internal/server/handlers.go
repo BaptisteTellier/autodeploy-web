@@ -175,13 +175,78 @@ func (s *Server) handleListJobs(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, s.deps.JobManager.List())
 		return
 	}
+	// The combined history page was split into /builds and /deployments.
+	http.Redirect(w, r, "/deployments", http.StatusFound)
+}
+
+// handleListBuilds renders the build history (one row per ISO or
+// configuration-disk build).
+func (s *Server) handleListBuilds(w http.ResponseWriter, r *http.Request) {
+	s.render(w, r, "views/builds.html", map[string]any{
+		"Jobs": s.deps.JobManager.List(),
+	})
+}
+
+// handleListDeployments renders the deployment history.
+func (s *Server) handleListDeployments(w http.ResponseWriter, r *http.Request) {
 	var deployments []deploy.View
 	if s.deps.DeployManager != nil {
 		deployments = s.deps.DeployManager.List()
 	}
-	s.render(w, r, "views/jobs.html", map[string]any{
-		"Jobs":        s.deps.JobManager.List(),
+	s.render(w, r, "views/deployments.html", map[string]any{
 		"Deployments": deployments,
+	})
+}
+
+// handleMedia keeps one entry point for both media tabs: ?tab=built opens
+// the built media list, anything else the source ISOs.
+func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("tab") == "built" {
+		http.Redirect(w, r, "/media/output", http.StatusFound)
+		return
+	}
+	http.Redirect(w, r, "/media/workspace", http.StatusFound)
+}
+
+// templateRow is one saved setup on the Templates page.
+type templateRow struct {
+	Kind      string // "build", "deploy" or "wiring"
+	Name      string
+	UpdatedAt time.Time
+	OpenURL   string
+	DeleteURL string
+}
+
+// handleTemplatesPage lists every saved template of the three stores (build
+// configs, deploy presets, wiring-script presets) on one page.
+func (s *Server) handleTemplatesPage(w http.ResponseWriter, r *http.Request) {
+	var rows []templateRow
+	if s.deps.Store != nil {
+		if items, err := s.deps.Store.List(); err == nil {
+			for _, it := range items {
+				rows = append(rows, templateRow{"build", it.Name, it.UpdatedAt,
+					"/new?preset=" + url.QueryEscape(it.Name), "/configs/" + url.PathEscape(it.Name)})
+			}
+		}
+	}
+	if s.deps.DeployPresets != nil {
+		if items, err := s.deps.DeployPresets.List(); err == nil {
+			for _, it := range items {
+				rows = append(rows, templateRow{"deploy", it.Name, it.UpdatedAt,
+					"/deploy?preset=" + url.QueryEscape(it.Name), "/deploy/presets/" + url.PathEscape(it.Name)})
+			}
+		}
+	}
+	if s.deps.CraftPresets != nil {
+		if names, err := s.deps.CraftPresets.List(); err == nil {
+			for _, n := range names {
+				rows = append(rows, templateRow{"wiring", n, time.Time{},
+					"/craft-api?tpl=" + url.QueryEscape(n), "/craft-api/presets/" + url.PathEscape(n)})
+			}
+		}
+	}
+	s.render(w, r, "views/templates_list.html", map[string]any{
+		"Templates": rows,
 	})
 }
 
@@ -1133,16 +1198,22 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, name string, dat
 			ns = "newjob"
 		case p == "/wizard":
 			ns = "wizard"
+		// Order matters: "/deployments" must be tested before the "/deploy"
+		// prefix, and detail pages belong to their history section.
+		case strings.HasPrefix(p, "/deployments"), strings.HasPrefix(p, "/deploy/"):
+			ns = "deployments"
 		case strings.HasPrefix(p, "/deploy"):
 			ns = "deploy"
+		case strings.HasPrefix(p, "/builds"), strings.HasPrefix(p, "/jobs"):
+			ns = "builds"
 		case strings.HasPrefix(p, "/media/workspace"):
 			ns = "workspace"
 		case strings.HasPrefix(p, "/media/output"):
 			ns = "output"
 		case strings.HasPrefix(p, "/media/license"):
 			ns = "license"
-		case strings.HasPrefix(p, "/jobs"):
-			ns = "jobs"
+		case strings.HasPrefix(p, "/library/templates"):
+			ns = "templates"
 		case strings.HasPrefix(p, "/admin"):
 			ns = "admin"
 		case strings.HasPrefix(p, "/account"):
@@ -1151,6 +1222,21 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, name string, dat
 			ns = "craftapi"
 		}
 		m["NavSection"] = ns
+		// Detail pages show "History > short id" in the breadcrumb.
+		if id := r.PathValue("id"); id != "" {
+			switch {
+			case strings.HasPrefix(p, "/jobs/"):
+				m["CrumbParent"], m["CrumbParentURL"] = "shell.nav.builds", "/builds"
+			case strings.HasPrefix(p, "/deploy/"):
+				m["CrumbParent"], m["CrumbParentURL"] = "shell.nav.deployments", "/deployments"
+			}
+			if _, set := m["CrumbParent"]; set {
+				if len(id) > 8 {
+					id = id[:8]
+				}
+				m["CrumbID"] = id
+			}
+		}
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	set, ok := s.templates[lang]

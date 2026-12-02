@@ -39,10 +39,12 @@ func TestExecuteReskinnedPages(t *testing.T) {
 	}
 
 	pages := map[string]map[string]any{
-		"views/jobs.html":   {"Jobs": []job.JobView{jobView}, "Deployments": []deploy.View{depView}},
-		"views/job.html":    {"Job": jobView, "Lines": []string{"15:04:05 build started"}},
-		"views/form.html":   {"Config": cfg, "Presets": []config.PresetInfo{{Name: "p1"}}, "Jobs": []job.JobView{jobView}},
-		"views/wizard.html": {"Config": cfg},
+		"views/builds.html":         {"Jobs": []job.JobView{jobView}},
+		"views/deployments.html":    {"Deployments": []deploy.View{depView}},
+		"views/templates_list.html": {"Templates": []templateRow{{Kind: "build", Name: "lab", UpdatedAt: now, OpenURL: "/new?preset=lab", DeleteURL: "/configs/lab"}}},
+		"views/job.html":            {"Job": jobView, "Lines": []string{"15:04:05 build started"}},
+		"views/form.html":           {"Config": cfg, "Presets": []config.PresetInfo{{Name: "p1"}}, "Jobs": []job.JobView{jobView}},
+		"views/wizard.html":         {"Config": cfg},
 		"views/admin.html": {
 			"BakedPS1Version": "1.0.0", "OverridePS1Version": "1.0.1",
 			"OverrideModTime": "2026-06-30 00:00:00", "OverrideActive": true, "MaxHistory": 50,

@@ -505,6 +505,13 @@
     if (nameEl) nameEl.value = name;
   }
 
+  // /craft-api?tpl=<name> (Templates page "open") loads that template once
+  // the Alpine component is ready.
+  document.addEventListener('alpine:initialized', () => {
+    const tpl = new URLSearchParams(location.search).get('tpl');
+    if (tpl) { const sel = document.getElementById('craft_tpl_select'); if (sel) sel.value = tpl; craftLoadTemplate(tpl); }
+  });
+
   async function craftDeleteTemplate() {
     const sel = document.getElementById('craft_tpl_select');
     const name = sel ? sel.value : '';

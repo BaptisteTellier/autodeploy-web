@@ -151,7 +151,7 @@ func TestSeedBannerOnPages(t *testing.T) {
 	baked := filepath.Join(s.deps.AutodeployDir, "autodeploy.ps1")
 	override := filepath.Join(s.deps.DataDir, "autodeploy", "autodeploy.ps1")
 
-	pages := []string{"/", "/new", "/admin", "/media/output", "/jobs"}
+	pages := []string{"/", "/new", "/admin", "/media/output", "/builds", "/deployments"}
 	has := func(body string) bool { return strings.Contains(body, `id="seed-gate-banner"`) }
 
 	// No script at all: version unknown.
