@@ -700,6 +700,8 @@ function wizardApp(initialIsos = [], msgs = {}) {
     maxReached: 0,
     stepError: '',
     saving: false,
+    publicFields: [],
+    publicConfirmed: false,
     summary: {},
     _lastAutoPresetName: '', // tracks the last hostname we auto-filled into preset_name
 
@@ -922,37 +924,70 @@ function wizardApp(initialIsos = [], msgs = {}) {
       const err = this._validate();
       if (err) { this.stepError = err; return; }
 
+      const saveEl = document.getElementById('save_template');
+      const save = !!(saveEl && saveEl.checked);
       const nameInput = document.getElementById('preset_name');
       const name = (nameInput ? nameInput.value : '').trim();
-      if (!name) { this.stepError = 'Preset name required.'; return; }
-      if (!/^[A-Za-z0-9_.\- ]{1,64}$/.test(name)) {
-        this.stepError = 'Invalid preset name (alphanumeric, space, dash, dot, underscore — up to 64 chars).';
-        return;
+      if (save) {
+        if (!name) { this.stepError = msgs.nameRequired || 'Template name required.'; return; }
+        if (!/^[A-Za-z0-9_.\- ]{1,64}$/.test(name)) {
+          this.stepError = msgs.nameInvalid || 'Invalid template name.';
+          return;
+        }
       }
 
       this.saving = true;
       this.stepError = '';
       try {
         const form = document.getElementById('wizard-form');
-        const cfg = formToConfigJSON(new FormData(form));
+        const fd = new FormData(form);
+        const cfg = formToConfigJSON(fd);
         // The users card only counts while it is selected.
         if (this.method === 'seed' && !this.advSel.users) cfg.Users = [];
-        const res = await fetch('/configs', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name, config: cfg }),
-        });
-        if (!res.ok) {
-          this.stepError = (msgs.saveError || 'Save failed: ') + (await res.text());
-          this.saving = false;
-          return;
+        if (save) {
+          const res = await fetch('/configs', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name, config: cfg }),
+          });
+          if (!res.ok) {
+            this.stepError = (msgs.saveError || 'Save failed: ') + (await res.text());
+            this.saving = false;
+            return;
+          }
         }
-        // Land on the expert build form, pre-loaded with the just-saved preset.
-        window.location.href = '/new?preset=' + encodeURIComponent(name);
+        await this._build(cfg, fd.get('static_adapter') || '', this.publicConfirmed);
       } catch (e) {
         this.stepError = 'Error: ' + e.message;
         this.saving = false;
       }
+    },
+
+    // _build posts the configuration to /jobs and follows the redirect to the
+    // build page. Known public example secrets need a confirmation first.
+    async _build(cfg, staticAdapter, confirmPublic) {
+      const body = new URLSearchParams();
+      body.set('from', 'wizard');
+      body.set('config_json', JSON.stringify(cfg));
+      body.set('static_adapter', staticAdapter);
+      if (confirmPublic) body.set('confirm_public', '1');
+      const res = await fetch('/jobs', { method: 'POST', body, redirect: 'follow' });
+      if (res.ok && res.redirected) { window.location.href = res.url; return; }
+      if (res.status === 422) {
+        const j = await res.json().catch(() => ({}));
+        if (j.public_values && j.public_values.length) {
+          this.publicFields = j.public_values;
+          this.saving = false;
+          return;
+        }
+        if (j.errors && j.errors.length) {
+          this.stepError = j.errors.map(e => e.field + ': ' + e.message).join(' · ');
+          this.saving = false;
+          return;
+        }
+      }
+      this.stepError = (msgs.buildError || 'Build failed: ') + (await res.text());
+      this.saving = false;
     },
 
     // --- Summary builder (called when entering step 6 / Review) -------------

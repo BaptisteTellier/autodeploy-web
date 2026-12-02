@@ -86,6 +86,7 @@
         <td style="color:var(--body);" data-sort-value="{{.FileCount}}">{{.FileCount}} {{t "common.files_word"}}</td>
         <td style="color:var(--body);white-space:nowrap;" data-sort-value="{{.TotalSize}}">{{humanSize .TotalSize}}</td>
         <td style="text-align:right;white-space:nowrap;">
+          <a href="/deploy?output={{.JobID}}" class="ad-iconbtn" title="{{t "journey.deploy_this"}}" aria-label="{{t "journey.deploy_this"}}" style="display:inline-flex;color:var(--vg-deep);"><span class="mi">rocket_launch</span></a>
           <a href="/media/output/{{.JobID}}" class="ad-iconbtn" title="{{t "out.open_label"}}" style="display:inline-flex;color:var(--vg-deep);"><span class="mi">folder_open</span></a>
           <a href="/jobs/{{.JobID}}" class="ad-iconbtn" title="{{t "out.job_label"}}" style="display:inline-flex;color:var(--body);"><span class="mi">search</span></a>
           <button type="button" class="ad-del" style="display:inline-flex;vertical-align:middle;" title="{{t "common.delete"}}"

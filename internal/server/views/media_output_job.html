@@ -57,6 +57,7 @@
               class="ad-btn ad-btn-red">
         <span class="mi">delete</span>{{t "common.delete"}} <span x-text="count"></span> {{t "common.selected"}}
       </button>
+      <a href="/deploy?output={{.JobID}}" class="ad-btn ad-btn-primary"><span class="mi">rocket_launch</span>{{t "journey.deploy_this"}}</a>
       <a href="/jobs/{{.JobID}}" class="ad-btn ad-btn-secondary"><span class="mi">search</span>{{t "outjob.view_job_label"}}</a>
     </div>
   </div>

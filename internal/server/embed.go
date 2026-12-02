@@ -62,6 +62,13 @@ var baseFuncMap = template.FuncMap{
 		}
 		return v
 	},
+	// journey builds the argument of the journey_strip partial: the current
+	// step (configure, build, deploy, wire) and the URL of the next one ("" when
+	// it is not known yet).
+	"journey": func(current, nextURL string) map[string]string {
+		return map[string]string{"Current": current, "NextURL": nextURL}
+	},
+	"split": func(s string) []string { return strings.Fields(s) },
 	"join": func(sep string, items []string) string {
 		out := ""
 		for i, s := range items {
@@ -202,6 +209,7 @@ var partialViews = map[string]bool{
 	"views/users_editor.html":    true,
 	"views/interface_names.html": true,
 	"views/media_tabs.html":      true,
+	"views/journey_strip.html":   true,
 }
 
 // parseTemplates returns lang → (page-name → parsed template). Each page is

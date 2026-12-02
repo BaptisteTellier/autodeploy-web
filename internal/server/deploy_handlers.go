@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -279,13 +280,37 @@ func (s *Server) handleDeployPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// ?output=<build id> ("Deploy this"): preselect the smallest topology that
+	// holds this appliance and put the output on that role's first slot.
+	outputID := strings.TrimSpace(r.URL.Query().Get("output"))
+	outputBanner := ""
+	if outputID != "" && prefillJSON == "null" {
+		if snap, ok := outputPrefill(outputs, outputID); ok {
+			if b, err := json.Marshal(snap); err == nil {
+				prefillJSON = template.JS(b) //nolint:gosec — JSON of our own struct, rendered in a <script> JSON context
+			}
+		} else {
+			outputBanner = "unknown"
+		}
+	}
+
 	var presets []deploy.PresetInfo
 	if s.deps.DeployPresets != nil {
 		presets, _ = s.deps.DeployPresets.List()
 	}
 
+	// "Start from": the five most recent deployments and built media.
+	recentDeps := deployments
+	if len(recentDeps) > 5 {
+		recentDeps = recentDeps[:5]
+	}
+
 	lang := langFromRequest(r)
 	s.render(w, r, "views/deploy.html", map[string]any{
+		"OutputID":      outputID,
+		"OutputBanner":  outputBanner,
+		"RecentDeps":    recentDeps,
+		"RecentOutputs": s.recentOutputs(outputs, 5),
 		"Kinds":         catalogViews(lang),
 		"Outputs":       outputs,
 		"OutputsJSON":   template.JS(outputsJSON), //nolint:gosec — JSON of our own structs, rendered in a <script> JSON context
@@ -298,6 +323,64 @@ func (s *Server) handleDeployPage(w http.ResponseWriter, r *http.Request) {
 		"PresetName":    presetName,
 		"SeedProviders": seedProvidersJS(),
 	})
+}
+
+// outputPrefill builds the deploy-form prefill for "Deploy this": the kind is
+// vsa, vsa+proxy or vsa+hr from the output's appliance type (never a standalone
+// kind, which needs a target VBR), and the output goes on the first slot of its
+// role. ok is false for an unknown or unfinished build (listOutputs only lists
+// finished ones).
+func outputPrefill(outputs []outputSummary, id string) (deploy.FormSnapshot, bool) {
+	for _, o := range outputs {
+		if o.JobID != id {
+			continue
+		}
+		kind, role := topology.KindVSA, topology.RoleVSA
+		switch o.Appliance {
+		case "VIA", "VIAiscsi":
+			kind, role = topology.KindVSAProxy, topology.RoleVIAProxy
+		case "VIAHR":
+			kind, role = topology.KindVSAHR, topology.RoleVIAHR
+		}
+		specs := topology.Catalog(kind)
+		nodes := make([]string, len(specs))
+		for i, sp := range specs {
+			if sp.Role == role {
+				nodes[i] = id
+				break
+			}
+		}
+		return deploy.FormSnapshot{
+			Kind:        string(kind),
+			NodeOutputs: nodes,
+			Text:        map[string]string{},
+			Checks:      map[string]bool{},
+		}, true
+	}
+	return deploy.FormSnapshot{}, false
+}
+
+// recentOutputs returns up to n built media, most recent first (by the
+// modification time of the build folder).
+func (s *Server) recentOutputs(outputs []outputSummary, n int) []outputSummary {
+	type dated struct {
+		o outputSummary
+		t time.Time
+	}
+	list := make([]dated, 0, len(outputs))
+	for _, o := range outputs {
+		var t time.Time
+		if fi, err := os.Stat(filepath.Join(s.deps.DataDir, "output", o.JobID)); err == nil {
+			t = fi.ModTime()
+		}
+		list = append(list, dated{o, t})
+	}
+	sort.SliceStable(list, func(i, j int) bool { return list[i].t.After(list[j].t) })
+	out := make([]outputSummary, 0, n)
+	for i := 0; i < len(list) && i < n; i++ {
+		out = append(out, list[i].o)
+	}
+	return out
 }
 
 // seedProvidersJS lists the providers that can deploy configuration disks, as a
@@ -390,10 +473,23 @@ func (s *Server) handleDeployDetail(w http.ResponseWriter, r *http.Request) {
 	}
 	view := d.View()
 	s.render(w, r, "views/deploy_detail.html", map[string]any{
-		"Deployment": view,
-		"Lines":      d.Snapshot(),
-		"SwaggerURL": deploySwaggerURL(view),
+		"Deployment":   view,
+		"Lines":        d.Snapshot(),
+		"SwaggerURL":   deploySwaggerURL(view),
+		"ApplianceURL": deployApplianceURL(view),
+		"Wiring":       view.HasWirer,
 	})
+}
+
+// deployApplianceURL returns the web console URL of the deployment's first VSA
+// node, or "" when no VSA node IP is known.
+func deployApplianceURL(v deploy.View) string {
+	for _, n := range v.Nodes {
+		if strings.HasPrefix(n.Role, "VSA") && n.IP != "" {
+			return "https://" + n.IP + "/"
+		}
+	}
+	return ""
 }
 
 // deploySwaggerURL returns the VBR REST Swagger-UI URL for a deployment's VSA

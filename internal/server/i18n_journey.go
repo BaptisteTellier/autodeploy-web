@@ -43,6 +43,33 @@ var journeyEN = map[string]string{
 	"tpl.delete_confirm": "Delete template",
 	"tpl.delete_failed":  "Delete failed:",
 	"tpl.none":           "No template saved yet. Use \"Save as template\" in the wizard, the expert form, the deploy page or the wiring-script page.",
+
+	// dashboard
+	"dash.attention": "Running / needs attention",
+
+	// step 2: journey links
+	"wiz.save_template":      "Save as template",
+	"wiz.save_template_hint": "Optional: keeps this setup in Library > Templates so you can build it again.",
+	"wiz.build_error":        "Build refused: ",
+	"wiz.name_required":      "Template name required (or untick \"Save as template\").",
+	"wiz.name_invalid":       "Invalid template name (letters, digits, space, dash, dot, underscore; up to 64 characters).",
+	"journey.configure":      "Configure",
+	"journey.build":          "Build",
+	"journey.deploy":         "Deploy",
+	"journey.wire":           "Wire",
+	"journey.deploy_this":    "Deploy this",
+	"journey.next_title":     "Next step",
+	"journey.next_build":     "The media is ready. Download it, or deploy it to a hypervisor.",
+	"journey.next_ks":        "Kickstart file for this build",
+	"journey.next_deploy":    "The appliance is installed.",
+	"journey.open_appliance": "Open appliance",
+	"journey.built_from":     "Built from",
+	"journey.start_from":     "Start from",
+	"journey.start_deps":     "Recent deployments",
+	"journey.start_outputs":  "Recent built media",
+	"journey.redeploy":       "Redeploy",
+	"journey.output_unknown": "This build is unknown or not finished: nothing was prefilled.",
+	"journey.output_prefill": "Prefilled from build",
 }
 
 var journeyFR = map[string]string{
@@ -77,4 +104,29 @@ var journeyFR = map[string]string{
 	"tpl.delete_confirm": "Supprimer le modèle",
 	"tpl.delete_failed":  "Échec de la suppression :",
 	"tpl.none":           "Aucun modèle enregistré. Utilisez « Enregistrer comme modèle » dans l'assistant, le formulaire expert, la page de déploiement ou la page du script de câblage.",
+
+	"dash.attention": "En cours / à surveiller",
+
+	"wiz.save_template":      "Enregistrer comme modèle",
+	"wiz.save_template_hint": "Facultatif : garde cette configuration dans Bibliothèque > Modèles pour la reconstruire plus tard.",
+	"wiz.build_error":        "Construction refusée : ",
+	"wiz.name_required":      "Nom du modèle requis (ou décochez « Enregistrer comme modèle »).",
+	"wiz.name_invalid":       "Nom de modèle invalide (lettres, chiffres, espace, tiret, point, souligné ; 64 caractères au plus).",
+	"journey.configure":      "Configurer",
+	"journey.build":          "Construire",
+	"journey.deploy":         "Déployer",
+	"journey.wire":           "Câbler",
+	"journey.deploy_this":    "Déployer ce média",
+	"journey.next_title":     "Étape suivante",
+	"journey.next_build":     "Le média est prêt. Téléchargez-le ou déployez-le sur un hyperviseur.",
+	"journey.next_ks":        "Fichier kickstart de cette construction",
+	"journey.next_deploy":    "L'appliance est installée.",
+	"journey.open_appliance": "Ouvrir l'appliance",
+	"journey.built_from":     "Construit par",
+	"journey.start_from":     "Partir de",
+	"journey.start_deps":     "Déploiements récents",
+	"journey.start_outputs":  "Médias construits récents",
+	"journey.redeploy":       "Redéployer",
+	"journey.output_unknown": "Cette construction est inconnue ou pas terminée : rien n'a été prérempli.",
+	"journey.output_prefill": "Prérempli depuis la construction",
 }

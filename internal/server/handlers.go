@@ -111,12 +111,32 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad form: "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	cfg, err := configFromForm(r)
+	// The wizard posts the same JSON it saves as a template (config_json), so a
+	// wizard build equals "save template, then build it". It reads errors as JSON.
+	fromWizard := r.FormValue("from") == "wizard"
+	var cfg config.Config
+	var err error
+	if raw := r.FormValue("config_json"); fromWizard && raw != "" {
+		cfg, err = config.DecodeDetected([]byte(raw))
+	} else {
+		cfg, err = configFromForm(r)
+	}
 	if err != nil {
 		http.Error(w, "form parsing: "+err.Error(), http.StatusBadRequest)
 		return
 	}
 	rerender := func(extra map[string]any) {
+		if fromWizard {
+			out := map[string]any{}
+			if e, ok := extra["Errors"]; ok {
+				out["errors"] = e
+			}
+			if p, ok := extra["PublicFields"]; ok {
+				out["public_values"] = p
+			}
+			writeJSONStatus(w, http.StatusUnprocessableEntity, out)
+			return
+		}
 		data := map[string]any{
 			"Config":          cfg,
 			"Seed":            cfg.Method() == config.MethodSeed,
@@ -257,8 +277,10 @@ func (s *Server) handleJobDetail(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	v := j.View()
 	s.render(w, r, "views/job.html", map[string]any{
-		"Job":   j.View(),
+		"Job":   v,
+		"Seed":  v.Method == config.MethodSeed,
 		"Lines": j.Snapshot(),
 	})
 }

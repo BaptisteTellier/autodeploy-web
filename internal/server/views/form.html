@@ -2,6 +2,7 @@
 
 {{define "content"}}
 <div x-data="formApp()">
+{{template "journey_strip" (journey "configure" "")}}
 
 {{if .PublicFields}}
 <div class="ad-card" style="border:1px solid #E5A100;background:#FFF8E5;padding:12px 14px;margin-bottom:14px;">

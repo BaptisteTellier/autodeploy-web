@@ -10,9 +10,49 @@
   </div>
 </div>
 
+{{template "journey_strip" (journey "deploy" "")}}
+
+{{if eq .OutputBanner "unknown"}}
+<div class="ad-warn" style="margin-bottom:14px;"><span class="mi">info</span>{{t "journey.output_unknown"}} <code>{{.OutputID}}</code></div>
+{{else if and .OutputID (not .PresetName)}}
+<div class="ad-card" style="padding:10px 14px;margin-bottom:14px;font-size:13px;"><span class="mi" style="font-size:16px;vertical-align:-3px;color:var(--vg-deep);">check_circle</span> {{t "journey.output_prefill"}} <a href="/jobs/{{.OutputID}}" class="mono">{{short8 .OutputID}}</a></div>
+{{end}}
+
 <div class="ad-warn" style="margin-bottom:18px;">
   <span class="mi">warning</span>{{t "deploy.warning"}}
 </div>
+
+{{if or .RecentDeps .RecentOutputs}}
+<!-- Start from: recent deployments (Redeploy) and built media (Deploy this) -->
+<details class="ad-card" style="padding:12px 14px;margin-bottom:18px;" {{if not .OutputID}}open{{end}}>
+  <summary style="cursor:pointer;font-weight:700;">{{t "journey.start_from"}}</summary>
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;margin-top:10px;font-size:13px;">
+    {{if .RecentDeps}}
+    <div>
+      <div class="ad-flabel">{{t "journey.start_deps"}}</div>
+      {{range .RecentDeps}}
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 0;border-bottom:1px solid var(--line);">
+        <a href="/deploy/{{.ID}}" style="text-decoration:none;color:var(--ink);"><span class="mono">{{.Kind}}</span> <span class="mono" style="color:var(--faint);">{{short8 .ID}}</span>
+          <span class="ad-chip {{chipClass .State}}"><span class="dot"></span>{{.State}}</span></a>
+        <a href="/deploy?copy={{.ID}}" class="ad-btn-link"><span class="mi" style="font-size:15px;">replay</span>{{t "journey.redeploy"}}</a>
+      </div>
+      {{end}}
+    </div>
+    {{end}}
+    {{if .RecentOutputs}}
+    <div>
+      <div class="ad-flabel">{{t "journey.start_outputs"}}</div>
+      {{range .RecentOutputs}}
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 0;border-bottom:1px solid var(--line);">
+        <a href="/media/output/{{.JobID}}" style="text-decoration:none;color:var(--ink);"><span class="mono">{{.Name}}</span> <span style="color:var(--faint);">{{.Appliance}}{{if .Seed}} · seed{{end}}</span></a>
+        <a href="/deploy?output={{.JobID}}" class="ad-btn-link"><span class="mi" style="font-size:15px;">rocket_launch</span>{{t "journey.deploy_this"}}</a>
+      </div>
+      {{end}}
+    </div>
+    {{end}}
+  </div>
+</details>
+{{end}}
 
 <!-- Deploy templates — save / load / delete a named (non-secret) form snapshot.
      Always visible, directly under the warning. -->
