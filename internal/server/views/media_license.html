@@ -77,7 +77,7 @@
       <tbody>
       {{range .Files}}
       <tr :class="sel[{{jsonStr .Name}}] ? 'on' : ''"
-          :style="sel[{{jsonStr .Name}}] ? 'background:var(--vg-tint)' : ''"
+          data-n="{{.Name}}" :style="sel[$el.dataset.n] ? 'background:var(--vg-tint)' : ''"
           x-data='{"editing":false,"newName":{{jsonStr .Name}}}'>
         <td>
           <input type="checkbox" class="ad-check"
