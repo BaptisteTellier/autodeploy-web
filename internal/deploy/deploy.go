@@ -154,11 +154,14 @@ const StepVMKept = "vm-kept"
 type NodeStatus struct {
 	Hostname string `json:"hostname"`
 	Role     string `json:"role"`
-	Step     string `json:"step"`     // uploading | creating-vm | attaching | booting | ready | failed
-	VMID     string `json:"vm_id"`    // populated once the VM is created
-	Progress int    `json:"progress"` // 0–100: ISO upload percent (only meaningful during "uploading")
-	IP       string `json:"ip,omitempty"`
-	Error    string `json:"error,omitempty"`
+	Step     string `json:"step"` // uploading | creating-vm | attaching | booting | ready | failed
+	// StepSince is when Step last changed (zero for records written before it
+	// existed). The page shows "installing · 12 min" from it.
+	StepSince time.Time `json:"step_since,omitempty"`
+	VMID      string    `json:"vm_id"`    // populated once the VM is created
+	Progress  int       `json:"progress"` // 0–100: ISO upload percent (only meaningful during "uploading")
+	IP        string    `json:"ip,omitempty"`
+	Error     string    `json:"error,omitempty"`
 
 	// Seed deploy. None of these is secret. SeedRef is the seed's reference on
 	// the hypervisor storage (the bare file name until the upload returns).
@@ -192,14 +195,35 @@ const nodeStatusPrefix = "\x00node\x00"
 
 // NodeStatusLine encodes a node's current status as a structured event line.
 func NodeStatusLine(idx int, ns NodeStatus) string {
+	var since string
+	if !ns.StepSince.IsZero() {
+		since = ns.StepSince.Format(time.RFC3339)
+	}
 	b, _ := json.Marshal(struct {
-		Idx   int    `json:"i"`
-		Step  string `json:"step"`
-		VMID  string `json:"vm_id"`
-		IP    string `json:"ip,omitempty"`
-		Error string `json:"error,omitempty"`
-	}{idx, ns.Step, ns.VMID, ns.IP, ns.Error})
+		Idx       int    `json:"i"`
+		Step      string `json:"step"`
+		VMID      string `json:"vm_id"`
+		IP        string `json:"ip,omitempty"`
+		Error     string `json:"error,omitempty"`
+		StepSince string `json:"step_since,omitempty"`
+	}{idx, ns.Step, ns.VMID, ns.IP, ns.Error, since})
 	return nodeStatusPrefix + string(b)
+}
+
+// stagePrefix marks a wiring log line as a stage change (proxies, licence,
+// HA...). Like the node and progress markers it rides the log channel, is never
+// buffered and is not printed: the page shows it as the wiring sub-steps.
+const stagePrefix = "\x00stage\x00"
+
+// StageLine encodes a wiring stage change.
+func StageLine(name string) string { return stagePrefix + name }
+
+// ParseStageLine reports whether line is a stage marker and, if so, its name.
+func ParseStageLine(line string) (name string, ok bool) {
+	if !strings.HasPrefix(line, stagePrefix) {
+		return "", false
+	}
+	return line[len(stagePrefix):], true
 }
 
 // ParseNodeStatusLine reports whether line is a node-status event and, if so,
@@ -297,6 +321,8 @@ type Deployment struct {
 	retriedFrom string                // source deployment id when this is a retry
 	cancel      context.CancelFunc    // cancels the run goroutine (set once running)
 	canceled    bool                  // true when a STOP was requested (vs. a real failure)
+	lastLineAt  time.Time             // memory only: time of the last log line
+	wireStages  []string              // memory only: wiring stages reached, in order
 }
 
 // View is a race-free snapshot of a Deployment's public fields.
@@ -317,6 +343,11 @@ type View struct {
 	// are computed, not persisted.
 	Seed  bool `json:"-"`
 	HasHV bool `json:"-"`
+
+	// LastLineAt and WireStages live in memory only (zero / empty after a
+	// restart): the time of the last log line and the wiring stages reached.
+	LastLineAt time.Time `json:"-"`
+	WireStages []string  `json:"-"`
 }
 
 // View returns a snapshot safe to hand to HTTP handlers / templates.
@@ -338,6 +369,8 @@ func (d *Deployment) View() View {
 		RetriedFrom: d.retriedFrom,
 		Seed:        hasSeedStatus(nodes),
 		HasHV:       d.hv != nil,
+		LastLineAt:  d.lastLineAt,
+		WireStages:  append([]string(nil), d.wireStages...),
 	}
 }
 
@@ -387,9 +420,26 @@ func (d *Deployment) Done() <-chan struct{} { return d.done }
 // Sends happen under the bus lock (non-blocking), so a send can never race
 // a subscriber's channel being closed.
 func (d *Deployment) AppendLine(line string) {
+	now := time.Now()
+	d.mu.Lock()
+	d.lastLineAt = now
+	d.mu.Unlock()
 	// Append, not Publish: lines written after the run ended (Remove, seed
 	// clean-up) must still reach the stored log.
-	d.log.Append(time.Now().Format("15:04:05") + " " + line)
+	d.log.Append(now.Format("15:04:05") + " " + line)
+}
+
+// wireLog is the log function given to the Wirer: stage markers update the
+// wiring sub-steps and are emitted live only; other lines are logged.
+func (d *Deployment) wireLog(line string) {
+	if name, ok := ParseStageLine(line); ok {
+		d.mu.Lock()
+		d.wireStages = append(d.wireStages, name)
+		d.mu.Unlock()
+		d.emit(line)
+		return
+	}
+	d.AppendLine(line)
 }
 
 // emit fans a line out to live subscribers WITHOUT buffering it. Used for
@@ -425,7 +475,11 @@ func (d *Deployment) isCanceled() bool {
 
 func (d *Deployment) setNode(i int, mutate func(*NodeStatus)) {
 	d.mu.Lock()
+	before := d.Nodes[i].Step
 	mutate(&d.Nodes[i])
+	if d.Nodes[i].Step != before {
+		d.Nodes[i].StepSince = time.Now()
+	}
 	ns := d.Nodes[i]
 	d.mu.Unlock()
 	// Stream the new status so the detail page updates the step badge / VM id
@@ -904,7 +958,7 @@ func (m *Manager) run(d *Deployment, spec Spec) {
 		wctx, wcancel := context.WithTimeout(ctx, wireTimeout)
 		defer wcancel()
 		d.AppendLine(fmt.Sprintf("Wiring topology into the VSA (Veeam REST, timeout %s)…", wireTimeout))
-		if err := spec.Wirer.Wire(wctx, spec.Nodes, d.AppendLine); err != nil {
+		if err := spec.Wirer.Wire(wctx, spec.Nodes, d.wireLog); err != nil {
 			if d.isCanceled() {
 				d.AppendLine("Deployment stopped by user.")
 				d.setState(StateCanceled)
@@ -1416,7 +1470,7 @@ func (m *Manager) runWireOnly(d *Deployment, spec Spec) {
 	wctx, wcancel := context.WithTimeout(ctx, wireTimeout)
 	defer wcancel()
 	d.AppendLine(fmt.Sprintf("Wiring topology into the VSA (Veeam REST, timeout %s)…", wireTimeout))
-	if err := spec.Wirer.Wire(wctx, spec.Nodes, d.AppendLine); err != nil {
+	if err := spec.Wirer.Wire(wctx, spec.Nodes, d.wireLog); err != nil {
 		if d.isCanceled() {
 			d.AppendLine("Wiring retry stopped by user.")
 			d.setState(StateCanceled)

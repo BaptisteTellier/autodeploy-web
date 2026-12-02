@@ -474,6 +474,9 @@ func (s *Server) handleDeployDetail(w http.ResponseWriter, r *http.Request) {
 	view := d.View()
 	s.render(w, r, "views/deploy_detail.html", map[string]any{
 		"Deployment":   view,
+		"TabState":     fmt.Sprint(view.State),
+		"TabTitle":     view.Kind,
+		"StageLabels":  stageLabels(langFromRequest(r)),
 		"Lines":        d.Snapshot(),
 		"SwaggerURL":   deploySwaggerURL(view),
 		"ApplianceURL": deployApplianceURL(view),
@@ -568,6 +571,11 @@ func writeDeployLine(w http.ResponseWriter, line string) {
 	}
 	if node, pct, ok := deploy.ParseProgressLine(line); ok {
 		writeSSE(w, "progress", fmt.Sprintf("%d:%d", node, pct))
+		return
+	}
+	if name, ok := deploy.ParseStageLine(line); ok {
+		b, _ := json.Marshal(map[string]string{"name": name})
+		writeSSE(w, "stage", string(b))
 		return
 	}
 	writeSSE(w, "log", line)
@@ -1546,4 +1554,15 @@ func (s *Server) handleHypervisorDiscover(w http.ResponseWriter, r *http.Request
 			Resources: emptyResources,
 		})
 	}
+}
+
+// stageLabels maps each wiring stage to its label, for the page script that
+// adds the stage chips live.
+func stageLabels(lang string) map[string]string {
+	m := map[string]string{}
+	for _, st := range []string{wiring.StageConnect, wiring.StageLicence, wiring.StageAppliances,
+		wiring.StageHA, wiring.StageNodeExporter, wiring.StageSyslog, wiring.StageS3} {
+		m[st] = translate(lang, "stage."+st)
+	}
+	return m
 }

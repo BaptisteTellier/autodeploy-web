@@ -57,11 +57,12 @@
   <div class="ad-log">
     <div class="ad-log-head">
       <span class="ad-log-title"><span class="dot"></span>{{t "job.live_log"}}</span>
+      {{template "log_tools" "log"}}
       <label class="ad-log-auto">
         <input type="checkbox" id="autoscroll" checked style="width:13px;height:13px;accent-color:var(--vg);"> {{t "job.autoscroll"}}
       </label>
     </div>
-    <pre id="log">{{range .Lines}}{{.}}
+    <pre id="log" data-logname="build-{{short8 .Job.ID}}">{{range .Lines}}{{.}}
 {{end}}</pre>
   </div>
 
@@ -75,6 +76,7 @@
   const outputBtn = document.getElementById('output-btn');
 
   function append(text) {
+    if (window.adwLogAppend) { window.adwLogAppend(log, text); return; }
     log.textContent += text + "\n";
     if (autoscroll.checked) log.scrollTop = log.scrollHeight;
   }
@@ -94,7 +96,10 @@
       // Show the next-step card and the "Deploy this" button rendered by the server.
       setTimeout(() => location.reload(), 600);
     }
-    if (finalStates.has(e.data)) es.close();
+    if (finalStates.has(e.data)) {
+      es.close();
+      if (window.adwTabState) window.adwTabState(e.data);
+    }
   });
   es.onerror = () => { /* heartbeat will retry automatically */ };
 })();

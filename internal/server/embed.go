@@ -106,6 +106,14 @@ var baseFuncMap = template.FuncMap{
 		}
 		return s
 	},
+	// durSecs is the number of seconds between two instants, 0 if either is
+	// zero (sort key of the duration columns).
+	"durSecs": func(from, to time.Time) int64 {
+		if from.IsZero() || to.IsZero() {
+			return 0
+		}
+		return int64(to.Sub(from).Seconds())
+	},
 	// fmtDur formats the elapsed time between two instants (e.g. "5m30s"); returns "" if either is zero.
 	"fmtDur": func(from, to time.Time) string {
 		if from.IsZero() || to.IsZero() {
@@ -213,6 +221,7 @@ var partialViews = map[string]bool{
 	"views/interface_names.html": true,
 	"views/media_tabs.html":      true,
 	"views/journey_strip.html":   true,
+	"views/log_tools.html":       true,
 	"views/method_diff.html":     true,
 }
 

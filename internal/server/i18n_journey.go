@@ -120,6 +120,24 @@ var journeyEN = map[string]string{
 	"review.media_ks":         "kickstart",
 	"review.media_iso":        "patched ISO upload",
 	"deploy.test_unavailable": "No connection test is available for this provider.",
+
+	// step 6: run feedback
+	"th.duration":           "Duration",
+	"feedback.last_line":    "Last log line",
+	"feedback.ago":          "{n} ago",
+	"feedback.wire_stages":  "Wiring",
+	"feedback.wire_waiting": "Starts when every appliance is ready",
+	"stage.connect":         "Connect to REST",
+	"stage.licence":         "Licence",
+	"stage.appliances":      "Register proxies and repositories",
+	"stage.ha":              "HA cluster",
+	"stage.node_exporter":   "node_exporter",
+	"stage.syslog":          "Syslog",
+	"stage.s3":              "Object storage",
+	"log.filter":            "Filter",
+	"log.copy":              "Copy the log",
+	"log.copied":            "Copied",
+	"log.download":          "Download the log (.txt)",
 }
 
 var journeyFR = map[string]string{
@@ -226,4 +244,21 @@ var journeyFR = map[string]string{
 	"review.media_ks":         "kickstart",
 	"review.media_iso":        "envoi de l'ISO patchée",
 	"deploy.test_unavailable": "Aucun test de connexion n'est disponible pour ce fournisseur.",
+
+	"th.duration":           "Durée",
+	"feedback.last_line":    "Dernière ligne de log",
+	"feedback.ago":          "il y a {n}",
+	"feedback.wire_stages":  "Câblage",
+	"feedback.wire_waiting": "Démarre quand toutes les appliances sont prêtes",
+	"stage.connect":         "Connexion REST",
+	"stage.licence":         "Licence",
+	"stage.appliances":      "Enregistrement des proxys et dépôts",
+	"stage.ha":              "Cluster HA",
+	"stage.node_exporter":   "node_exporter",
+	"stage.syslog":          "Syslog",
+	"stage.s3":              "Stockage objet",
+	"log.filter":            "Filtrer",
+	"log.copy":              "Copier le log",
+	"log.copied":            "Copié",
+	"log.download":          "Télécharger le log (.txt)",
 }

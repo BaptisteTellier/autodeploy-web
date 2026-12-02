@@ -1292,3 +1292,85 @@ function wizardApp(initialIsos = [], msgs = {}) {
     },
   };
 }
+
+// Log toolbar (views/log_tools.html): filter, copy and download for a live
+// log <pre>. The full text is kept in pre._lines; the filter only changes
+// what is shown. Live pages append through adwLogAppend.
+(function () {
+  function lines(pre) {
+    if (!pre._lines) {
+      pre._lines = pre.textContent.split('\n');
+      if (pre._lines.length && pre._lines[pre._lines.length - 1] === '') pre._lines.pop();
+    }
+    return pre._lines;
+  }
+  function filterOf(pre) {
+    const bar = document.querySelector('[data-logtools-for="' + pre.id + '"]');
+    const f = bar && bar.querySelector('.ad-log-filter');
+    return f ? f.value.trim().toLowerCase() : '';
+  }
+  function scroll(pre) {
+    const auto = document.getElementById('autoscroll');
+    if (!auto || auto.checked) pre.scrollTop = pre.scrollHeight;
+  }
+  function render(pre) {
+    const q = filterOf(pre);
+    const ls = q ? lines(pre).filter(l => l.toLowerCase().includes(q)) : lines(pre);
+    pre.textContent = ls.length ? ls.join('\n') + '\n' : '';
+    scroll(pre);
+  }
+  window.adwLogAppend = function (pre, line) {
+    lines(pre).push(line);
+    const q = filterOf(pre);
+    if (!q || line.toLowerCase().includes(q)) pre.textContent += line + '\n';
+    scroll(pre);
+  };
+  function copyText(text) {
+    if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text);
+    // Plain-HTTP fallback: the async clipboard API needs a secure context.
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand('copy'); } finally { ta.remove(); }
+    return Promise.resolve();
+  }
+  document.addEventListener('DOMContentLoaded', () => {
+    document.querySelectorAll('[data-logtools-for]').forEach(bar => {
+      const pre = document.getElementById(bar.dataset.logtoolsFor);
+      if (!pre) return;
+      lines(pre);
+      bar.querySelector('.ad-log-filter').addEventListener('input', () => render(pre));
+      const copyBtn = bar.querySelector('.ad-log-copy');
+      copyBtn.addEventListener('click', () => {
+        copyText(lines(pre).join('\n') + '\n').then(() => {
+          const icon = copyBtn.querySelector('.mi');
+          icon.textContent = 'check';
+          copyBtn.title = bar.dataset.copied || copyBtn.title;
+          setTimeout(() => { icon.textContent = 'content_copy'; }, 1500);
+        });
+      });
+      bar.querySelector('.ad-log-dl').addEventListener('click', () => {
+        const blob = new Blob([lines(pre).join('\n') + '\n'], { type: 'text/plain' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = (pre.dataset.logname || 'log') + '.txt';
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 0);
+      });
+    });
+  });
+
+  // adwTabState marks a finished run in the browser tab: ✓ / ✗ in the title
+  // and a matching favicon, so a background tab shows the result.
+  window.adwTabState = function (state) {
+    const icon = document.getElementById('favicon');
+    let mark = '';
+    if (state === 'done') { mark = '✓ '; if (icon) icon.href = '/static/favicon-done.svg'; }
+    if (state === 'failed') { mark = '✗ '; if (icon) icon.href = '/static/favicon-failed.svg'; }
+    if (mark && !document.title.startsWith(mark)) document.title = mark + document.title.replace(/^[✓✗] /, '');
+  };
+})();

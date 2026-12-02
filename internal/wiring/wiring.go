@@ -111,6 +111,18 @@ func New(cfg Config) *Wirer {
 }
 
 // isVSA / isHR / isProxy classify a node by its role label.
+// Wiring stages, sent to the deployment page as stage markers
+// (deploy.StageLine) at the start of each part of Wire.
+const (
+	StageConnect      = "connect"
+	StageLicence      = "licence"
+	StageAppliances   = "appliances"
+	StageHA           = "ha"
+	StageNodeExporter = "node_exporter"
+	StageSyslog       = "syslog"
+	StageS3           = "s3"
+)
+
 func isVSA(role string) bool   { return strings.HasPrefix(role, "VSA") }
 func isHR(role string) bool    { return strings.Contains(role, "HR") }
 func isProxy(role string) bool { return strings.Contains(role, "Proxy") }
@@ -156,6 +168,7 @@ func (w *Wirer) Wire(ctx context.Context, nodes []deploy.NodeDeploy, log func(st
 			Password: w.cfg.TargetVBR.Password,
 			Insecure: w.cfg.TargetVBR.Insecure,
 		})
+		log(deploy.StageLine(StageConnect))
 		log(fmt.Sprintf("connecting to target VBR REST at %s …", endpoint))
 		if err := w.waitReady(ctx, client, log); err != nil {
 			return err
@@ -163,6 +176,7 @@ func (w *Wirer) Wire(ctx context.Context, nodes []deploy.NodeDeploy, log func(st
 		log("target VBR REST is up — authenticated.")
 		defer client.Logout(context.Background())
 		msID := w.resolveMountServer(ctx, client, log, w.cfg.TargetVBR.Address)
+		log(deploy.StageLine(StageAppliances))
 		if _, err := w.wireVIANodes(ctx, client, vias, msID, log); err != nil {
 			return err
 		}
@@ -189,6 +203,7 @@ func (w *Wirer) Wire(ctx context.Context, nodes []deploy.NodeDeploy, log func(st
 		Insecure: w.cfg.Insecure,
 	})
 
+	log(deploy.StageLine(StageConnect))
 	log(fmt.Sprintf("waiting for VSA REST at %s …", endpoint))
 	if err := w.waitReady(ctx, client, log); err != nil {
 		return err
@@ -200,6 +215,7 @@ func (w *Wirer) Wire(ctx context.Context, nodes []deploy.NodeDeploy, log func(st
 	// inside the ISO, so it boots unlicensed. Pushing it over REST (NoLicense
 	// role) before registering infrastructure makes the cluster fully licensed.
 	if w.cfg.LicensePath != "" {
+		log(deploy.StageLine(StageLicence))
 		if err := w.installLicense(ctx, client, log); err != nil {
 			return fmt.Errorf("install license: %w", err)
 		}
@@ -209,6 +225,9 @@ func (w *Wirer) Wire(ctx context.Context, nodes []deploy.NodeDeploy, log func(st
 	// The VBR server IS the primary VSA (we're connected to it): pin it as the
 	// hardened-repo Linux mount server. Try its IP first, then its hostname.
 	msID := w.resolveMountServer(ctx, client, log, primary.IP, primary.Name)
+	if len(vias) > 0 {
+		log(deploy.StageLine(StageAppliances))
+	}
 	hardenedRepoID, err := w.wireVIANodes(ctx, client, vias, msID, log)
 	if err != nil {
 		return err
@@ -218,6 +237,7 @@ func (w *Wirer) Wire(ctx context.Context, nodes []deploy.NodeDeploy, log func(st
 	// the hardened repo, remove the default repo, then create the cluster. This
 	// prerequisite ordering follows the vbr-ha-cluster reference (Steps 3.5/4/7).
 	if len(vsas) >= 2 {
+		log(deploy.StageLine(StageHA))
 		if hardenedRepoID != "" {
 			log("redirecting config backup to the first hardened repository…")
 			if err := client.RedirectConfigBackup(ctx, hardenedRepoID); err != nil {
@@ -493,18 +513,21 @@ func retryS3(ctx context.Context, log func(string), op string, fn func() error) 
 // when its config is zero-valued.
 func (w *Wirer) applyAdvanced(ctx context.Context, client *veeam.Client, nodes []deploy.NodeDeploy, log func(string)) error {
 	if w.cfg.NodeExporter {
+		log(deploy.StageLine(StageNodeExporter))
 		log("enabling node_exporter metrics endpoint…")
 		if err := client.SetNodeExporter(ctx, true, w.cfg.NodeExporterTLS, w.cfg.NodeExporterUser, w.cfg.NodeExporterPass); err != nil {
 			return fmt.Errorf("node_exporter: %w", err)
 		}
 	}
 	if w.cfg.SyslogServer != "" {
+		log(deploy.StageLine(StageSyslog))
 		log(fmt.Sprintf("configuring syslog forwarding to %s…", w.cfg.SyslogServer))
 		if err := client.SetSyslog(ctx, w.cfg.SyslogServer, w.cfg.SyslogPort, w.cfg.SyslogProtocol); err != nil {
 			return fmt.Errorf("syslog: %w", err)
 		}
 	}
 	if s := w.cfg.S3; s != nil {
+		log(deploy.StageLine(StageS3))
 		log(fmt.Sprintf("creating object-storage repository %q…", s.Name))
 		credID, err := client.CreateCloudCredentials(ctx, s.AccessKey, s.SecretKey, "autodeploy S3 "+s.Name)
 		if err != nil {

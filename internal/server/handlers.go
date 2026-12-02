@@ -279,9 +279,11 @@ func (s *Server) handleJobDetail(w http.ResponseWriter, r *http.Request) {
 	}
 	v := j.View()
 	s.render(w, r, "views/job.html", map[string]any{
-		"Job":   v,
-		"Seed":  v.Method == config.MethodSeed,
-		"Lines": j.Snapshot(),
+		"Job":      v,
+		"Seed":     v.Method == config.MethodSeed,
+		"Lines":    j.Snapshot(),
+		"TabState": fmt.Sprint(v.State),
+		"TabTitle": v.Hostname,
 	})
 }
 
