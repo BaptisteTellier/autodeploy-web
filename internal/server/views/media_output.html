@@ -67,7 +67,7 @@
       <tbody>
       {{range .Jobs}}
       <tr :class="sel[{{jsonStr .JobID}}] ? 'on' : ''"
-          :style="sel[{{jsonStr .JobID}}] ? 'background:var(--vg-tint)' : ''">
+          data-n="{{.JobID}}" :style="sel[$el.dataset.n] ? 'background:var(--vg-tint)' : ''">
         <td>
           <input type="checkbox" class="ad-check"
                  :checked="!!sel[{{jsonStr .JobID}}]"
@@ -76,6 +76,7 @@
         <td>
           <a href="/media/output/{{.JobID}}"
              style="font-weight:700;color:var(--vg-deep);text-decoration:none;">{{.FriendlyName}}</a>
+          {{if .Seed}}<div style="margin-top:4px;"><span class="ad-chip" title="{{t "out.seed_badge_hint"}}"><span class="mi" style="font-size:13px;">album</span> {{t "out.seed_badge"}}</span></div>{{end}}
           <div class="idcell" style="margin-top:2px;color:var(--faint);">{{short8 .JobID}}…</div>
         </td>
         <td class="mono" style="font-size:11.5px;color:var(--muted);white-space:nowrap;" data-sort-value="{{.ModTime.Unix}}">

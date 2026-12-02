@@ -2,9 +2,11 @@ package job
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/BaptisteTellier/autodeploy-web/internal/config"
 	"github.com/BaptisteTellier/autodeploy-web/internal/logbus"
 )
 
@@ -49,6 +51,18 @@ type Job struct {
 }
 
 const maxBufferedLines = 5000
+
+// SeedISOSuffix ends the file name of a configuration disk (<Hostname>_seed.iso).
+// A job whose output ends with it is a seed job.
+const SeedISOSuffix = "_seed.iso"
+
+// methodOfOutput derives the install method of a job from its output file.
+func methodOfOutput(out string) config.Method {
+	if strings.HasSuffix(out, SeedISOSuffix) {
+		return config.MethodSeed
+	}
+	return config.MethodLegacy
+}
 
 func newJob(id, hostname, appliance, src, out, cfgPath string) *Job {
 	return &Job{
@@ -169,6 +183,10 @@ type JobView struct {
 	FinishedAt   time.Time `json:"finished_at,omitempty"`
 	ExitCode     int       `json:"exit_code"`
 	ErrorMessage string    `json:"error,omitempty"`
+
+	// Method is derived from the output file name (seed when it ends in
+	// _seed.iso). Not serialised: it adds no column and no JSON key.
+	Method config.Method `json:"-"`
 }
 
 // View returns a race-free snapshot of the job's public fields.
@@ -188,5 +206,6 @@ func (j *Job) View() JobView {
 		FinishedAt:   j.FinishedAt,
 		ExitCode:     j.ExitCode,
 		ErrorMessage: j.ErrorMessage,
+		Method:       methodOfOutput(j.OutputISO),
 	}
 }

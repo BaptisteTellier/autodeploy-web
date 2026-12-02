@@ -73,6 +73,8 @@ type outputSummary struct {
 	Name        string `json:"name"`
 	ISOFile     string `json:"iso_file"`
 	CfgFile     string `json:"cfg_file"`
+	Seed        bool   `json:"seed"`      // configuration disk output (cloud-init seed)
+	SeedFile    string `json:"seed_file"` // <Hostname>_seed.iso
 	Appliance   string `json:"appliance"`
 	Hostname    string `json:"hostname"`
 	Network     string `json:"network"`
@@ -128,18 +130,38 @@ func disksLabel(d []int) string {
 
 // loadOutputConfig reads an output folder's job-config.json and locates its
 // ISO and kickstart .cfg files (either may be absent depending on the job mode).
+// For a seed output isoFile is empty: its only ISO is the configuration disk,
+// see loadOutputMeta.
 func loadOutputConfig(dir string) (cfg config.Config, isoFile, cfgFile string, ok bool) {
+	cfg, _, isoFile, cfgFile, _, ok = loadOutputMeta(dir)
+	return cfg, isoFile, cfgFile, ok
+}
+
+// loadOutputMeta is loadOutputConfig plus the install method and the seed file.
+// A seed output returns isoFile = "" and seedFile = cfg.SeedISO (reduced to a
+// bare name), and is never given to the classic or kickstart deploy path.
+func loadOutputMeta(dir string) (cfg config.Config, m config.Method, isoFile, cfgFile, seedFile string, ok bool) {
 	raw, err := os.ReadFile(filepath.Join(dir, jobConfigName))
 	if err != nil {
-		return config.Config{}, "", "", false
+		return config.Config{}, 0, "", "", "", false
 	}
 	cfg, err = config.DecodeDetected(raw)
 	if err != nil {
-		return config.Config{}, "", "", false
+		return config.Config{}, 0, "", "", "", false
 	}
+	m = cfg.Method()
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return config.Config{}, "", "", false
+		return config.Config{}, 0, "", "", "", false
+	}
+	if m == config.MethodSeed {
+		seedFile = filepath.Base(cfg.SeedISO)
+		if seedFile == "." || strings.ToLower(filepath.Ext(seedFile)) != ".iso" {
+			seedFile = ""
+		} else if _, err := os.Stat(filepath.Join(dir, seedFile)); err != nil {
+			seedFile = "" // the file was deleted from the output page
+		}
+		return cfg, m, "", "", seedFile, true
 	}
 	// VSA kickstart is always vbr-ks.cfg; all VIA variants (VIA/VIAHR/VIAiscsi) use proxy-ks.cfg.
 	wantCfg := map[string]string{
@@ -168,10 +190,11 @@ func loadOutputConfig(dir string) (cfg config.Config, isoFile, cfgFile string, o
 			}
 		}
 	}
-	return cfg, isoFile, cfgFile, true
+	return cfg, m, isoFile, cfgFile, "", true
 }
 
-// listOutputs returns every output folder that has both a config and an ISO.
+// listOutputs returns every output folder that has a config and an ISO, a
+// kickstart .cfg or a seed file.
 func (s *Server) listOutputs() []outputSummary {
 	base := filepath.Join(s.deps.DataDir, "output")
 	entries, _ := os.ReadDir(base)
@@ -181,9 +204,9 @@ func (s *Server) listOutputs() []outputSummary {
 			continue
 		}
 		dir := filepath.Join(base, e.Name())
-		c, iso, cfgFile, ok := loadOutputConfig(dir)
-		if !ok || (iso == "" && cfgFile == "") {
-			continue // needs at least an ISO (classic) or a .cfg (kickstart)
+		c, m, iso, cfgFile, seedFile, ok := loadOutputMeta(dir)
+		if !ok || (iso == "" && cfgFile == "" && seedFile == "") {
+			continue // needs an ISO (classic), a .cfg (kickstart) or a seed disk
 		}
 		net := "DHCP"
 		var gw, mask string
@@ -197,6 +220,8 @@ func (s *Server) listOutputs() []outputSummary {
 			Name:         friendlyJobName(dir, e.Name()),
 			ISOFile:      iso,
 			CfgFile:      cfgFile,
+			Seed:         m == config.MethodSeed,
+			SeedFile:     seedFile,
 			Appliance:    c.ApplianceType,
 			Hostname:     c.Hostname,
 			Network:      net,
@@ -451,9 +476,13 @@ type ksParams struct {
 func (s *Server) resolveOutputNode(jobid, role string, diskSizes []int, ks ksParams, bootCmd string) (deploy.NodeDeploy, config.Config, error) {
 	jobid = filepath.Base(jobid)
 	dir := filepath.Join(s.deps.DataDir, "output", jobid)
-	c, iso, cfgFile, ok := loadOutputConfig(dir)
+	c, m, iso, cfgFile, _, ok := loadOutputMeta(dir)
 	if !ok {
 		return deploy.NodeDeploy{}, config.Config{}, fmt.Errorf("output %q: missing config", jobid)
+	}
+	if m == config.MethodSeed {
+		// Seed deploy arrives with stage S3.
+		return deploy.NodeDeploy{}, config.Config{}, errors.New("This output is a configuration disk; deploy it with the seed method.")
 	}
 	name := c.Hostname
 	if name == "" {

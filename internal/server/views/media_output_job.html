@@ -61,6 +61,16 @@
     </div>
   </div>
 
+  {{if .Seed}}
+  <div class="ad-warn" style="margin-bottom:18px;">
+    <span class="mi">warning</span>
+    <div>
+      <strong><span class="ad-chip"><span class="mi" style="font-size:13px;">album</span> {{t "out.seed_badge"}}</span></strong>
+      {{t "out.seed_secrets_warning"}}
+    </div>
+  </div>
+  {{end}}
+
   <!-- File list -->
   <div class="ad-card">
     <div class="ad-card-head">
@@ -87,7 +97,7 @@
       <tbody>
       {{range .Files}}
       <tr :class="sel[{{jsonStr .Name}}] ? 'on' : ''"
-          :style="sel[{{jsonStr .Name}}] ? 'background:var(--vg-tint)' : ''">
+          data-n="{{.Name}}" :style="sel[$el.dataset.n] ? 'background:var(--vg-tint)' : ''">
         <td>
           <input type="checkbox" class="ad-check"
                  :checked="!!sel[{{jsonStr .Name}}]"

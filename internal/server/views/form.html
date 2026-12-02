@@ -72,6 +72,138 @@
   <!-- ===================== MAIN COLUMN ===================== -->
   <div style="display:flex;flex-direction:column;gap:18px;">
 
+    <!-- Method card. install_method is read by configFromForm; switching method
+         reloads the form with that method's own defaults. -->
+    <input type="hidden" name="install_method" value="{{if .Seed}}seed{{else}}legacy{{end}}">
+    <div class="ad-card">
+      <div class="ad-card-head">
+        <span class="ad-card-ico"><span class="mi">tune</span></span>
+        <span class="ad-card-title">{{t "form.method_title"}}</span>
+      </div>
+      <div class="ad-card-body">
+        <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;">
+          <a href="/new?method=seed" data-method="seed" aria-current="{{if .Seed}}true{{else}}false{{end}}"
+             style="display:block;text-decoration:none;color:inherit;border:2px solid {{if .Seed}}var(--vg-deep){{else}}var(--line){{end}};border-radius:9px;padding:13px 15px;{{if .Seed}}background:var(--vg-tint);{{end}}">
+            <div style="font-weight:700;color:var(--ink);display:flex;align-items:center;gap:8px;"><span class="mi" style="font-size:19px;">{{if .Seed}}radio_button_checked{{else}}radio_button_unchecked{{end}}</span>{{t "form.method_seed"}}</div>
+            <div style="font-size:12.5px;color:var(--muted);margin-top:6px;line-height:1.5;">{{t "form.method_seed_desc"}}</div>
+          </a>
+          <a href="/new?method=legacy" data-method="legacy" aria-current="{{if .Seed}}false{{else}}true{{end}}"
+             style="display:block;text-decoration:none;color:inherit;border:2px solid {{if .Seed}}var(--line){{else}}var(--vg-deep){{end}};border-radius:9px;padding:13px 15px;{{if not .Seed}}background:var(--vg-tint);{{end}}">
+            <div style="font-weight:700;color:var(--ink);display:flex;align-items:center;gap:8px;"><span class="mi" style="font-size:19px;">{{if .Seed}}radio_button_unchecked{{else}}radio_button_checked{{end}}</span>{{t "form.method_legacy"}}</div>
+            <div style="font-size:12.5px;color:var(--muted);margin-top:6px;line-height:1.5;">{{t "form.method_legacy_desc"}}</div>
+          </a>
+        </div>
+        <div style="font-size:11.5px;color:var(--faint);margin-top:10px;">{{t "form.method_switch_note"}}</div>
+      </div>
+    </div>
+
+{{if .Seed}}
+    <!-- Seed card 1: Appliance & install mode -->
+    <div class="ad-card">
+      <div class="ad-card-head">
+        <span class="ad-card-ico"><span class="mi">album</span></span>
+        <span class="ad-card-title">{{t "form.seed_card_appliance"}}</span>
+      </div>
+      <div class="ad-card-body">
+        <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;">
+          <label style="display:block;">
+            <span class="ad-flabel">{{t "form.appliance_type"}} {{helpTip "wiz.help.ApplianceType"}}</span>
+            <select name="ApplianceType" x-model="cfg.ApplianceType" class="ad-select">
+              {{range $.ApplianceTypes}}<option value="{{.}}" {{if eq . $.Config.ApplianceType}}selected{{end}}>{{.}}</option>{{end}}
+            </select>
+          </label>
+          <label style="display:block;">
+            <span class="ad-flabel">{{t "form.install_mode"}}</span>
+            <select name="InstallMode" class="ad-select">
+              <option value="install" {{if or (eq .Config.InstallMode "install") (eq .Config.InstallMode "")}}selected{{end}}>{{t "form.install_mode_install"}}</option>
+              <option value="reinstall" {{if eq .Config.InstallMode "reinstall"}}selected{{end}}>{{t "form.install_mode_reinstall"}}</option>
+              <option value="none" {{if eq .Config.InstallMode "none"}}selected{{end}}>{{t "form.install_mode_none"}}</option>
+            </select>
+          </label>
+        </div>
+        <label class="ad-checkrow" x-show="cfg.ApplianceType !== 'VSA'" style="margin-top:14px;"><input type="checkbox" class="ad-check" name="VIASingleDisk" {{if .Config.VIASingleDisk}}checked{{end}}> {{t "form.single_disk"}}</label>
+        <div class="ad-info" style="margin-top:14px;"><span class="mi">info</span><div>{{t "form.seed_output_note"}}</div></div>
+      </div>
+    </div>
+
+    <!-- Seed card 2: System -->
+    <div class="ad-card">
+      <div class="ad-card-head">
+        <span class="ad-card-ico"><span class="mi">language</span></span>
+        <span class="ad-card-title">{{t "form.seed_card_system"}}</span>
+      </div>
+      <div class="ad-card-body">
+        <label style="display:block;max-width:24rem;">
+          <span class="ad-flabel">{{t "form.hostname"}}</span>
+          <input type="text" name="Hostname" value="{{.Config.Hostname}}" maxlength="63" required pattern="[A-Za-z0-9]([A-Za-z0-9\-]*[A-Za-z0-9])?" class="ad-input mono">
+          <small style="color:var(--faint);font-size:11px;">{{t "form.seed_hostname_hint"}}</small>
+        </label>
+      </div>
+    </div>
+
+    <!-- Seed card 3: Network -->
+    <div class="ad-card" x-data="{ dhcp: {{if .Config.UseDHCP}}true{{else}}false{{end}}, adapter: {{if or (eq .StaticAdapter "name") .Config.InterfaceName}}'name'{{else}}'mac'{{end}} }">
+      <div class="ad-card-head">
+        <span class="ad-card-ico"><span class="mi">lan</span></span>
+        <span class="ad-card-title">{{t "form.seed_card_network"}}</span>
+        <label class="ad-checkrow" style="margin-left:auto;font-size:12.5px;color:var(--body);">
+          <input type="checkbox" class="ad-check" name="UseDHCP" x-model="dhcp"> {{t "form.use_dhcp"}}
+        </label>
+      </div>
+      <div class="ad-card-body">
+        <div x-show="dhcp" class="ad-info"><span class="mi">info</span>{{t "form.dhcp_info"}}</div>
+        <div x-show="!dhcp">
+          <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;">
+            <label style="display:block;">
+              <span class="ad-flabel">{{t "form.static_ip"}}</span>
+              <input type="text" name="StaticIP" value="{{.Config.StaticIP}}" pattern="\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}" :disabled="dhcp" class="ad-input mono">
+            </label>
+            <label style="display:block;">
+              <span class="ad-flabel">{{t "form.subnet"}}</span>
+              <input type="text" name="Subnet" value="{{.Config.Subnet}}" :disabled="dhcp" class="ad-input mono">
+            </label>
+            <label style="display:block;">
+              <span class="ad-flabel">{{t "form.gateway"}}</span>
+              <input type="text" name="Gateway" value="{{.Config.Gateway}}" :disabled="dhcp" class="ad-input mono">
+            </label>
+            <label style="display:block;">
+              <span class="ad-flabel">{{t "form.dns_servers"}}</span>
+              <textarea name="DNSServers" rows="2" :disabled="dhcp" class="ad-input mono" style="height:auto;padding:8px 11px;">{{range $i, $v := .Config.DNSServers}}{{if $i}}, {{end}}{{$v}}{{end}}</textarea>
+            </label>
+          </div>
+          <!-- How the static address is matched to the adapter -->
+          <div style="margin-top:16px;padding-top:16px;border-top:1px dashed var(--line);">
+            <span class="ad-flabel">{{t "form.static_adapter"}}</span>
+            <div style="display:flex;flex-wrap:wrap;gap:8px 28px;margin:4px 0 12px;">
+              <label class="ad-checkrow"><input type="radio" name="static_adapter" value="mac" x-model="adapter" :disabled="dhcp"> {{t "form.static_adapter_mac"}}</label>
+              <label class="ad-checkrow"><input type="radio" name="static_adapter" value="name" x-model="adapter" :disabled="dhcp"> {{t "form.static_adapter_name"}}</label>
+            </div>
+            <div x-show="adapter==='mac'" style="max-width:24rem;">
+              <span class="ad-flabel">{{t "form.mac_address"}}</span>
+              <input type="text" name="MacAddress" value="{{.Config.MacAddress}}" placeholder="{{t "form.mac_ph"}}" :disabled="dhcp || adapter!=='mac'" pattern="([0-9A-Fa-f]{2}[:\-]){5}[0-9A-Fa-f]{2}" class="ad-input mono">
+              <small style="color:var(--faint);font-size:11px;">{{t "form.mac_hint"}}</small>
+            </div>
+            <div x-show="adapter==='name'">
+              <label style="display:block;max-width:24rem;">
+                <span class="ad-flabel">{{t "form.interface_name"}}</span>
+                <input type="text" name="InterfaceName" value="{{.Config.InterfaceName}}" maxlength="15" placeholder="ens192" :disabled="dhcp || adapter!=='name'" class="ad-input mono">
+              </label>
+              <div class="ad-warn" style="margin-top:10px;"><span class="mi">warning</span><div>{{t "form.interface_hint"}}</div></div>
+              <table class="ad-table" style="margin-top:10px;" id="interface-names-help">
+                <thead><tr><th>{{t "form.interface_col_platform"}}</th><th>{{t "form.interface_col_adapter"}}</th><th>{{t "form.interface_col_name"}}</th></tr></thead>
+                <tbody>
+                {{range .InterfaceHelp}}
+                <tr><td>{{.Platform}}</td><td>{{.Adapter}}</td><td class="mono">{{.Name}}{{if .Note}} <span style="color:var(--faint);font-family:inherit;">({{.Note}})</span>{{end}}</td></tr>
+                {{end}}
+                </tbody>
+              </table>
+              <div style="font-size:11.5px;color:var(--faint);margin-top:6px;">{{t "form.interface_note"}}</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+{{else}}
     <!-- Card 1: Appliance & build -->
     <div class="ad-card">
       <div class="ad-card-head">
@@ -176,6 +308,7 @@
         </label>
       </div>
     </div>
+{{end}}
 
     <!-- Card 3: Veeam accounts -->
     <div class="ad-card" x-data="{ adminMfa: {{if .Config.VeeamAdminIsMfaEnabled}}true{{else}}false{{end}}, soEnabled: {{if .Config.VeeamSoIsEnabled}}true{{else}}false{{end}}, soMfa: {{if .Config.VeeamSoIsMfaEnabled}}true{{else}}false{{end}} }">
@@ -242,10 +375,11 @@
     <div class="ad-card" x-show="cfg.ApplianceType==='VSA'" x-data="{ vcsp: {{if .Config.VCSPConnection}}true{{else}}false{{end}} }">
       <div class="ad-card-head">
         <span class="ad-card-ico"><span class="mi">tune</span></span>
-        <span class="ad-card-title">{{t "form.card_licensing_mon_ha"}}</span>
+        <span class="ad-card-title">{{if .Seed}}{{t "form.seed_card_options"}}{{else}}{{t "form.card_licensing_mon_ha"}}{{end}}</span>
         <span class="ad-pill-vsa" style="margin-left:auto;">{{t "form.vsa_only_pill"}}</span>
       </div>
       <div class="ad-card-body" style="display:flex;flex-direction:column;gap:14px;">
+        {{if .Seed}}<div class="ad-info"><span class="mi">info</span><div>{{t "form.seed_no_monitoring"}}</div></div>{{end}}
         <!-- each toggle paired with the field it controls -->
         <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;">
           <!-- External managers + its timeout -->
@@ -264,11 +398,13 @@
               <input type="number" name="HighAvailabilityTimeout" min="60" max="86400" value="{{.Config.HighAvailabilityTimeout}}" class="ad-input mono">
             </label>
           </div>
+          {{if not .Seed}}
           <!-- node_exporter + its TLS toggle -->
           <div style="display:flex;flex-direction:column;gap:8px;">
             <label class="ad-checkrow"><input type="checkbox" class="ad-check" name="NodeExporter" x-model="cfg.NodeExporter" {{if .Config.NodeExporter}}checked{{end}}> {{t "form.node_exporter"}}</label>
             <label class="ad-checkrow" style="padding-left:23px;"><input type="checkbox" class="ad-check" name="NodeExporterTLSEnabled" :disabled="!cfg.NodeExporter" {{if .Config.NodeExporterTLSEnabled}}checked{{end}}> {{t "form.node_exporter_tls"}}</label>
           </div>
+          {{end}}
           <!-- LicenseVBRTune + license file -->
           <div style="display:flex;flex-direction:column;gap:8px;">
             <label class="ad-checkrow"><input type="checkbox" class="ad-check" name="LicenseVBRTune" {{if .Config.LicenseVBRTune}}checked{{end}}> {{t "form.license_vbr_tune"}}</label>
@@ -281,6 +417,7 @@
             </label>
           </div>
         </div>
+        {{if not .Seed}}
         <!-- Syslog server (no controlling checkbox) -->
         <div style="padding-top:14px;border-top:1px dashed var(--line);">
           <label style="display:block;max-width:28rem;">
@@ -298,6 +435,7 @@
             <label style="display:block;"><span class="ad-flabel">{{t "form.vcsp_password"}}</span><input type="password" data-secret autocomplete="new-password" spellcheck="false" name="VCSPPassword" value="{{.Config.VCSPPassword}}" class="ad-input mono"></label>
           </div>
         </div>
+        {{end}}
       </div>
     </div>
 
@@ -313,10 +451,14 @@
           <textarea name="NtpServer" rows="3" class="ad-input mono" style="height:auto;padding:8px 11px;">{{range $i, $v := .Config.NtpServer}}{{if $i}}
 {{end}}{{$v}}{{end}}</textarea>
         </label>
-        <label class="ad-checkrow" style="margin-top:26px;"><input type="checkbox" class="ad-check" name="NtpRunSync" {{if .Config.NtpRunSync}}checked{{end}}> {{t "form.ntp_sync"}}</label>
+        <div style="display:flex;flex-direction:column;gap:10px;margin-top:26px;">
+          <label class="ad-checkrow"><input type="checkbox" class="ad-check" name="NtpRunSync" {{if .Config.NtpRunSync}}checked{{end}}> {{if .Seed}}{{t "form.ntp_sync_seed"}}{{else}}{{t "form.ntp_sync"}}{{end}}</label>
+          {{if .Seed}}<label class="ad-checkrow"><input type="checkbox" class="ad-check" name="NtpStrict" {{if .Config.NtpStrict}}checked{{end}}> {{t "form.ntp_strict"}}</label>{{end}}
+        </div>
       </div>
     </div>
 
+{{if not .Seed}}
     <!-- Card 6: VIA options (VIA family only) -->
     <div class="ad-card" x-show="cfg.ApplianceType === 'VIA' || cfg.ApplianceType === 'VIAiscsi' || cfg.ApplianceType === 'VIAHR'">
       <div class="ad-card-head">
@@ -338,6 +480,7 @@
         <label class="ad-checkrow"><input type="checkbox" class="ad-check" name="Debug" {{if .Config.Debug}}checked{{end}}> <span style="color:#8C2A1F;font-weight:600;">{{t "form.debug_enable"}}</span></label>
       </div>
     </div>
+{{end}}
 
   </div>
 
@@ -362,6 +505,16 @@
           <span style="color:var(--muted);flex-shrink:0;">{{t "form.hostname"}}</span>
           <span class="mono" style="color:var(--ink);font-weight:600;text-align:right;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" x-text="vd('Hostname','—')"></span>
         </div>
+        {{if .Seed}}
+        <div style="display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--line);font-size:12.5px;">
+          <span style="color:var(--muted);flex-shrink:0;">{{t "form.install_mode"}}</span>
+          <span class="mono" style="color:var(--ink);font-weight:600;text-align:right;font-size:12px;" x-text="vd('InstallMode','install')"></span>
+        </div>
+        <div style="display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--line);font-size:12.5px;">
+          <span style="color:var(--muted);flex-shrink:0;">{{t "form.seed_file"}}</span>
+          <span class="mono" style="color:var(--ink);font-weight:600;text-align:right;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" x-text="vd('Hostname','—')+'_seed.iso'"></span>
+        </div>
+        {{else}}
         <div style="display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--line);font-size:12.5px;">
           <span style="color:var(--muted);flex-shrink:0;">{{t "form.source_iso"}}</span>
           <span class="mono" style="color:var(--ink);font-weight:600;text-align:right;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" x-text="vd('SourceISO','—')"></span>
@@ -370,6 +523,7 @@
           <span style="color:var(--muted);flex-shrink:0;">{{t "form.output_iso"}}</span>
           <span class="mono" style="color:var(--ink);font-weight:600;text-align:right;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" x-text="vd('OutputISO','{{t "form.summary_auto"}}')"></span>
         </div>
+        {{end}}
         <div style="display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--line);font-size:12.5px;">
           <span style="color:var(--muted);flex-shrink:0;">{{t "form.use_dhcp"}}</span>
           <span class="mono" style="color:var(--ink);font-weight:600;text-align:right;font-size:12px;" x-text="v('UseDHCP')"></span>
@@ -380,17 +534,19 @@
           <span class="mono" style="color:var(--ink);font-weight:600;text-align:right;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" x-text="vd('StaticIP','—')"></span>
         </div>
         </template>
+        {{if not .Seed}}
         <div style="display:flex;justify-content:space-between;gap:12px;padding:8px 0;font-size:12.5px;">
           <span style="color:var(--muted);flex-shrink:0;">{{t "form.cfg_only_short"}}</span>
           <span class="mono" style="color:var(--ink);font-weight:600;text-align:right;font-size:12px;" x-text="v('CFGOnly')"></span>
         </div>
+        {{end}}
       </div>
     </div>
     <!-- Generate ISO -->
     <button type="submit" class="ad-btn ad-btn-primary ad-btn-lg ad-btn-block">
-      <span class="mi" style="font-size:20px;">build</span>{{t "form.generate_iso"}}
+      <span class="mi" style="font-size:20px;">build</span>{{if .Seed}}{{t "form.generate_seed"}}{{else}}{{t "form.generate_iso"}}{{end}}
     </button>
-    <div style="font-size:11.5px;color:var(--faint);text-align:center;line-height:1.5;">{{t "form.generate_note"}}</div>
+    <div style="font-size:11.5px;color:var(--faint);text-align:center;line-height:1.5;">{{if .Seed}}{{t "form.generate_seed_note"}}{{else}}{{t "form.generate_note"}}{{end}}</div>
   </div>
 </div>
 </form>

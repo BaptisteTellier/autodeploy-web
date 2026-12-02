@@ -169,3 +169,61 @@ func TestJobSubscribeAfterFinish(t *testing.T) {
 		t.Fatal("channel should be closed after finish")
 	}
 }
+
+func TestSeedJobWritesConfigurationDisk(t *testing.T) {
+	m, dir := newTestManager(t, "seed")
+	c := config.SeedDefaults()
+	c.Hostname = "vsa01"
+	c.VeeamAdminPassword = "Adm1n!Passw0rd#xyz"
+	c.SourceISO = "ignored.iso" // a seed job never uses the source ISO
+	c.OutputISO = "ignored-out.iso"
+	c.UseDHCP = false
+	c.StaticIP, c.Subnet, c.Gateway = "10.0.0.5", "255.255.255.0", "10.0.0.1"
+	c.MacAddress = "00:50:56:01:02:03"
+
+	j, err := m.Submit(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitDone(t, j, 30*time.Second)
+	v := j.View()
+	if v.State != StateDone {
+		t.Fatalf("state %s err %q log:\n%s", v.State, v.ErrorMessage, strings.Join(j.Snapshot(), "\n"))
+	}
+	if v.Method != config.MethodSeed {
+		t.Fatalf("Method = %v, want seed", v.Method)
+	}
+	if v.OutputISO != "vsa01_seed.iso" || v.SourceISO != "" {
+		t.Fatalf("OutputISO %q SourceISO %q", v.OutputISO, v.SourceISO)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "output", j.ID, "vsa01_seed.iso")); err != nil {
+		t.Fatalf("seed ISO not in the job output: %v", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "output", j.ID, "job-config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(raw)
+	for _, want := range []string{`"LegacyISOPatch": false`, `"SeedISO": "vsa01_seed.iso"`, `"MacAddress"`} {
+		if !strings.Contains(s, want) {
+			t.Errorf("job-config.json lacks %s:\n%s", want, s)
+		}
+	}
+	for _, bad := range []string{"SourceISO", "OutputISO", "InPlace", "GrubTimeout"} {
+		if strings.Contains(s, bad) {
+			t.Errorf("job-config.json holds legacy key %s", bad)
+		}
+	}
+}
+
+func TestLegacyJobViewMethod(t *testing.T) {
+	m, _ := newTestManager(t, "long")
+	j, err := m.Submit(testConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitDone(t, j, 30*time.Second)
+	if got := j.View().Method; got != config.MethodLegacy {
+		t.Fatalf("Method = %v, want legacy", got)
+	}
+}

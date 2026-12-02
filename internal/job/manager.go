@@ -127,7 +127,11 @@ func (m *Manager) Submit(c config.Config) (*Job, error) {
 	// "<hostname>-<type>.iso" (deduped when the hostname already is the appliance
 	// type), falling back to "<source>_customized.iso" if neither is set.
 	out := c.OutputISO
-	if out == "" {
+	if c.Method() == config.MethodSeed {
+		// Seed builds make a configuration disk named after the hostname; there
+		// is no source ISO and no OutputISO. MacAddress is left as submitted.
+		out = c.Hostname + SeedISOSuffix
+	} else if out == "" {
 		ext := filepath.Ext(c.SourceISO)
 		if ext == "" {
 			ext = ".iso"
@@ -149,11 +153,18 @@ func (m *Manager) Submit(c config.Config) (*Job, error) {
 	// Override SourceISO/OutputISO paths to point to the container volumes,
 	// then write the config the PS1 will consume.
 	override := c
+	if c.Method() == config.MethodSeed {
+		override.SeedISO = out
+		override.SourceISO = ""
+		override.OutputISO = ""
+	}
 	// SourceISO and OutputISO in the PS1 are bare filenames (no path) —
 	// the PS1 cd's into the ISO directory. We keep the bare filename in the
 	// JSON; the runner cd's into /data/iso, output lands there, we move it
 	// to /data/output post-run.
-	override.OutputISO = out
+	if c.Method() != config.MethodSeed {
+		override.OutputISO = out
+	}
 
 	b, err := config.MarshalForScript(override)
 	if err != nil {
@@ -163,7 +174,7 @@ func (m *Manager) Submit(c config.Config) (*Job, error) {
 		return nil, err
 	}
 
-	j := newJob(id, c.Hostname, c.ApplianceType, c.SourceISO, out, cfgPath)
+	j := newJob(id, c.Hostname, c.ApplianceType, override.SourceISO, out, cfgPath)
 	j.secrets = config.SecretValues(c)
 
 	m.mu.Lock()

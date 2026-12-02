@@ -1,6 +1,7 @@
 package job
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -49,6 +50,31 @@ func helperMain() int {
 		return 0
 	case "sleepchild":
 		time.Sleep(waitDelay + 2*time.Second)
+		return 0
+	case "seed":
+		// Like autodeploy.ps1 v2.10 in seed mode: write the SeedISO named in the
+		// staged config (-ConfigFile <name>) into the working directory.
+		var cfgName string
+		for i, a := range os.Args {
+			if a == "-ConfigFile" && i+1 < len(os.Args) {
+				cfgName = os.Args[i+1]
+			}
+		}
+		raw, err := os.ReadFile(cfgName)
+		if err != nil {
+			fmt.Println("read config:", err)
+			return 4
+		}
+		var c struct{ SeedISO string }
+		if err := json.Unmarshal(raw, &c); err != nil || c.SeedISO == "" {
+			fmt.Println("no SeedISO in config")
+			return 5
+		}
+		if err := os.WriteFile(c.SeedISO, []byte("seed-iso"), 0o600); err != nil {
+			fmt.Println("write seed:", err)
+			return 6
+		}
+		fmt.Println("seed written", c.SeedISO)
 		return 0
 	case "exit7":
 		return 7

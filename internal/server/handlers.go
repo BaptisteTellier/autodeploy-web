@@ -30,7 +30,16 @@ func (s *Server) handleNewJob(w http.ResponseWriter, r *http.Request) {
 	// Preload form with defaults; the user can switch presets via the
 	// dropdown without a full reload (HTMX swap).
 	presetName := r.URL.Query().Get("preset")
-	cfg := config.Defaults()
+	// Method precedence: the loaded preset or import, then ?method=seed|legacy,
+	// then config.DefaultMethod.
+	method := config.DefaultMethod
+	switch r.URL.Query().Get("method") {
+	case "seed":
+		method = config.MethodSeed
+	case "legacy":
+		method = config.MethodLegacy
+	}
+	cfg := config.BaseFor(method)
 	loaded := false
 	if presetName != "" {
 		if c, err := s.deps.Store.Load(presetName); err == nil {
@@ -52,13 +61,20 @@ func (s *Server) handleNewJob(w http.ResponseWriter, r *http.Request) {
 	// A new form never shows the public example secrets of Defaults(): it gets
 	// fresh random values instead (NV-11).
 	if !loaded {
-		config.FreshSecrets().Apply(&cfg)
+		if cfg.Method() == config.MethodSeed {
+			config.FreshSeedSecrets().Apply(&cfg)
+		} else {
+			config.FreshSecrets().Apply(&cfg)
+		}
 	}
 
 	presets, _ := s.deps.Store.List()
 
 	data := map[string]any{
 		"Config":          cfg,
+		"Seed":            cfg.Method() == config.MethodSeed,
+		"StaticAdapter":   "",
+		"InterfaceHelp":   config.InterfaceNameHelp,
 		"Presets":         presets,
 		"PresetName":      presetName,
 		"ApplianceTypes":  config.ApplianceTypes,
@@ -102,6 +118,9 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 	rerender := func(extra map[string]any) {
 		data := map[string]any{
 			"Config":          cfg,
+			"Seed":            cfg.Method() == config.MethodSeed,
+			"StaticAdapter":   r.FormValue("static_adapter"),
+			"InterfaceHelp":   config.InterfaceNameHelp,
 			"Presets":         presetListOrEmpty(s.deps.Store),
 			"ApplianceTypes":  config.ApplianceTypes,
 			"KeyboardLayouts": config.KeyboardLayouts,
@@ -123,6 +142,13 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, g.Message(langFromRequest(r)), http.StatusConflict)
 			return
 		}
+	}
+	// "Generated MAC": a static-IP seed build with an empty MacAddress gets one
+	// here, before validation, so the re-rendered form shows it and a typed MAC
+	// is kept. With static_adapter=name nothing is generated: ValidateSeed then
+	// rejects a missing InterfaceName.
+	if cfg.Method() == config.MethodSeed && !cfg.UseDHCP && cfg.MacAddress == "" && r.FormValue("static_adapter") != "name" {
+		cfg.MacAddress = config.GenerateMAC()
 	}
 	if errs := config.Validate(cfg); len(errs) > 0 {
 		rerender(map[string]any{"Errors": errs})
@@ -558,6 +584,8 @@ type OutputJobInfo struct {
 	ModTime      time.Time
 	FileCount    int
 	TotalSize    int64
+	Seed         bool   // configuration disk (cloud-init seed) output
+	SeedFile     string // <Hostname>_seed.iso
 }
 
 // friendlyJobName builds a compact, human-readable label for a job output
@@ -631,12 +659,15 @@ func (s *Server) handleMediaOutput(w http.ResponseWriter, r *http.Request) {
 			total += f.Size
 		}
 		jobDir := filepath.Join(dir, e.Name())
+		_, meth, _, _, seedFile, _ := loadOutputMeta(jobDir)
 		jobs = append(jobs, OutputJobInfo{
 			JobID:        e.Name(),
 			FriendlyName: friendlyJobName(jobDir, e.Name()),
 			ModTime:      modTime,
 			FileCount:    len(filtered),
 			TotalSize:    total,
+			Seed:         meth == config.MethodSeed,
+			SeedFile:     seedFile,
 		})
 	}
 	// Sort newest first.
@@ -688,7 +719,10 @@ func (s *Server) handleMediaOutputJob(w http.ResponseWriter, r *http.Request) {
 			files = append(files, f)
 		}
 	}
+	_, meth, _, _, seedFile, _ := loadOutputMeta(dir)
 	s.render(w, r, "views/media_output_job.html", map[string]any{
+		"Seed":         meth == config.MethodSeed,
+		"SeedFile":     seedFile,
 		"JobID":        jobID,
 		"FriendlyName": friendlyJobName(dir, jobID),
 		"Files":        files,

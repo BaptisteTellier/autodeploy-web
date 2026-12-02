@@ -389,16 +389,31 @@ const REAL_BOOL_KEYS = new Set([
 const INT_KEYS = new Set(['GrubTimeout','ExternalManagersInstallationTimeout','HighAvailabilityTimeout']);
 const ARRAY_KEYS = new Set(['DNSServers','NtpServer','HostsEntries']);
 
+// Keys only the customised-ISO method knows: left out of a seed export.
+const LEGACY_ONLY_KEYS = [
+  'SourceISO', 'OutputISO', 'InPlace', 'CreateBackup', 'CleanupCFGFiles', 'CFGOnly',
+  'GrubTimeout', 'KeyboardLayout', 'Timezone', 'HostsEntries', 'Debug',
+  'NodeExporter', 'NodeExporterTLSEnabled', 'SyslogServer',
+  'VCSPConnection', 'VCSPUrl', 'VCSPLogin', 'VCSPPassword',
+];
+// Form-only helper fields that are not Config keys.
+const FORM_ONLY_KEYS = new Set(['preset_name', 'install_method', 'static_adapter']);
+
 function formToConfigJSON(fd) {
-  // The legacy form/wizard always builds a customised ISO: autodeploy.ps1 v2.10+
-  // treats a missing LegacyISOPatch as seed mode, so send it explicitly (never false).
-  const out = { LegacyISOPatch: true };
+  // LegacyISOPatch is false only when the form says install_method=seed. A
+  // missing field (the wizard has none until S5) means the customised ISO:
+  // autodeploy.ps1 v2.10+ treats a missing LegacyISOPatch as seed mode, so it is
+  // always sent explicitly. It is not in REAL_BOOL_KEYS (their default is false).
+  const seed = fd.get('install_method') === 'seed';
+  const out = { LegacyISOPatch: !seed };
+  if (seed) out.NtpStrict = false; // unchecked box = absent from FormData
   // Initialise booleans to false (unchecked checkboxes are absent from FormData).
   for (const k of REAL_BOOL_KEYS) out[k] = false;
   for (const k of STRING_BOOL_KEYS) out[k] = "false";
 
   for (const [k, v] of fd.entries()) {
-    if (k === 'preset_name') continue;
+    if (FORM_ONLY_KEYS.has(k)) continue;
+    if (k === 'NtpStrict') { out[k] = (v === 'on' || v === 'true'); continue; }
     if (REAL_BOOL_KEYS.has(k)) { out[k] = (v === 'on' || v === 'true'); continue; }
     if (STRING_BOOL_KEYS.has(k)) { out[k] = (v === 'on' || v === 'true') ? "true" : "false"; continue; }
     if (INT_KEYS.has(k)) { out[k] = parseInt(v, 10) || 0; continue; }
@@ -408,10 +423,22 @@ function formToConfigJSON(fd) {
     }
     out[k] = v;
   }
+  if (seed) for (const k of LEGACY_ONLY_KEYS) delete out[k];
   return out;
 }
 
 function applyConfigToForm(data) {
+  // A file of the other method cannot fill this form: its fields are not here.
+  const formSeed = document.querySelector('[name="install_method"]')?.value === 'seed';
+  if (data.LegacyISOPatch !== undefined) {
+    const fileLegacy = (data.LegacyISOPatch === true || String(data.LegacyISOPatch).toLowerCase() === 'true');
+    if (fileLegacy === formSeed) {
+      alert(formSeed
+        ? 'This JSON file is for the customised ISO method. Switch the install method first.'
+        : 'This JSON file is for the configuration disk method. Switch the install method first.');
+      return;
+    }
+  }
   for (const [k, v] of Object.entries(data)) {
     const el = document.querySelector(`[name="${CSS.escape(k)}"]`);
     if (!el) continue;
@@ -427,6 +454,14 @@ function applyConfigToForm(data) {
     // state (used by the summary panel) picks up the new value.
     if (k === 'VeeamAdminPassword' || k === 'VeeamSoPassword') {
       el.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  }
+  // Static address matched by interface name instead of MAC (seed form only).
+  if (data.InterfaceName || data.MacAddress) {
+    const radio = document.querySelector('input[name="static_adapter"][value="' + (data.InterfaceName ? 'name' : 'mac') + '"]');
+    if (radio) {
+      radio.checked = true;
+      radio.dispatchEvent(new Event('change', { bubbles: true }));
     }
   }
 }
