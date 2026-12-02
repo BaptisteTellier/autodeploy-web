@@ -305,23 +305,31 @@ func (s *Server) handleDeployPage(w http.ResponseWriter, r *http.Request) {
 		recentDeps = recentDeps[:5]
 	}
 
+	connsB, _ := json.Marshal(s.listConnections())
+	connsJSON := template.JS(connsB) //nolint:gosec — JSON of our own structs (no passwords), rendered in a <script> JSON context
+	specsJSON, _ := json.Marshal(connSpecsJS())
+
 	lang := langFromRequest(r)
 	s.render(w, r, "views/deploy.html", map[string]any{
-		"OutputID":      outputID,
-		"OutputBanner":  outputBanner,
-		"RecentDeps":    recentDeps,
-		"RecentOutputs": s.recentOutputs(outputs, 5),
-		"Kinds":         catalogViews(lang),
-		"Outputs":       outputs,
-		"OutputsJSON":   template.JS(outputsJSON), //nolint:gosec — JSON of our own structs, rendered in a <script> JSON context
-		"Deployments":   deployments,
-		"WorkspaceISOs": originalISOs(filepath.Join(s.deps.DataDir, "iso")),
-		"LicenseFiles":  listDir(filepath.Join(s.deps.DataDir, "license"), []string{".lic"}),
-		"KSBaseURL":     "http://" + r.Host,
-		"PrefillJSON":   prefillJSON,
-		"DeployPresets": presets,
-		"PresetName":    presetName,
-		"SeedProviders": seedProvidersJS(),
+		"OutputID":         outputID,
+		"OutputBanner":     outputBanner,
+		"RecentDeps":       recentDeps,
+		"RecentOutputs":    s.recentOutputs(outputs, 5),
+		"Kinds":            catalogViews(lang),
+		"Outputs":          outputs,
+		"OutputsJSON":      template.JS(outputsJSON), //nolint:gosec — JSON of our own structs, rendered in a <script> JSON context
+		"Deployments":      deployments,
+		"WorkspaceISOs":    originalISOs(filepath.Join(s.deps.DataDir, "iso")),
+		"LicenseFiles":     listDir(filepath.Join(s.deps.DataDir, "license"), []string{".lic"}),
+		"KSBaseURL":        "http://" + r.Host,
+		"PrefillJSON":      prefillJSON,
+		"DeployPresets":    presets,
+		"PresetName":       presetName,
+		"SeedProviders":    seedProvidersJS(),
+		"Connections":      connsJSON,
+		"ConnSpecs":        template.JS(specsJSON), //nolint:gosec — JSON of our own structs, rendered in a <script> JSON context
+		"ConnSelect":       strings.TrimSpace(r.URL.Query().Get("connection")),
+		"CanSavePasswords": s.deps.Connections.CanSavePasswords(),
 	})
 }
 
@@ -923,6 +931,8 @@ func deployFormSnapshot(r *http.Request, n int) deploy.FormSnapshot {
 		"vm_bridge", "vm_vlan",
 		// wiring
 		"wire_timeout", "cluster_dns", "cluster_endpoint", "wire_license",
+		// saved connections (names only; their passwords stay on the server)
+		"connection", "target_connection",
 		// target VBR (standalone kinds) — target_password deliberately excluded
 		"target_deploy_id", "target_address", "target_port", "target_user",
 		// advanced wiring (secrets — keys/passwords — deliberately excluded)
@@ -1022,6 +1032,7 @@ func (s *Server) handleDeployStart(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad form: "+err.Error(), http.StatusBadRequest)
 		return
 	}
+	s.fillSavedSecrets(r)
 
 	kind := topology.Kind(r.FormValue("kind"))
 	specs := topology.Catalog(kind)
@@ -1313,6 +1324,7 @@ func strDefault(s, def string) string {
 // first VSA node IP → loadOutputConfig → VeeamAdminPassword) or manual
 // target_address / target_port / target_user / target_password / target_insecure.
 func (s *Server) resolveTargetVBR(r *http.Request) (wiring.TargetVBR, string) {
+	s.fillSavedSecrets(r)
 	targetDeployID := strings.TrimSpace(r.FormValue("target_deploy_id"))
 	if targetDeployID != "" && s.deps.DeployManager != nil {
 		// Resolve VSA IP + password from the referenced past deployment.
@@ -1369,6 +1381,7 @@ func (s *Server) resolveTargetVBR(r *http.Request) (wiring.TargetVBR, string) {
 // implemented. Always responds HTTP 200 with a JSON object {ok, message}.
 func (s *Server) handleTestConnection(w http.ResponseWriter, r *http.Request) {
 	_ = r.ParseMultipartForm(8 << 20) // multipart FormData from fetch; ParseForm alone would leave fields empty
+	s.fillSavedSecrets(r)
 	lang := langFromRequest(r)
 	kind := r.FormValue("kind")
 	if kind == "" {
@@ -1430,6 +1443,7 @@ func (s *Server) handleTestConnection(w http.ResponseWriter, r *http.Request) {
 // Response: HTTP 200, JSON { "ok": bool, "message": string, "resources": { "<field>": [{"value":"…","label":"…"}] } }
 func (s *Server) handleHypervisorDiscover(w http.ResponseWriter, r *http.Request) {
 	_ = r.ParseMultipartForm(8 << 20) // multipart FormData from fetch; ParseForm alone would leave fields empty
+	s.fillSavedSecrets(r)
 	lang := langFromRequest(r)
 	provider := strings.TrimSpace(r.FormValue("provider"))
 	if provider == "" {

@@ -1264,6 +1264,8 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, name string, dat
 			ns = "license"
 		case strings.HasPrefix(p, "/library/templates"):
 			ns = "templates"
+		case strings.HasPrefix(p, "/library/connections"):
+			ns = "connections"
 		case strings.HasPrefix(p, "/admin"):
 			ns = "admin"
 		case strings.HasPrefix(p, "/account"):

@@ -92,6 +92,9 @@ func TestExecuteDeployPage(t *testing.T) {
 		"PrefillJSON":   template.JS("null"), //nolint:gosec — test fixture
 		"DeployPresets": []deploy.PresetInfo{},
 		"PresetName":    "",
+		"Connections":   template.JS("[]"), //nolint:gosec — test fixture
+		"ConnSpecs":     template.JS("{}"), //nolint:gosec — test fixture
+		"ConnSelect":    "",
 	}
 	for _, lang := range supportedLangs {
 		tmpl := sets[lang]["views/deploy.html"]

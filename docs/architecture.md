@@ -23,6 +23,8 @@ debian:bookworm-slim  (+ PowerShell 7.4 from the official GitHub tarball)
         ├── configs/        saved ISO-form presets
         ├── deploy-presets/ saved Deploy topologies
         ├── craft-presets/  saved Craft-API topologies
+        ├── connections/    saved hypervisor / Veeam connections (mode 0600)
+        ├── secrets.key     AES-256 key that seals saved passwords (mode 0600)
         ├── work/           transient build staging (cleared on start)
         ├── jobs.db         ISO-build job history (SQLite)
         ├── deployments.db  deployment history (SQLite)
@@ -92,6 +94,15 @@ browser fetches /jobs/<id>/download → ISO (http.ServeContent, sendfile)
   stateless signed cookies (`SameSite=Strict`, 30-day absolute lifetime). When
   `ADMIN_PASSWORD` / `ADMIN_PASSWORD_HASH` is set, the signing key is derived from
   the secret and that value, so changing it signs every session out.
+- **Saved connections.** `internal/deploy/connections.go` keeps the identity
+  fields of a hypervisor or Veeam connection (an allow-list per provider) in
+  `/data/connections/<name>.json`. A password is stored only when the user ticks
+  *Save password*: `internal/secretbox` seals it with AES-256-GCM and
+  `/data/secrets.key` (created on first use, 0600), with the provider, field,
+  host and user as additional data. No route returns it: the server fills an
+  empty password field itself (`fillSavedSecrets`) when the request names the
+  connection and still targets the same host and user, so an edited URL or user
+  never receives it. Losing `secrets.key` only loses the saved passwords.
 - **Request gate.** Every request goes through: log, recover, `pathGuard` (400 on
   encoded `/`, `\`, NUL or dot segments), security headers (`no-store`,
   `nosniff`, `DENY`, `frame-ancestors 'none'`, `Referrer-Policy: same-origin`), Go's

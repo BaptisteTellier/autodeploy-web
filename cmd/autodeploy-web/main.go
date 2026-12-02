@@ -16,6 +16,7 @@ import (
 	"github.com/BaptisteTellier/autodeploy-web/internal/craftapi"
 	"github.com/BaptisteTellier/autodeploy-web/internal/deploy"
 	"github.com/BaptisteTellier/autodeploy-web/internal/job"
+	"github.com/BaptisteTellier/autodeploy-web/internal/secretbox"
 	"github.com/BaptisteTellier/autodeploy-web/internal/server"
 )
 
@@ -89,6 +90,14 @@ func main() {
 	deployMgr.SetWorkDir(workDir) // seed deployments keep their temporary seed copy here
 	deployPresets := deploy.NewPresetStore(filepath.Join(dataDir, "deploy-presets"))
 	craftPresets := craftapi.NewPresetStore(filepath.Join(dataDir, "craft-presets"))
+	// Saved connections. Their passwords are sealed with data/secrets.key; when
+	// that key cannot be opened, connections still save, without passwords.
+	secretBox, err := secretbox.Open(dataDir)
+	if err != nil {
+		log.Printf("saved passwords disabled: %v", err)
+		secretBox = nil
+	}
+	connections := deploy.NewConnectionStore(filepath.Join(dataDir, "connections"), secretBox)
 
 	// ADMIN_PASSWORD longer than bcrypt's 72-byte limit would be dropped and leave
 	// /setup open: refuse to start instead.
@@ -108,6 +117,7 @@ func main() {
 		DeployManager: deployMgr,
 		DeployPresets: deployPresets,
 		CraftPresets:  craftPresets,
+		Connections:   connections,
 
 		AdminPasswordHash: os.Getenv("ADMIN_PASSWORD_HASH"),
 		AdminPassword:     os.Getenv("ADMIN_PASSWORD"),

@@ -6,10 +6,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/BaptisteTellier/autodeploy-web/internal/config"
 )
 
 // PresetStore persists named deploy templates (FormSnapshot) on disk — one
@@ -27,8 +28,6 @@ func NewPresetStore(dir string) *PresetStore {
 	return &PresetStore{dir: dir}
 }
 
-var presetNameRe = regexp.MustCompile(`^[A-Za-z0-9_.\- ]{1,64}$`)
-
 // PresetInfo is one entry returned by List.
 type PresetInfo struct {
 	Name      string    `json:"name"`
@@ -36,7 +35,7 @@ type PresetInfo struct {
 }
 
 func (s *PresetStore) path(name string) (string, error) {
-	if !presetNameRe.MatchString(name) {
+	if !config.ValidName.MatchString(name) {
 		return "", errors.New("invalid template name (allowed: alphanumeric, space, dash, dot, underscore — up to 64 chars)")
 	}
 	return filepath.Join(s.dir, name+".json"), nil

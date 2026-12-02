@@ -5,7 +5,7 @@ import "testing"
 // identicalOK lists the keys whose English and French texts are meant to be
 // the same: product and feature names, units, codes and punctuation.
 var identicalOK = map[string]bool{
-	"admin.eyebrow": true, "common.actions": true, "common.ok": true, "craft.tab_curl": true,
+	"admin.eyebrow": true, "conn.kind_veeam": true, "conn.th_type": true, "common.actions": true, "common.ok": true, "craft.tab_curl": true,
 	"craft.tab_ps": true, "craft.title": true, "deploy.destination": true, "deploy.group_proxy": true,
 	"deploy.group_vsa": true, "deploy.kind_vsa+proxy": true, "deploy.node_ip": true, "deploy.nx_port": true,
 	"deploy.provider_workstation": true, "deploy.swagger_open": true, "deploy.vs_datacenter": true,

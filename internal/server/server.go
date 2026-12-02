@@ -24,6 +24,7 @@ type Deps struct {
 	DeployManager *deploy.Manager
 	DeployPresets *deploy.PresetStore
 	CraftPresets  *craftapi.PresetStore
+	Connections   *deploy.ConnectionStore // saved hypervisor and Veeam connections (may be nil)
 
 	// Auth (single-admin session auth, always on). The password may be
 	// pre-provisioned headlessly via AdminPasswordHash (bcrypt) or, less
@@ -135,6 +136,12 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /deployments", s.handleListDeployments)
 	mux.HandleFunc("GET /media", s.handleMedia)
 	mux.HandleFunc("GET /library/templates", s.handleTemplatesPage)
+	mux.HandleFunc("GET /library/connections", s.handleConnectionsPage)
+	mux.HandleFunc("GET /connections", s.handleListConnections)
+	mux.HandleFunc("POST /connections", s.handleSaveConnection)
+	mux.HandleFunc("POST /connections/{name}/forget", s.handleForgetConnectionSecrets)
+	mux.HandleFunc("POST /connections/{name}/test", s.handleTestSavedConnection)
+	mux.HandleFunc("DELETE /connections/{name}", s.handleDeleteConnection)
 	mux.HandleFunc("GET /jobs/{id}", s.handleJobDetail)
 	mux.HandleFunc("GET /jobs/{id}/stream", s.handleJobStream)
 	mux.HandleFunc("GET /jobs/{id}/download", s.handleJobDownload)

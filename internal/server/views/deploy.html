@@ -95,6 +95,61 @@
   const OUTPUTS_BY_ID = Object.fromEntries(OUTPUTS.map(o => [o.job_id, o]));
   const DEPLOY_PREFILL = {{.PrefillJSON}};
   const DEPLOY_SEED_PROVIDERS = {{.SeedProviders}};
+  /* Saved connections (Library > Connections): never any password here; the
+     server fills an empty password field itself when the host and user match. */
+  const CONNS = {{.Connections}};
+  const CONN_SPECS = {{.ConnSpecs}};
+  const CONN_SELECT = {{jsonStr .ConnSelect}};
+  const CONN_MSG = { pw: {{tjs "conn.pw_tag"}}, placeholder: {{tjs "conn.pw_placeholder"}}, saved_ok: {{tjs "conn.saved_ok"}}, save_failed: {{tjs "conn.save_failed"}} };
+  window.adwConnPicker = function(kind, selName){
+    const byName = (n) => document.getElementsByName(n)[0];
+    return {
+      cpSel:'', cpList:CONNS.slice(), cpOpen:false, cpName:'', cpSavePw:false, cpBusy:false, cpMsg:'',
+      get cpItems(){ return this.cpList.filter(c => c.kind===kind); },
+      cpLabel(c){ return c.name + ' · ' + c.provider + ((c.saved||[]).length ? ' (' + CONN_MSG.pw + ')' : ''); },
+      cpInit(){
+        let want = CONN_SELECT, apply = true;
+        if(!want && DEPLOY_PREFILL && DEPLOY_PREFILL.text){ want = DEPLOY_PREFILL.text[selName] || ''; apply = false; }
+        const c = this.cpItems.find(x => x.name===want);
+        if(!c) return;
+        this.$nextTick(() => { this.cpSel = c.name; apply ? this.cpApply() : this.cpMark(c); });
+      },
+      cpApply(){
+        const c = this.cpItems.find(x => x.name===this.cpSel);
+        this.cpMsg = '';
+        if(!c){ this.cpMark(null); return; }
+        if(kind==='hypervisor') this.provider = c.provider; else this.targetDeployID = '';
+        const sp = CONN_SPECS[c.provider];
+        sp.fields.forEach(k => { const el=byName(k); if(el){ el.value=(c.fields||{})[k]||''; el.dispatchEvent(new Event('input',{bubbles:true})); } });
+        sp.checks.forEach(k => { const el=byName(k); if(el){ el.checked=!!(c.checks||{})[k]; el.dispatchEvent(new Event('change',{bubbles:true})); } });
+        this.cpMark(c);
+        this.cpName = c.name; this.cpSavePw = (c.saved||[]).length>0;
+      },
+      cpMark(c){
+        Object.entries(CONN_SPECS).forEach(([p, sp]) => {
+          if((kind==='veeam') !== (p==='vbr')) return;
+          sp.secrets.forEach(k => { const el=byName(k); if(el) el.placeholder = (c && c.provider===p && (c.saved||[]).includes(k)) ? CONN_MSG.placeholder : ''; });
+        });
+      },
+      async cpSave(){
+        const name = this.cpName.trim();
+        if(!name){ adwAlert(adwMsg('nameRequired')); return; }
+        const fd = new FormData(document.getElementById('deploy-form'));
+        fd.set('connection_name', name); fd.set('kind', kind);
+        if(this.cpSavePw) fd.set('save_password','1');
+        this.cpBusy = true;
+        try{
+          const r = await fetch('/connections', {method:'POST', body:fd});
+          if(!r.ok){ adwAlert(CONN_MSG.save_failed + ' ' + await r.text()); return; }
+          const c = await r.json();
+          this.cpList = this.cpList.filter(x => x.name!==c.name).concat([c]).sort((a,b) => a.name<b.name?-1:1);
+          this.$nextTick(() => { this.cpSel = c.name; this.cpMark(c); });
+          this.cpOpen = false; this.cpMsg = CONN_MSG.saved_ok;
+        }catch(e){ adwAlert(adwMsg('networkError')); }
+        finally{ this.cpBusy = false; }
+      },
+    };
+  };
   const REVIEW_MSG = {
     missing_output: {{tjs "review.missing_output"}}, role_mismatch: {{tjs "deploy.role_mismatch"}},
     grub: {{tjs "deploy.warn_grub_bootwait"}}, ha_disabled: {{tjs "deploy.warn_ha_disabled"}}, ha_single: {{tjs "review.ha_single"}},
@@ -498,6 +553,30 @@
             </select>
           </label>
 
+          <!-- Saved Veeam connection: fills the manual fields below -->
+          <div :class="targetDeployID ? 'opacity-40 pointer-events-none' : ''">
+          <div x-data="adwConnPicker('veeam','target_connection')" x-init="cpInit()" id="conn-veeam" style="border:1px dashed var(--line);border-radius:8px;padding:10px 12px;">
+            <div class="flex flex-wrap items-end gap-2">
+              <label class="block" style="flex:1;min-width:220px;"><span class="ad-flabel">{{t "conn.saved"}}</span>
+                <select name="target_connection" x-model="cpSel" @change="cpApply()" class="ad-select mono">
+                  <option value="">{{t "conn.none"}}</option>
+                  <template x-for="c in cpItems" :key="c.name"><option :value="c.name" x-text="cpLabel(c)"></option></template>
+                </select>
+              </label>
+              <button type="button" class="ad-btn ad-btn-secondary" @click="cpOpen=!cpOpen" :aria-expanded="cpOpen">
+                <span class="mi" style="font-size:16px;">bookmark_add</span><span>{{t "conn.save_as"}}</span>
+              </button>
+            </div>
+            <span x-show="cpMsg" x-cloak x-text="cpMsg" style="font-size:12px;color:var(--vg-deep);"></span>
+            <div x-show="cpOpen" x-cloak class="space-y-2" style="margin-top:8px;">
+              <input x-model="cpName" maxlength="64" placeholder="{{t "conn.name_ph"}}" aria-label="{{t "conn.name_ph"}}" class="ad-input">
+              <label class="ad-checkrow"><input type="checkbox" x-model="cpSavePw" class="ad-check"{{if not .CanSavePasswords}} disabled{{end}}> {{t "conn.save_password"}}</label>
+              <p style="font-size:11.5px;color:var(--muted);line-height:1.5;">{{if .CanSavePasswords}}{{t "conn.save_password_hint"}}{{else}}{{t "conn.no_key"}}{{end}}</p>
+              <button type="button" class="ad-btn ad-btn-primary" :disabled="cpBusy" @click="cpSave()">{{t "conn.save"}}</button>
+            </div>
+          </div>
+          </div>
+
           <!-- Manual fields — greyed out when a past deployment is selected -->
           <div :class="targetDeployID ? 'opacity-40 pointer-events-none' : ''" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label class="sm:col-span-2 block"><span class="ad-flabel">{{t "deploy.target_address"}}</span>
@@ -552,6 +631,27 @@
               <option value="workstation">{{t "deploy.provider_workstation"}}</option>
             </select>
           </label>
+
+          <div x-data="adwConnPicker('hypervisor','connection')" x-init="cpInit()" id="conn-hypervisor" style="border:1px dashed var(--line);border-radius:8px;padding:10px 12px;">
+            <div class="flex flex-wrap items-end gap-2">
+              <label class="block" style="flex:1;min-width:220px;"><span class="ad-flabel">{{t "conn.saved"}}</span>
+                <select name="connection" x-model="cpSel" @change="cpApply()" class="ad-select mono">
+                  <option value="">{{t "conn.none"}}</option>
+                  <template x-for="c in cpItems" :key="c.name"><option :value="c.name" x-text="cpLabel(c)"></option></template>
+                </select>
+              </label>
+              <button type="button" class="ad-btn ad-btn-secondary" @click="cpOpen=!cpOpen" :aria-expanded="cpOpen">
+                <span class="mi" style="font-size:16px;">bookmark_add</span><span>{{t "conn.save_as"}}</span>
+              </button>
+            </div>
+            <span x-show="cpMsg" x-cloak x-text="cpMsg" style="font-size:12px;color:var(--vg-deep);"></span>
+            <div x-show="cpOpen" x-cloak class="space-y-2" style="margin-top:8px;">
+              <input x-model="cpName" maxlength="64" placeholder="{{t "conn.name_ph"}}" aria-label="{{t "conn.name_ph"}}" class="ad-input">
+              <label class="ad-checkrow"><input type="checkbox" x-model="cpSavePw" class="ad-check"{{if not .CanSavePasswords}} disabled{{end}}> {{t "conn.save_password"}}</label>
+              <p style="font-size:11.5px;color:var(--muted);line-height:1.5;">{{if .CanSavePasswords}}{{t "conn.save_password_hint"}}{{else}}{{t "conn.no_key"}}{{end}}</p>
+              <button type="button" class="ad-btn ad-btn-primary" :disabled="cpBusy" @click="cpSave()">{{t "conn.save"}}</button>
+            </div>
+          </div>
 
           <!-- Hyper-V / Workstation: WinRM must be enabled on the Windows host first -->
           <details x-show="provider==='hyperv' || provider==='workstation'" x-cloak id="prepare-host"

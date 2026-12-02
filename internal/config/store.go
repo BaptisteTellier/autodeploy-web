@@ -23,7 +23,10 @@ func NewStore(dir string) *Store {
 	return &Store{dir: dir}
 }
 
-var nameRe = regexp.MustCompile(`^[A-Za-z0-9_.\- ]{1,64}$`)
+// ValidName is the rule for every stored name (build, deploy and wiring
+// templates, saved connections): letters, digits, space, dash, dot and
+// underscore, up to 64 characters.
+var ValidName = regexp.MustCompile(`^[A-Za-z0-9_.\- ]{1,64}$`)
 
 // PresetInfo is returned by List.
 type PresetInfo struct {
@@ -33,7 +36,7 @@ type PresetInfo struct {
 }
 
 func (s *Store) path(name string) (string, error) {
-	if !nameRe.MatchString(name) {
+	if !ValidName.MatchString(name) {
 		return "", errors.New("invalid preset name (allowed: alphanumeric, space, dash, dot, underscore — up to 64 chars)")
 	}
 	return filepath.Join(s.dir, name+".json"), nil
@@ -116,7 +119,7 @@ func (s *Store) Delete(name string) error {
 
 // EnsureDataLayout creates the volume sub-directories the PS1 expects.
 func EnsureDataLayout(root string) error {
-	subs := []string{"iso", "output", "license", "configs", "work", "deploy-presets"}
+	subs := []string{"iso", "output", "license", "configs", "work", "deploy-presets", "connections"}
 	for _, s := range subs {
 		if err := os.MkdirAll(filepath.Join(root, s), 0o700); err != nil {
 			return err

@@ -263,6 +263,8 @@ Everything lives under a single `./data:/data` mount, so all state survives a co
 | `license/` | Veeam `.lic` files |
 | `configs/` | Saved ISO-build JSON presets (drop PS1-compatible JSONs here too) |
 | `deploy-presets/` | Saved Deploy / Craft templates |
+| `connections/` | Saved hypervisor and Veeam connections (passwords only if you tick *Save password*, encrypted) |
+| `secrets.key` | Key that encrypts the saved passwords (created on first use; back it up with `connections/`) |
 | `jobs.db` | SQLite **ISO-job history** (survives restarts) |
 | `deployments.db` | SQLite **deployment history** (survives restarts) |
 | `settings.json` | App settings (history limit) |
@@ -278,7 +280,7 @@ The sidebar groups the pages by step:
 | — | **Dashboard** (`/`): first-run checklist, recent builds and deployments, launch cards |
 | **Create** | **Build media** (guided wizard `/wizard`, or all fields `/new`), **Deploy** (`/deploy`), **Wiring script** (`/craft-api`) |
 | **Inventory** | **Deployments** (`/deployments`), **Builds** (`/builds`), **Media** (source ISOs `/media/workspace`, built media `/media/output`) |
-| **Library** | **Licences** (`/media/license`), **Templates** (`/library/templates`) |
+| **Library** | **Licences** (`/media/license`), **Templates** (`/library/templates`), **Connections** (`/library/connections`) |
 | — | **Settings** (`/admin`) |
 
 Each page is detailed below.
@@ -339,6 +341,10 @@ Upload and manage Veeam `.lic` files. They're used when *LicenseVBRTune* bakes a
 
 The saved build templates (`./data/configs`) and deploy templates (`./data/deploy-presets`), with their type, ready to load in the forms.
 
+### 🔗 Connections (`/library/connections`)
+
+The hypervisor and Veeam connections saved from the Deploy page (**Save as connection**, under Destination or Target VBR), with their host, user, whether a password is saved, and the last **Test** result. A password is saved only when you tick **Save password**: it is encrypted with `./data/secrets.key`, never sent back to the browser, and used only for the same host and user. **Forget password** keeps the connection without it.
+
 ### 📋 Builds (`/builds`) and Deployments (`/deployments`)
 
 Two histories, both persisted in SQLite and survive restarts (the former `/jobs` page redirects to Deployments):
@@ -367,7 +373,7 @@ Provision and wire a complete topology in one shot.
 
 **Flow:**
 1. **Pick a topology** — VSA · VSA+Proxy · VSA+HR · VSA+Proxy+HR · VSA-HA+HR · VSA-HA+Proxy+HR. Click **＋** on any VIA slot to add more proxy/HR nodes.
-2. **Connection** — hypervisor host/credentials, entered in the form (nothing stored). **Test** checks them before the launch (Proxmox, vSphere, Hyper-V, Workstation). VMs are created UEFI/OVMF (Secure Boot off for the unsigned ISO), with role-derived disks (VSA 2×256 GiB, VIA 2×128 GiB; single-disk 1×128 GiB) and editable CPU/RAM.
+2. **Connection** — hypervisor host/credentials, typed in the form or picked from a **saved connection** (nothing is stored unless you save one). **Test** checks them before the launch (Proxmox, vSphere, Hyper-V, Workstation). VMs are created UEFI/OVMF (Secure Boot off for the unsigned ISO), with role-derived disks (VSA 2×256 GiB, VIA 2×128 GiB; single-disk 1×128 GiB) and editable CPU/RAM.
 3. **Per-node output** — choose which build output each VM uses; a summary card verifies the plan. Each node needs a distinct fixed IP (or DHCP) — the form blocks launch on duplicate IPs.
 4. **Boot mode** — *Customised ISO* (most robust; embedded kickstart self-runs) or *Remote kickstart* (boots an original ISO and injects the role-aware GRUB command over the console; fixed-IP nodes get a static `ip=` arg automatically).
 5. **Post-boot wiring (Veeam REST)** — registers every proxy & hardened repo, installs the license, and builds the HA cluster, waiting for each node to answer; bounded by a configurable timeout. VSA credentials come from the chosen output.
