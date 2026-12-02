@@ -13,10 +13,10 @@
        stepConfigSuffix: {{tjs "wiz.step5_configure"}},
        advConfigHint: {{tjs "wiz.step5.config_hint"}},
        adv: {
-         ntp:     {icon:'schedule',           label:{{tjs "wiz.adv.ntp.label"}},     desc:{{tjs "wiz.adv.ntp.desc"}}},
+         ntp:     {icon:'schedule',           {{if .Seed}}label:{{tjs "wiz.adv.ntp.label_seed"}},     desc:{{tjs "wiz.adv.ntp.desc_seed"}}{{else}}label:{{tjs "wiz.adv.ntp.label"}},     desc:{{tjs "wiz.adv.ntp.desc"}}{{end}}},
          ha:      {icon:'hub',                label:{{tjs "wiz.adv.ha.label"}},      desc:{{tjs "wiz.adv.ha.desc"}}},
          mon:     {icon:'monitoring',         label:{{tjs "wiz.adv.mon.label"}},     desc:{{tjs "wiz.adv.mon.desc"}}},
-         lic:     {icon:'workspace_premium',  label:{{tjs "wiz.adv.lic.label"}},     desc:{{tjs "wiz.adv.lic.desc"}}},
+         lic:     {icon:'workspace_premium',  {{if .Seed}}label:{{tjs "wiz.adv.lic.label_seed"}},     desc:{{tjs "wiz.adv.lic.desc_seed"}}{{else}}label:{{tjs "wiz.adv.lic.label"}},     desc:{{tjs "wiz.adv.lic.desc"}}{{end}}},
          vcsp:    {icon:'cloud',              label:{{tjs "wiz.adv.vcsp.label"}},    desc:{{tjs "wiz.adv.vcsp.desc"}}},
          users:   {icon:'group',              label:{{tjs "wiz.adv.users.label"}},   desc:{{tjs "wiz.adv.users.desc"}}}
        }
@@ -372,7 +372,6 @@
                 <span>{{t "form.temp_password"}}</span>
                 {{helpTip "form.temp_password_hint"}}
               </label>
-              <div x-show="cfg.VeeamSoIsTempPassword" class="ad-info" style="grid-column:span 2;"><span class="mi">info</span><div>{{t "form.temp_password_note"}}</div></div>
 {{end}}
               <!-- SO Password -->
               <div>
@@ -544,7 +543,7 @@
               <div style="padding:14px;display:flex;flex-direction:column;gap:12px;">
                 <input type="hidden" name="LicenseVBRTune" :value="advSel.lic ? 'on' : ''">
                 <div>
-                  <span class="ad-flabel" style="display:flex;align-items:center;gap:6px;">{{t "form.license_file"}} {{helpTip "wiz.help.LicenseFile"}}</span>
+                  <span class="ad-flabel" style="display:flex;align-items:center;gap:6px;">{{t "form.license_file"}} {{if .Seed}}{{helpTip "wiz.help.LicenseFile_seed"}}{{else}}{{helpTip "wiz.help.LicenseFile"}}{{end}}</span>
                   <select name="LicenseFile" class="ad-select">
                     <option value="">{{t "form.none_dash"}}</option>
                     {{range .LicenseFiles}}<option value="{{.}}">{{.}}</option>{{end}}
@@ -677,7 +676,7 @@
             <span style="color:var(--muted);">{{t "ue.title"}}</span><span style="font-family:var(--font-mono);" x-text="summary.userCount"></span>
             <template x-if="cfg.VeeamAdminIsTempPassword || cfg.VeeamSoIsTempPassword"><span style="color:var(--muted);">{{t "form.temp_password"}}</span></template>
             <template x-if="cfg.VeeamAdminIsTempPassword || cfg.VeeamSoIsTempPassword"><span style="color:#8A5A00;font-weight:600;" x-text="(cfg.VeeamAdminIsTempPassword ? 'admin ' : '') + ((cfg.VeeamSoIsEnabled && cfg.VeeamSoIsTempPassword) ? 'SO' : '')"></span></template>
-            <template x-if="cfg.ApplianceType==='VSA' && summary.licenseVbr"><span style="color:var(--muted);">{{t "form.license_vbr_tune"}}</span></template>
+            <template x-if="cfg.ApplianceType==='VSA' && summary.licenseVbr"><span style="color:var(--muted);">{{t "form.license_vbr_tune_seed"}}</span></template>
             <template x-if="cfg.ApplianceType==='VSA' && summary.licenseVbr"><span style="color:var(--vg-deep);font-weight:600;">✓</span></template>
             <template x-if="cfg.ApplianceType==='VSA' && summary.ha"><span style="color:var(--muted);">HA</span></template>
             <template x-if="cfg.ApplianceType==='VSA' && summary.ha"><span style="color:var(--vg-deep);font-weight:600;">✓</span></template>

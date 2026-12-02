@@ -184,6 +184,27 @@ func TestDeployStartSeedRefusals(t *testing.T) {
 	}
 }
 
+// A temporary SO or extra-user password must not trigger the D8 wiring refusal:
+// only a temporary admin password does.
+func TestDeployWiringIgnoresNonAdminTempPassword(t *testing.T) {
+	s, h := newSeedServer(t)
+	s.deps.DeployManager = deploy.NewManager(nil)
+	seedOutput(t, s, "seedso", map[string]any{
+		"VeeamAdminIsTempPassword": false, "VeeamSoIsTempPassword": true,
+		"Users": []map[string]any{{"name": "u1", "password": "x", "role": "HostAdmin", "isTempPassword": true}},
+	})
+	v := url.Values{
+		"kind": {"vsa"}, "provider": {"proxmox"}, "vsa_base_iso": {"a.iso"},
+		"node_0_output": {"seedso"}, "wire": {"on"},
+		"pve_url": {"https://127.0.0.1:1/api2/json"}, "pve_node": {"pve"}, "pve_storage": {"local-lvm"},
+		"pve_token_id": {"u@pam!t"}, "pve_token_secret": {"x"},
+	}
+	rec := postDeploy(t, s, h, v)
+	if strings.Contains(rec.Body.String(), "temporary admin password") {
+		t.Errorf("wiring refused for a non-admin temporary password: %d %q", rec.Code, rec.Body.String())
+	}
+}
+
 func TestDeployPageOffersSeedOutputs(t *testing.T) {
 	s, h := newSeedServer(t)
 	seedOutput(t, s, "seed1", nil)

@@ -368,7 +368,6 @@
           <div x-show="soEnabled">
             {{if .Seed}}
             <label class="ad-checkrow" style="margin-bottom:13px;"><input type="checkbox" class="ad-check" name="VeeamSoIsTempPassword" x-model="soTemp" @change="if(soTemp) soMfa=false" {{if .Config.VeeamSoIsTempPassword}}checked{{end}}> {{t "form.temp_password"}} {{helpTip "form.temp_password_hint"}}</label>
-            <div x-show="soTemp" class="ad-info" style="margin-bottom:13px;"><span class="mi">info</span><div>{{t "form.temp_password_note"}}</div></div>
             {{end}}
             <div style="margin-bottom:13px;">
               <span class="ad-flabel">{{t "form.password_so"}}</span>
@@ -434,7 +433,7 @@
           {{end}}
           <!-- LicenseVBRTune + license file -->
           <div style="display:flex;flex-direction:column;gap:8px;">
-            <label class="ad-checkrow"><input type="checkbox" class="ad-check" name="LicenseVBRTune" {{if .Config.LicenseVBRTune}}checked{{end}}> {{t "form.license_vbr_tune"}}</label>
+            <label class="ad-checkrow"><input type="checkbox" class="ad-check" name="LicenseVBRTune" {{if .Config.LicenseVBRTune}}checked{{end}}> {{if .Seed}}{{t "form.license_vbr_tune_seed"}}{{else}}{{t "form.license_vbr_tune"}}{{end}}</label>
             <label style="display:block;">
               <span class="ad-flabel">{{t "form.license_file"}}</span>
               <select name="LicenseFile" class="ad-select mono">

@@ -31,9 +31,17 @@ var seedWizardEN = map[string]string{
 	"wiz.seed.step2.title":       "System",
 	"wiz.seed.step2.subtitle":    "Hostname and, for a VSA, joining a domain.",
 	"wiz.seed.install_none_note": "For an appliance installed another way, for example from an OVA: the disk only configures it.",
-	"wiz.seed.clear_text":        "The configuration disk holds the MFA keys, the recovery token, the API key values, the domain secrets and the licence in clear text, and the file can be downloaded after login. Treat it like a secret and delete it when the deployment is done.",
+	"wiz.seed.clear_text":        "The configuration disk holds MFA keys, the recovery token, API keys and the licence in clear text (passwords are hashed): treat it like a secret. The file can be downloaded after login: delete it when the deployment is done.",
 	"wiz.adv.users.label":        "Additional users",
 	"wiz.adv.users.desc":         "Extra accounts with roles, MFA and API keys",
+
+	// options wording for the configuration disk (the legacy texts talk about the ISO)
+	"wiz.adv.ntp.label_seed":     "NTP sync at first boot",
+	"wiz.adv.ntp.desc_seed":      "Run a time sync when the appliance first starts",
+	"wiz.adv.lic.label_seed":     "Veeam license",
+	"wiz.adv.lic.desc_seed":      "Add a Veeam license to the configuration disk",
+	"form.license_vbr_tune_seed": "Add a license to the configuration disk (installed at first boot)",
+	"wiz.help.LicenseFile_seed":  "The .lic file to add to the configuration disk. Must be present in /data/license on the host.",
 
 	// domain join, temporary passwords (wizard and expert form)
 	"form.domain_join":        "Domain join (VSA)",
@@ -104,9 +112,17 @@ var seedWizardFR = map[string]string{
 	"wiz.seed.step2.title":       "Système",
 	"wiz.seed.step2.subtitle":    "Nom d'hôte et, pour une VSA, jonction à un domaine.",
 	"wiz.seed.install_none_note": "Pour une appliance installée autrement, par exemple depuis un OVA : le disque ne fait que la configurer.",
-	"wiz.seed.clear_text":        "Le disque de configuration contient en clair les clés MFA, le jeton de récupération, les valeurs des clés API, les secrets du domaine et la licence, et le fichier peut être téléchargé après connexion. Traitez-le comme un secret et supprimez-le une fois le déploiement terminé.",
+	"wiz.seed.clear_text":        "Le disque de configuration contient en clair les clés MFA, le jeton de récupération, les clés API et la licence (les mots de passe sont hachés) : traitez-le comme un secret. Le fichier peut être téléchargé après connexion : supprimez-le une fois le déploiement terminé.",
 	"wiz.adv.users.label":        "Utilisateurs supplémentaires",
 	"wiz.adv.users.desc":         "Comptes en plus, avec rôles, MFA et clés API",
+
+	// options wording for the configuration disk (the legacy texts talk about the ISO)
+	"wiz.adv.ntp.label_seed":     "Synchronisation NTP au premier démarrage",
+	"wiz.adv.ntp.desc_seed":      "Lancer une synchronisation de l'heure au premier démarrage de l'appliance",
+	"wiz.adv.lic.label_seed":     "Licence Veeam",
+	"wiz.adv.lic.desc_seed":      "Ajouter une licence Veeam au disque de configuration",
+	"form.license_vbr_tune_seed": "Ajouter une licence au disque de configuration (installée au premier démarrage)",
+	"wiz.help.LicenseFile_seed":  "Le fichier .lic à ajouter au disque de configuration. Doit être présent dans /data/license sur l'hôte.",
 
 	// domain join, temporary passwords (wizard and expert form)
 	"form.domain_join":        "Jonction au domaine (VSA)",
