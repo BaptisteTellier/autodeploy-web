@@ -212,3 +212,9 @@ func TestAmbiguousPathReason(t *testing.T) {
 		}
 	}
 }
+
+func doReqRaw(h http.Handler, req *http.Request) *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}

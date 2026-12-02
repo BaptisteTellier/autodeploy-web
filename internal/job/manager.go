@@ -2,7 +2,6 @@ package job
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -156,7 +155,7 @@ func (m *Manager) Submit(c config.Config) (*Job, error) {
 	// to /data/output post-run.
 	override.OutputISO = out
 
-	b, err := json.MarshalIndent(override, "", "  ")
+	b, err := config.MarshalForScript(override)
 	if err != nil {
 		return nil, err
 	}

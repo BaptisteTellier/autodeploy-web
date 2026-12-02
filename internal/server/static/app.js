@@ -390,7 +390,9 @@ const INT_KEYS = new Set(['GrubTimeout','ExternalManagersInstallationTimeout','H
 const ARRAY_KEYS = new Set(['DNSServers','NtpServer','HostsEntries']);
 
 function formToConfigJSON(fd) {
-  const out = {};
+  // The legacy form/wizard always builds a customised ISO: autodeploy.ps1 v2.10+
+  // treats a missing LegacyISOPatch as seed mode, so send it explicitly (never false).
+  const out = { LegacyISOPatch: true };
   // Initialise booleans to false (unchecked checkboxes are absent from FormData).
   for (const k of REAL_BOOL_KEYS) out[k] = false;
   for (const k of STRING_BOOL_KEYS) out[k] = "false";

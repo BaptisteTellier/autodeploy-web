@@ -62,7 +62,7 @@ func TestScrubPatterns(t *testing.T) {
 	cases := map[string]string{
 		`VeeamAdminPassword: hunter2`:                        `VeeamAdminPassword: ***`,
 		`"VeeamAdminPassword": "hunter2"`:                    `"VeeamAdminPassword": ***"`,
-		`ConfigPasswordSo: x1`:                               `ConfigPasswordSo: ***`,
+		`VeeamSoPassword: x1`:                                `VeeamSoPassword: ***`,
 		`"VeeamSoMfaSecretKey": "JBSWY3DPEHPK3PXP"`:          `"VeeamSoMfaSecretKey": ***"`,
 		`recoverytoken=12345678-90ab-cdef-1234-567890abcdef`: `recoverytoken=***`,
 		`echo Bare$ecret123 done`:                            `echo *** done`,

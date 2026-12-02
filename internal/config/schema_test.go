@@ -46,8 +46,6 @@ const sampleProductionJSON = `{
     "VCSPUrl": "",
     "VCSPLogin": "",
     "VCSPPassword": "",
-    "RestoreConfig": false,
-    "ConfigPasswordSo": "",
     "Debug": false
 }`
 
@@ -259,5 +257,40 @@ func TestValidateHostsEntries(t *testing.T) {
 	eof.HostsEntries = FlexStringArray{"10.0.0.1 ok", "EOF", "echo pwned"}
 	if !hasHostsErr(eof) {
 		t.Fatalf("entry equal to the heredoc terminator must be rejected")
+	}
+}
+
+func TestStrictBool(t *testing.T) {
+	ok := map[string]bool{`true`: true, `false`: false, `"true"`: true, `"false"`: false}
+	for in, want := range ok {
+		var b StrictBool
+		if err := json.Unmarshal([]byte(in), &b); err != nil {
+			t.Errorf("%s: unexpected error %v", in, err)
+			continue
+		}
+		if bool(b) != want {
+			t.Errorf("%s: got %v, want %v", in, b, want)
+		}
+	}
+	for _, in := range []string{`"True"`, `"TRUE"`, `"yes"`, `1`, `0`, `null`, `""`, `[]`} {
+		var b StrictBool
+		if err := json.Unmarshal([]byte(in), &b); err == nil && in != `null` {
+			t.Errorf("%s: expected an error", in)
+		}
+	}
+	for _, v := range []StrictBool{true, false} {
+		out, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := map[StrictBool]string{true: "true", false: "false"}[v]; string(out) != want {
+			t.Errorf("marshal %v = %s, want %s", v, out, want)
+		}
+	}
+}
+
+func TestDefaultsAreLegacy(t *testing.T) {
+	if !Defaults().LegacyISOPatch {
+		t.Fatal("Defaults().LegacyISOPatch must be true")
 	}
 }

@@ -170,6 +170,8 @@ func funcMapForLang(lang string) template.FuncMap {
 	}
 
 	fm["t"] = func(key string) string { return translate(lang, key) }
+	// tf "key" args... → translated format string filled with args (fmt verbs).
+	fm["tf"] = func(key string, args ...any) string { return fmt.Sprintf(translate(lang, key), args...) }
 	fm["tjs"] = func(key string) template.JS {
 		b, _ := json.Marshal(translate(lang, key))
 		return template.JS(b) //nolint:gosec

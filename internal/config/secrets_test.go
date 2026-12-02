@@ -128,7 +128,7 @@ func TestOutputISOValidation(t *testing.T) {
 }
 
 func TestSecretValues(t *testing.T) {
-	c := Config{VeeamAdminPassword: "a", VCSPPassword: "", ConfigPasswordSo: "z"}
+	c := Config{VeeamAdminPassword: "a", VCSPPassword: "z"}
 	got := SecretValues(c)
 	if !reflect.DeepEqual(got, []string{"a", "z"}) {
 		t.Fatalf("got %v", got)

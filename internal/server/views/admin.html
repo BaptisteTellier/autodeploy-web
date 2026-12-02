@@ -179,8 +179,7 @@
 
           <button @click="doUpdate()" :disabled="updating" class="ad-btn ad-btn-dark">
             <span x-show="!updating" style="display:inline-flex;align-items:center;gap:6px;">
-              {{t "admin.download_github"}}
-              <code style="background:rgba(255,255,255,.16);padding:0 5px;border-radius:4px;font-size:11px;font-family:var(--font-mono);">dev</code>
+              {{tf "admin.download_github" .PS1Ref}}
             </span>
             <span x-show="updating" x-cloak>{{t "admin.downloading"}}</span>
           </button>
@@ -199,7 +198,7 @@
 
         <p style="font-size:11.5px;color:var(--faint);line-height:1.6;border-top:1px solid var(--line);padding-top:13px;margin:0;">
           {{t "admin.footer_pre"}} <code>/data/autodeploy/</code>
-          {{t "admin.footer_mid"}}<code>dev</code>{{t "admin.footer_mid2"}}
+          {{t "admin.footer_mid"}}<code>{{.PS1Ref}}</code>{{t "admin.footer_mid2"}}
           <strong>{{t "admin.footer_import"}}</strong> {{t "admin.footer_mid3"}}
           <em>docker pull</em>, {{t "admin.footer_mid4"}} <strong>{{t "admin.bakedin_image"}}</strong>
           {{t "admin.footer_post"}}

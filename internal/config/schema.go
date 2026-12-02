@@ -29,6 +29,9 @@ import (
 // A missed file fails silently: the field decodes to its zero value.
 type Config struct {
 	// --- Core
+	// LegacyISOPatch selects the install method: true = customised Veeam ISO.
+	LegacyISOPatch StrictBool `json:"LegacyISOPatch"`
+
 	SourceISO       string `json:"SourceISO"`
 	OutputISO       string `json:"OutputISO"`
 	ApplianceType   string `json:"ApplianceType"` // VSA | VIA | VIAVMware | VIAHR
@@ -91,10 +94,6 @@ type Config struct {
 	VCSPUrl        string `json:"VCSPUrl"`
 	VCSPLogin      string `json:"VCSPLogin"`
 	VCSPPassword   string `json:"VCSPPassword"`
-
-	// --- Config restore
-	RestoreConfig    bool   `json:"RestoreConfig"`
-	ConfigPasswordSo string `json:"ConfigPasswordSo"`
 
 	// --- VIA-only
 	VIASingleDisk bool `json:"VIASingleDisk"`
@@ -170,4 +169,28 @@ func (s FlexStringArray) MarshalJSON() ([]byte, error) {
 		return []byte(`[]`), nil
 	}
 	return json.Marshal([]string(s))
+}
+
+// StrictBool accepts the JSON booleans and the lower-case strings "true" and
+// "false" (as autodeploy.ps1 does for LegacyISOPatch), and rejects anything
+// else. It always serialises as a real JSON boolean.
+type StrictBool bool
+
+func (b *StrictBool) UnmarshalJSON(data []byte) error {
+	switch string(data) {
+	case "true", `"true"`:
+		*b = true
+		return nil
+	case "false", `"false"`:
+		*b = false
+		return nil
+	}
+	return fmt.Errorf("StrictBool: cannot parse %s", string(data))
+}
+
+func (b StrictBool) MarshalJSON() ([]byte, error) {
+	if b {
+		return []byte("true"), nil
+	}
+	return []byte("false"), nil
 }

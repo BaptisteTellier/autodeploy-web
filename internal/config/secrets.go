@@ -21,7 +21,6 @@ var SecretFields = []string{
 	"VeeamSoMfaSecretKey",
 	"VeeamSoRecoveryToken",
 	"VCSPPassword",
-	"ConfigPasswordSo",
 }
 
 // Secrets is a set of freshly generated credentials for a new build form.
@@ -91,8 +90,8 @@ func FreshSecrets() Secrets {
 	return s
 }
 
-// Apply writes the 5 generated values into c. VCSPPassword and
-// ConfigPasswordSo are left unchanged (they belong to optional features).
+// Apply writes the 5 generated values into c. VCSPPassword
+// is left unchanged (it belongs to an optional feature).
 func (s Secrets) Apply(c *Config) {
 	c.VeeamAdminPassword = s.AdminPassword
 	c.VeeamSoPassword = s.SoPassword
@@ -155,7 +154,6 @@ func PublicValues(c Config) []string {
 	check("VeeamSoMfaSecretKey", c.VeeamSoMfaSecretKey, soMfa)
 	check("VeeamSoRecoveryToken", c.VeeamSoRecoveryToken, so)
 	check("VCSPPassword", c.VCSPPassword, c.VCSPConnection)
-	check("ConfigPasswordSo", c.ConfigPasswordSo, c.RestoreConfig)
 	if soMfa && c.VeeamSoMfaSecretKey != "" && c.VeeamSoMfaSecretKey == c.VeeamAdminMfaSecretKey {
 		already := false
 		for _, f := range out {

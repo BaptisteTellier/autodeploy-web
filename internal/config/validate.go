@@ -183,11 +183,6 @@ func Validate(c Config) ValidationErrors {
 		add("LicenseFile", "required when LicenseVBRTune=true")
 	}
 
-	// Restore
-	if c.RestoreConfig && c.ConfigPasswordSo == "" {
-		add("ConfigPasswordSo", "required when RestoreConfig=true")
-	}
-
 	return errs
 }
 

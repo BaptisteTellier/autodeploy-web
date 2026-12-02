@@ -336,7 +336,7 @@ func copyFile(src, dst string) error {
 // scrub masks anything that looks like a Veeam password or MFA secret.
 // The key may be followed by a closing quote (JSON: "Key": "value") before
 // the separator; "Password" also matches compound keys such as
-// ConfigPasswordSo.
+// VeeamSoPassword.
 var (
 	rePwd    = regexp.MustCompile(`(?i)(password[a-z]*"?\s*[:=]\s*)("?[^"\s,;]+)`)
 	reMfa    = regexp.MustCompile(`(?i)(mfasecretkey"?\s*[:=]\s*)("?[A-Z2-7]{16,32})`)

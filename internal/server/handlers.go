@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -211,7 +212,8 @@ type savePresetReq struct {
 
 func (s *Server) handleSaveConfig(w http.ResponseWriter, r *http.Request) {
 	ct := r.Header.Get("Content-Type")
-	var req savePresetReq
+	// Decode onto Defaults() so a preset saved from JSON keeps LegacyISOPatch=true.
+	req := savePresetReq{Config: config.Defaults()}
 	if strings.HasPrefix(ct, "application/json") {
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			http.Error(w, "bad JSON: "+err.Error(), http.StatusBadRequest)
@@ -281,7 +283,22 @@ func (s *Server) handleDeleteConfig(w http.ResponseWriter, r *http.Request) {
 
 // --- Admin ------------------------------------------------------------------
 
-const autodeployRawURL = "https://raw.githubusercontent.com/BaptisteTellier/autodeploy/dev/autodeploy.ps1"
+// ps1RefPattern restricts the ref read from .pinned-version, so a corrupted
+// file can never inject anything into the download URL.
+var ps1RefPattern = regexp.MustCompile(`^[A-Za-z0-9._/-]{1,100}$`)
+
+// ps1RawURL returns the GitHub raw URL of autodeploy.ps1 for the git ref the
+// image was built from, read from <autodeployDir>/.pinned-version (written by
+// the Dockerfile). A missing or invalid file (native installs) gives "main".
+func ps1RawURL(autodeployDir string) (url, ref string) {
+	ref = "main"
+	if b, err := os.ReadFile(filepath.Join(autodeployDir, ".pinned-version")); err == nil {
+		if v := strings.TrimSpace(string(b)); ps1RefPattern.MatchString(v) && !strings.Contains(v, "..") {
+			ref = v
+		}
+	}
+	return "https://raw.githubusercontent.com/BaptisteTellier/autodeploy/" + ref + "/autodeploy.ps1", ref
+}
 
 // handleAdmin renders the admin/settings page.
 func (s *Server) handleAdmin(w http.ResponseWriter, r *http.Request) {
@@ -289,6 +306,7 @@ func (s *Server) handleAdmin(w http.ResponseWriter, r *http.Request) {
 	overridePS1 := filepath.Join(s.deps.DataDir, "autodeploy", "autodeploy.ps1")
 
 	bakedVer := extractPS1Version(bakedPS1)
+	_, ps1Ref := ps1RawURL(s.deps.AutodeployDir)
 
 	overrideVer := ""
 	overrideMod := ""
@@ -307,6 +325,7 @@ func (s *Server) handleAdmin(w http.ResponseWriter, r *http.Request) {
 		"OverrideModTime":    overrideMod,
 		"OverrideActive":     overrideActive,
 		"MaxHistory":         settings.MaxHistory,
+		"PS1Ref":             ps1Ref,
 	})
 }
 
@@ -351,7 +370,8 @@ func (s *Server) handleAdminSettings(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleAdminUpdatePS1(w http.ResponseWriter, r *http.Request) {
 	lang := langFromRequest(r)
 	client := &http.Client{Timeout: 30 * time.Second}
-	resp, err := client.Get(autodeployRawURL)
+	rawURL, _ := ps1RawURL(s.deps.AutodeployDir)
+	resp, err := client.Get(rawURL)
 	if err != nil {
 		writeJSONError(w, http.StatusBadGateway, translate(lang, "admin.err_download")+err.Error())
 		return
