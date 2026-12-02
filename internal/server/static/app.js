@@ -10,8 +10,8 @@ window.chipClass = function (state) {
   switch (state) {
     case 'done': case 'ready': case 'success':
       return 'ad-chip-done';
-    case 'running': case 'installing': case 'uploading':
-    case 'wiring': case 'booting': case 'creating':
+    case 'running': case 'installing': case 'configuring': case 'cleaning':
+    case 'uploading': case 'wiring': case 'booting': case 'creating':
       return 'ad-chip-running';
     case 'failed': case 'error':
       return 'ad-chip-failed';

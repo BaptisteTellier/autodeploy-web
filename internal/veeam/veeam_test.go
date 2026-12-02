@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -1371,5 +1372,34 @@ func TestRawReauthOn401(t *testing.T) {
 	// Exactly one re-auth after the initial authenticate.
 	if tokenCalls != tokenBefore+1 {
 		t.Errorf("token endpoint: %d extra calls, want 1", tokenCalls-tokenBefore)
+	}
+}
+
+// TestAuthenticatePasswordChangeRequired: a token-endpoint refusal that says the
+// password must be changed wraps ErrPasswordChangeRequired; an ordinary bad
+// password does not (the seed-deploy readiness check relies on the difference).
+func TestAuthenticatePasswordChangeRequired(t *testing.T) {
+	for _, tc := range []struct {
+		body string
+		want bool
+	}{
+		{`{"message":"The password must be changed before the first login."}`, true},
+		{`{"message":"Temporary password: password change required"}`, true},
+		{`{"message":"Invalid username or password."}`, false},
+		{`{"message":"Account is locked."}`, false},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, tc.body)
+		}))
+		c := New(Config{BaseURL: srv.URL, Username: "veeamadmin", Password: "pw"})
+		err := c.Authenticate(context.Background())
+		srv.Close()
+		if err == nil {
+			t.Fatalf("%s: expected an error", tc.body)
+		}
+		if got := errors.Is(err, ErrPasswordChangeRequired); got != tc.want {
+			t.Errorf("%s: ErrPasswordChangeRequired = %v, want %v (err: %v)", tc.body, got, tc.want, err)
+		}
 	}
 }

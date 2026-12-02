@@ -31,6 +31,9 @@ services:
 
     container_name: autodeploy-web
     restart: unless-stopped
+    # A configuration-disk deployment detaches and deletes its seed from the
+    # hypervisor when it ends, which can take up to 2 minutes at shutdown.
+    stop_grace_period: 3m
 
     ports:
       # Change left side to expose on a different host port, e.g. "9090:8080"

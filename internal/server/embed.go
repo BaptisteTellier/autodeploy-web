@@ -48,7 +48,7 @@ var baseFuncMap = template.FuncMap{
 		switch fmt.Sprintf("%v", state) {
 		case "done", "ready", "success":
 			return "ad-chip-done"
-		case "running", "installing", "uploading", "wiring", "booting", "creating":
+		case "running", "installing", "configuring", "cleaning", "uploading", "wiring", "booting", "creating":
 			return "ad-chip-running"
 		case "failed", "error":
 			return "ad-chip-failed"

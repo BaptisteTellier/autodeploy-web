@@ -68,8 +68,33 @@ type Proxmox struct {
 	client *proxmox.Client
 }
 
-// compile-time assertion that *Proxmox satisfies the interface.
-var _ Hypervisor = (*Proxmox)(nil)
+// compile-time assertions that *Proxmox satisfies the interfaces.
+var (
+	_ Hypervisor  = (*Proxmox)(nil)
+	_ SeedCapable = (*Proxmox)(nil)
+)
+
+// CD drive keys per slot. Slot 0 (the installer) is ide2, as the classic
+// AttachISO has always used. Slot 1 (the cloud-init seed) is proxmoxSeedCDKey.
+//
+// LAB-DEPENDENT (design open question 12): a q35 machine may refuse a fourth
+// IDE device on some Proxmox versions. If the lab shows ide3 does not start,
+// change proxmoxSeedCDKey to "sata1": nothing else needs to change.
+const (
+	proxmoxInstallerCDKey = "ide2"
+	proxmoxSeedCDKey      = "ide3"
+)
+
+// proxmoxCDKey maps a SeedCapable slot to its Proxmox config key.
+func proxmoxCDKey(slot int) (string, error) {
+	switch slot {
+	case SlotInstaller:
+		return proxmoxInstallerCDKey, nil
+	case SlotSeed:
+		return proxmoxSeedCDKey, nil
+	}
+	return "", fmt.Errorf("proxmox: unknown CD slot %d", slot)
+}
 
 // NewProxmox builds a Proxmox client from cfg. It does not perform any network
 // call; the first request happens on the first operation.
@@ -270,6 +295,10 @@ func (p *Proxmox) CreateVM(ctx context.Context, spec VMSpec) (VMRef, error) {
 	}
 
 	net0 := fmt.Sprintf("virtio,bridge=%s", spec.Bridge)
+	if spec.MAC != "" {
+		// Seed deploy: the configuration disk names the adapter by this MAC.
+		net0 = fmt.Sprintf("virtio=%s,bridge=%s", spec.MAC, spec.Bridge)
+	}
 	if spec.VLAN > 0 {
 		net0 += fmt.Sprintf(",tag=%d", spec.VLAN)
 	}
@@ -338,6 +367,48 @@ func (p *Proxmox) AttachISO(ctx context.Context, vm VMRef, isoRef string) error 
 // DetachISO ejects the CD-ROM (keeps the empty drive).
 func (p *Proxmox) DetachISO(ctx context.Context, vm VMRef) error {
 	return p.configVM(ctx, vm, proxmox.VirtualMachineOption{Name: "ide2", Value: "none,media=cdrom"})
+}
+
+// AttachISOToSlot mounts isoRef on the CD drive of slot (0 = installer, 1 =
+// seed). Slot 0 writes the same ide2 key as AttachISO.
+func (p *Proxmox) AttachISOToSlot(ctx context.Context, vm VMRef, slot int, isoRef string) error {
+	key, err := proxmoxCDKey(slot)
+	if err != nil {
+		return err
+	}
+	return p.configVM(ctx, vm, proxmox.VirtualMachineOption{Name: key, Value: isoRef + ",media=cdrom"})
+}
+
+// DetachISOFromSlot empties the CD drive of slot (the empty drive is kept, so
+// detaching twice is harmless).
+func (p *Proxmox) DetachISOFromSlot(ctx context.Context, vm VMRef, slot int) error {
+	key, err := proxmoxCDKey(slot)
+	if err != nil {
+		return err
+	}
+	return p.configVM(ctx, vm, proxmox.VirtualMachineOption{Name: key, Value: "none,media=cdrom"})
+}
+
+// DeleteISO removes an uploaded ISO ("<storage>:iso/<name>") from the ISO
+// storage. LAB-DEPENDENT (open question 4): the API token needs the
+// Datastore.Allocate privilege; without it the caller records delete-failed.
+func (p *Proxmox) DeleteISO(ctx context.Context, isoRef string) error {
+	n, err := p.node(ctx)
+	if err != nil {
+		return err
+	}
+	store, err := n.Storage(ctx, p.cfg.isoStorage())
+	if err != nil {
+		return fmt.Errorf("proxmox: get storage %q: %w", p.cfg.isoStorage(), err)
+	}
+	task, err := store.DeleteContent(ctx, isoRef)
+	if err != nil {
+		return fmt.Errorf("proxmox: delete %q: %w", isoRef, err)
+	}
+	if err := waitTask(ctx, task, 5*time.Minute); err != nil {
+		return fmt.Errorf("proxmox: delete %q: %w", isoRef, err)
+	}
+	return nil
 }
 
 // SetBootFromCD makes the VM boot the CD-ROM first, then the disk.

@@ -70,7 +70,9 @@ func TestWizardSeedPage(t *testing.T) {
 
 func TestWizardLegacyPageUnchanged(t *testing.T) {
 	s, h := newSeedServer(t)
-	for _, url := range []string{"/wizard", "/wizard?method=legacy"} {
+	// The default is the configuration disk since S3 (D9): the customised-ISO
+	// wizard is reached with ?method=legacy.
+	for _, url := range []string{"/wizard?method=legacy"} {
 		for _, lang := range []string{"en", "fr"} {
 			p := getPage(t, s, h, url, lang)
 			if !strings.Contains(p, `name="install_method" value="legacy"`) {
@@ -100,13 +102,17 @@ func TestWizardLegacyPageUnchanged(t *testing.T) {
 }
 
 func TestWizardMethodFollowsDefault(t *testing.T) {
-	if config.DefaultMethod != config.MethodLegacy {
-		t.Skip("default method changed: update this test")
+	if config.DefaultMethod != config.MethodSeed {
+		t.Fatal("D9: stage S3 flips the default to the configuration disk")
 	}
 	s, h := newSeedServer(t)
 	p := getPage(t, s, h, "/wizard?method=nonsense", "en")
-	if !strings.Contains(p, `name="install_method" value="legacy"`) {
-		t.Error("unknown method must fall back to the default")
+	if !strings.Contains(p, `name="install_method" value="seed"`) {
+		t.Error("unknown method must fall back to the default (seed)")
+	}
+	// ?method=legacy still selects the customised ISO.
+	if l := getPage(t, s, h, "/wizard?method=legacy", "en"); !strings.Contains(l, `name="install_method" value="legacy"`) {
+		t.Error("?method=legacy must override the default")
 	}
 }
 
@@ -160,7 +166,7 @@ func TestSeedFormShowsUsersEditorAndDomain(t *testing.T) {
 			t.Errorf("%s: seed form lacks the users editor", lang)
 		}
 	}
-	legacy := getPage(t, s, h, "/new", "en")
+	legacy := getPage(t, s, h, "/new?method=legacy", "en")
 	for _, bad := range []string{"Users", "DomainAddress", "VeeamAdminIsTempPassword", "domain_cred"} {
 		if hasName(legacy, bad) {
 			t.Errorf("legacy form shows %s", bad)

@@ -256,7 +256,7 @@ func TestStoreLoadDetectsMethod(t *testing.T) {
 }
 
 func TestMethodDefault(t *testing.T) {
-	if Defaults().Method() != MethodLegacy || SeedDefaults().Method() != MethodSeed || DefaultMethod != MethodLegacy {
+	if Defaults().Method() != MethodLegacy || SeedDefaults().Method() != MethodSeed || DefaultMethod != MethodSeed {
 		t.Fatal("method wiring wrong")
 	}
 }

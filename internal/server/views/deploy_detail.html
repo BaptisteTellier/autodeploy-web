@@ -78,6 +78,8 @@
           <h3 style="font-family:var(--font-display);font-size:17px;font-weight:600;color:var(--ink);">{{t "deploy.remove_title"}}</h3>
           <p style="font-size:13px;color:var(--body);line-height:1.5;">{{t "deploy.remove_warning"}}</p>
           <p style="font-size:12px;color:var(--faint);font-family:var(--font-mono);">{{len .Deployment.Nodes}} VM(s) · {{.Deployment.Kind}}</p>
+          {{if .Deployment.Seed}}<p style="font-size:12px;color:var(--body);line-height:1.5;">{{t "deploy.seed_remove_wait_note"}}</p>{{end}}
+          {{if and .Deployment.Seed (not .Deployment.HasHV)}}<p style="font-size:12px;color:#8C2A1F;line-height:1.5;">{{t "deploy.seed_remove_manual"}}</p>{{end}}
           <label class="ad-checkrow" style="align-items:flex-start;">
             <input type="checkbox" x-model="confirmed" class="ad-check" style="margin-top:2px;">
             <span style="font-size:13px;color:var(--body);">{{t "deploy.remove_confirm"}}</span>
@@ -96,6 +98,23 @@
   {{if .Deployment.Error}}
   <div class="ad-warn"><span class="mi">warning</span>{{.Deployment.Error}}</div>
   {{end}}
+
+  <!-- A configuration disk (clear-text secrets) may still be on the hypervisor storage -->
+  {{with .Deployment.SeedLeft}}{{if not (or (eq (printf "%s" $.Deployment.State) "running") (eq (printf "%s" $.Deployment.State) "pending"))}}
+  <div id="seed-left" class="ad-warn" style="align-items:flex-start;flex-wrap:wrap;gap:12px;">
+    <span class="mi">warning</span>
+    <div style="flex:1;min-width:260px;">
+      <div style="font-weight:700;">{{t "deploy.seed_left_title"}}</div>
+      <div style="margin-top:3px;">{{t "deploy.seed_left_body"}}</div>
+      <ul style="margin:6px 0 0 16px;list-style:disc;">
+        {{range .}}<li style="font-family:var(--font-mono);font-size:12px;">{{.Hostname}}: {{.SeedRef}} ({{.SeedState}})</li>{{end}}
+      </ul>
+    </div>
+    <form method="POST" action="/deploy/{{$.Deployment.ID}}/seed-cleared">
+      <button type="submit" class="ad-btn ad-btn-secondary"><span class="mi">task_alt</span>{{t "deploy.seed_left_cleared"}}</button>
+    </form>
+  </div>
+  {{end}}{{end}}
 
   <!-- Node statuses -->
   <div class="ad-card">

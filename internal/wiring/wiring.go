@@ -687,6 +687,14 @@ var nodeUpPorts = []int{6160, 443, 22}
 // waitReady polls the VSA OAuth endpoint until authentication succeeds.
 // It relies entirely on ctx for its deadline (set by the caller's WireTimeout).
 func (w *Wirer) waitReady(ctx context.Context, client *veeam.Client, log func(string)) error {
+	return WaitReady(ctx, client, log)
+}
+
+// WaitReady polls the VSA OAuth endpoint until authentication succeeds. It is
+// package-level so the seed-deploy readiness hook can reuse it (a successful
+// login proves the appliance finished installing and applied its user-data).
+// It relies entirely on ctx for its deadline.
+func WaitReady(ctx context.Context, client *veeam.Client, log func(string)) error {
 	for {
 		if err := client.Authenticate(ctx); err == nil {
 			return nil

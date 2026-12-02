@@ -57,12 +57,14 @@
   const OUTPUTS = {{.OutputsJSON}};
   const OUTPUTS_BY_ID = Object.fromEntries(OUTPUTS.map(o => [o.job_id, o]));
   const DEPLOY_PREFILL = {{.PrefillJSON}};
+  const DEPLOY_SEED_PROVIDERS = {{.SeedProviders}};
 </script>
 
 <form id="deploy-form" method="POST" action="/deploy"
       x-init="
         $watch('wire', function(v){ if(v) powerOn=true; });
         $watch('ks',   function(v){ if(v) powerOn=true; });
+        $watch('anySeed', function(v){ if(v) ks=false; });
         if (DEPLOY_PREFILL) {
           const p = DEPLOY_PREFILL;
           if (p.kind && DEPLOY_CATALOG[p.kind]) kind = p.kind;
@@ -71,6 +73,8 @@
           wire = !!p.wire;
           if (p.power_on) powerOn = true;
           if (p.text && p.text.ks_base_url) ksbase = p.text.ks_base_url;
+          if (p.text && p.text.vsa_base_iso) vsaISO = p.text.vsa_base_iso;
+          if (p.text && p.text.via_base_iso) viaISO = p.text.via_base_iso;
           if (Array.isArray(p.node_outputs)) {
             const b = (DEPLOY_CATALOG[kind]||[]).length;
             for (let i=b; i<p.node_outputs.length; i++){
@@ -115,7 +119,7 @@
           if(k && DEPLOY_CATALOG[k]) kind=k;
         }
       "
-      x-data="{ kind:'', sel:{}, ks:false, wire:false, wireAdv:false, wireNodeExp:false, wireS3:false, wireS3Compat:false, wireS3Overwrite:false, s3MountNode:'', ksbase:'{{.KSBaseURL}}', adv:{}, bootcmd:{}, edited:{}, provider:'proxmox', powerOn:false, licenseFile:'', bootWait:10,
+      x-data="{ kind:'', sel:{}, ks:false, wire:false, wireAdv:false, wireNodeExp:false, wireS3:false, wireS3Compat:false, wireS3Overwrite:false, s3MountNode:'', ksbase:'{{.KSBaseURL}}', adv:{}, bootcmd:{}, edited:{}, provider:'proxmox', powerOn:false, licenseFile:'', bootWait:10, vsaISO:'', viaISO:'',
                 targetDeployID:'', targetInsecure:true,
                 testConn:{busy:false,state:'',msg:''},
                 res:{pve_node:'',pve_storage:'',pve_iso_storage:'',vm_bridge:'',vs_datacenter:'',vs_cluster:'',vs_resource_pool:'',vs_datastore:'',vs_iso_datastore:'',vs_network:'',vs_folder:'',hv_switch:'',hv_vm_path:'',ws_install_dir:'',ws_vnet:''},
@@ -146,6 +150,17 @@
                 },
                 gLabels:{vsa:'{{t "deploy.group_vsa"}}',proxy:'{{t "deploy.group_proxy"}}',hr:'{{t "deploy.group_hr"}}'},
                 get ksCapable(){ return ['proxmox','vsphere','hyperv','workstation'].includes(this.provider); },
+                /* Configuration disks (seed): offered only on providers whose driver can attach two CDs. */
+                get seedCapable(){ return DEPLOY_SEED_PROVIDERS.includes(this.provider); },
+                get pickedCount(){ return this.roles.filter((r,i)=> this.summ(i)).length; },
+                get seedCount(){ return this.roles.filter((r,i)=> this.summ(i) && this.summ(i).seed).length; },
+                get anySeed(){ return this.seedCount > 0; },
+                get seedMixed(){ return this.anySeed && this.seedCount < this.pickedCount; },
+                get seedUnsupported(){ return this.anySeed && !this.seedCapable; },
+                get showBaseISO(){ return (this.ks && this.ksCapable) || this.anySeed; },
+                /* D12: the build is only readable from the ISO file name. First a.b.c.d in the name vs 13.2.0.193; no match = no warning. */
+                oldBuild(name){ const m=(name||'').match(/\d+\.\d+\.\d+\.\d+/); if(!m) return false; const a=m[0].split('.').map(Number), b=[13,2,0,193]; for(let i=0;i<4;i++){ if(a[i]!==b[i]) return a[i]<b[i]; } return false; },
+                get seedOldISO(){ return this.anySeed && ((this.hasVSA && this.oldBuild(this.vsaISO)) || (this.hasVIA && this.oldBuild(this.viaISO))); },
                 get s3MountCandidates(){ return this.displayOrder.map((idx,pos)=>({idx,pos})).filter(o => (this.roles[o.idx]||'').includes('Proxy') && this.summ(o.idx) && this.summ(o.idx).hostname).map(o => ({ idx:o.idx, value:this.summ(o.idx).hostname, label:(o.pos+1)+'. '+this.roles[o.idx]+' — '+this.summ(o.idx).hostname })); },
                 extra: [],
                 baseLen(){ return (DEPLOY_CATALOG[this.kind] || []).length; },
@@ -184,7 +199,7 @@
                 get hasVSA(){ return this.roles.some(r => r.startsWith('VSA')); },
                 get hasVIA(){ return this.roles.some(r => r.startsWith('VIA')); },
                 get isHA(){ return this.kind.startsWith('vsa-ha'); },
-                get effectivePowerOn(){ return this.powerOn || this.wire || this.ks; },
+                get effectivePowerOn(){ return this.powerOn || this.wire || this.ks || this.anySeed; },
                 summ(i){ return OUTPUTS_BY_ID[this.sel[i]] || null; },
                 diskCountFor(i){ const o=this.summ(i); return o&&o.single_disk?1:2; },
                 diskMin(i){ return (this.roles[i]||'').startsWith('VSA')?256:128; },
@@ -302,7 +317,7 @@
 
                   <select :name="'node_'+idx+'_output'" x-model="sel[idx]" required @change="refreshBoot(idx)" class="ad-select mono" style="margin-bottom:11px;">
                     <option value="">{{t "deploy.select_output"}}</option>
-                    {{range .Outputs}}<option value="{{.JobID}}">{{.Name}}</option>{{end}}
+                    {{range .Outputs}}<option value="{{.JobID}}" data-seed="{{if .Seed}}1{{end}}" :disabled="$el.dataset.seed === '1' && !seedCapable">{{.Name}}{{if .Seed}} · {{t "deploy.seed_tag"}}{{end}}</option>{{end}}
                   </select>
 
                   <!-- Summary of the chosen output -->
@@ -327,6 +342,8 @@
                     </div>
                     <p x-show="roles[idx].indexOf('VSA')===0 ? summ(idx)?.appliance!=='VSA' : summ(idx)?.appliance==='VSA'"
                        style="color:#8A5A00;font-size:12px;margin-bottom:8px;">{{t "deploy.role_mismatch"}}</p>
+                    <p x-show="summ(idx)?.seed" x-cloak
+                       style="color:var(--muted);font-size:12px;margin-bottom:8px;">{{t "deploy.seed_note"}}</p>
                     <p x-show="ks && summ(idx)?.license_baked" x-cloak
                        style="color:#8A5A00;font-size:12px;margin-bottom:8px;">{{t "deploy.license_baked_warn"}}</p>
                     <p x-show="ks && summ(idx) && (summ(idx).grub_timeout||0) <= bootWait" x-cloak
@@ -1079,26 +1096,32 @@
           <!-- Remote kickstart (boot the ORIGINAL ISO + inject inst.ks= via GRUB) -->
           <template x-if="!roles.length || ksCapable">
             <label style="display:flex;align-items:flex-start;gap:10px;cursor:pointer;padding:12px 14px;border:1px solid var(--bd2);border-radius:8px;">
-              <input type="checkbox" name="remote_ks" x-model="ks" class="ad-check" style="margin-top:2px;">
+              <input type="checkbox" name="remote_ks" x-model="ks" :disabled="anySeed" class="ad-check" style="margin-top:2px;">
               <span>
                 <span style="font-size:13.5px;font-weight:600;color:var(--ink);">{{t "deploy.kickstart"}}</span>
                 <span style="display:block;font-size:11.5px;color:var(--faint);margin-top:1px;">{{t "deploy.kickstart_hint"}}</span>
               </span>
             </label>
           </template>
-          <div x-show="ks && ksCapable" x-cloak class="grid grid-cols-1 sm:grid-cols-2 gap-3" style="padding-left:6px;">
+          <p x-show="seedMixed" x-cloak style="background:#FCEEEC;border:1px solid #F3D6D1;color:#8C2A1F;font-size:12px;border-radius:8px;padding:10px 14px;">{{t "deploy.warn_seed_mixed"}}</p>
+          <p x-show="seedUnsupported" x-cloak style="background:#FCEEEC;border:1px solid #F3D6D1;color:#8C2A1F;font-size:12px;border-radius:8px;padding:10px 14px;">{{t "deploy.warn_seed_unsupported"}}</p>
+          <div x-show="showBaseISO" x-cloak class="grid grid-cols-1 sm:grid-cols-2 gap-3" style="padding-left:6px;">
             <label x-show="hasVSA" class="block"><span class="ad-flabel">{{t "deploy.base_iso_vsa"}}</span>
-              <select name="vsa_base_iso" class="ad-select mono">
+              <select name="vsa_base_iso" x-model="vsaISO" class="ad-select mono">
                 <option value="">{{t "form.select_iso"}}</option>
                 {{range .WorkspaceISOs}}<option value="{{.}}">{{.}}</option>{{end}}
               </select>
             </label>
             <label x-show="hasVIA" class="block"><span class="ad-flabel">{{t "deploy.base_iso_via"}}</span>
-              <select name="via_base_iso" class="ad-select mono">
+              <select name="via_base_iso" x-model="viaISO" class="ad-select mono">
                 <option value="">{{t "form.select_iso"}}</option>
                 {{range .WorkspaceISOs}}<option value="{{.}}">{{.}}</option>{{end}}
               </select>
             </label>
+            <p x-show="anySeed" x-cloak class="sm:col-span-2" style="font-size:11px;color:var(--faint);margin:0;">{{t "deploy.seed_base_iso_hint"}}</p>
+            <p x-show="seedOldISO" x-cloak class="sm:col-span-2" style="color:#8A5A00;font-size:12px;margin:0;">{{t "deploy.warn_seed_old_iso"}}</p>
+          </div>
+          <div x-show="ks && ksCapable && !anySeed" x-cloak class="grid grid-cols-1 sm:grid-cols-2 gap-3" style="padding-left:6px;">
             <label class="block"><span class="ad-flabel">{{t "deploy.ks_base_url"}}</span>
               <input name="ks_base_url" x-model="ksbase" class="ad-input mono">
               <span style="font-size:11px;color:var(--faint);">{{t "deploy.ks_base_url_hint"}}</span>
@@ -1276,16 +1299,17 @@
           <label class="ad-checkrow" style="padding-top:4px;">
             <input type="checkbox" name="power_on"
                    :checked="effectivePowerOn"
-                   :disabled="wire || ks"
+                   :disabled="wire || ks || anySeed"
                    @change="powerOn = $event.target.checked"
                    class="ad-check">
             {{t "deploy.power_on"}}
           </label>
           <!-- Hidden input ensures power_on is submitted when the visible checkbox is disabled (wire/ks) -->
-          <template x-if="wire || ks">
+          <template x-if="wire || ks || anySeed">
             <input type="hidden" name="power_on" value="on">
           </template>
-          <p x-show="wire || ks" x-cloak style="font-size:11.5px;color:var(--vg-deep);">{{t "deploy.power_on_required"}}</p>
+          <p x-show="(wire || ks) && !anySeed" x-cloak style="font-size:11.5px;color:var(--vg-deep);">{{t "deploy.power_on_required"}}</p>
+          <p x-show="anySeed" x-cloak style="font-size:11.5px;color:var(--vg-deep);">{{t "deploy.power_on_seed"}}</p>
           <!-- Off by default: a new deploy refuses static IPs that already answer. -->
           <label class="ad-checkrow">
             <input type="checkbox" name="skip_ip_check" class="ad-check"
@@ -1349,7 +1373,7 @@
             </div>
           </template>
           <div style="display:flex;justify-content:space-between;padding:9px 0 3px;font-size:12.5px;"><span style="color:var(--muted);">{{t "deploy.plan_provider"}}</span><span style="font-weight:600;" x-text="document.querySelector('[name=provider] option:checked')?.textContent || provider"></span></div>
-          <div style="display:flex;justify-content:space-between;padding:5px 0;font-size:12.5px;"><span style="color:var(--muted);">{{t "deploy.plan_boot_mode"}}</span><span style="font-weight:600;" x-text="ks ? {{tjs "deploy.boot_mode_ks"}} : {{tjs "deploy.boot_mode_iso"}}"></span></div>
+          <div style="display:flex;justify-content:space-between;padding:5px 0;font-size:12.5px;"><span style="color:var(--muted);">{{t "deploy.plan_boot_mode"}}</span><span style="font-weight:600;" x-text="anySeed ? {{tjs "deploy.boot_mode_seed"}} : (ks ? {{tjs "deploy.boot_mode_ks"}} : {{tjs "deploy.boot_mode_iso"}})"></span></div>
           <div style="display:flex;justify-content:space-between;padding:5px 0;font-size:12.5px;"><span style="color:var(--muted);">{{t "deploy.plan_rest_wiring"}}</span><span style="font-weight:600;" :style="wire ? 'color:var(--vg-deep);' : 'color:var(--muted);'" x-text="wire ? {{tjs "deploy.on"}} : {{tjs "deploy.off"}}"></span></div>
         </div>
         <!-- Pre-flight footer: green when OK, amber when duplicate IPs detected -->
@@ -1364,7 +1388,7 @@
         </div>
       </div>
 
-      <button type="submit" :disabled="ipConflict.length > 0"
+      <button type="submit" :disabled="ipConflict.length > 0 || seedMixed || seedUnsupported"
               class="ad-btn ad-btn-primary ad-btn-lg ad-btn-hero ad-btn-block">
         <span class="mi" style="font-size:21px;">rocket_launch</span>{{t "deploy.launch"}}
       </button>

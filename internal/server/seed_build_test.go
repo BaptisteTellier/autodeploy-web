@@ -304,9 +304,12 @@ func TestSeedBuildRefusedWhenScriptCheckFails(t *testing.T) {
 
 func TestNewFormMethodCard(t *testing.T) {
 	s, h := newSeedServer(t)
-	legacy := getPage(t, s, h, "/new", "")
+	if def := getPage(t, s, h, "/new", ""); !strings.Contains(def, `name="install_method" value="seed"`) || strings.Contains(def, `name="SourceISO"`) {
+		t.Error("D9: the default form is the configuration-disk form since S3")
+	}
+	legacy := getPage(t, s, h, "/new?method=legacy", "")
 	if !strings.Contains(legacy, `name="install_method" value="legacy"`) || !strings.Contains(legacy, `name="SourceISO"`) {
-		t.Error("default form must be the legacy form")
+		t.Error("?method=legacy must give the legacy form")
 	}
 	if strings.Contains(legacy, `name="InstallMode"`) || strings.Contains(legacy, `name="static_adapter"`) {
 		t.Error("seed fields leaked into the legacy form")
@@ -342,13 +345,13 @@ func TestNewFormMethodCard(t *testing.T) {
 	}
 }
 
-func TestSeedOutputListedButNotDeployable(t *testing.T) {
+func TestSeedOutputListedAndDeployable(t *testing.T) {
 	s, h := newSeedServer(t)
 	dir := filepath.Join(s.deps.DataDir, "output", "job-seed-1")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	cfgJSON := `{"LegacyISOPatch": false, "ApplianceType": "VSA", "Hostname": "vsa-seed01", "UseDHCP": true,
+	cfgJSON := `{"LegacyISOPatch": false, "ApplianceType": "VSA", "Hostname": "vsa-seed01", "UseDHCP": true, "InstallMode": "none",
 		"SeedISO": "vsa-seed01_seed.iso", "VeeamAdminPassword": "Adm1n!Passw0rd#xyz"}`
 	for name, body := range map[string]string{jobConfigName: cfgJSON, "vsa-seed01_seed.iso": "iso"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
@@ -370,9 +373,37 @@ func TestSeedOutputListedButNotDeployable(t *testing.T) {
 		t.Fatalf("listOutputs: %+v", outs)
 	}
 
-	_, _, err := s.resolveOutputNode("job-seed-1", "VSA", nil, ksParams{}, "")
-	if err == nil || !strings.Contains(err.Error(), "configuration disk") {
-		t.Fatalf("resolveOutputNode must refuse a seed output, got %v", err)
+	// S3: a seed output resolves to a seed node. D7: only the install mode deploys.
+	if _, _, err := s.resolveOutputNode("job-seed-1", "VSA", nil, ksParams{vsaISO: "VeeamSoftwareAppliance_13.2.0.193.iso"}, ""); err == nil || !strings.Contains(err.Error(), "install mode") {
+		t.Fatalf("a seed output without InstallMode=install must be refused, got %v", err)
+	}
+	instDir := filepath.Join(s.deps.DataDir, "output", "job-seed-2")
+	if err := os.MkdirAll(instDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	instCfg := `{"LegacyISOPatch": false, "ApplianceType": "VSA", "Hostname": "vsa-seed02", "UseDHCP": false,
+		"StaticIP": "10.1.1.5", "Subnet": "255.255.255.0", "Gateway": "10.1.1.1", "MacAddress": "02:aa:bb:cc:dd:01",
+		"InstallMode": "install", "SeedISO": "vsa-seed02_seed.iso", "VeeamAdminPassword": "Adm1n!Passw0rd#xyz"}`
+	for name, body := range map[string]string{jobConfigName: instCfg, "vsa-seed02_seed.iso": "iso"} {
+		if err := os.WriteFile(filepath.Join(instDir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Base ISO is required even without remote kickstart (ks.enabled is false here).
+	if _, _, err := s.resolveOutputNode("job-seed-2", "VSA", nil, ksParams{}, ""); err == nil || !strings.Contains(err.Error(), "base ISO") {
+		t.Fatalf("no base ISO selected: %v", err)
+	}
+	n, c, err := s.resolveOutputNode("job-seed-2", "VSA", nil, ksParams{vsaISO: "../evil/VeeamSoftwareAppliance_13.2.0.193.iso"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !n.Seed || n.OutputID != "job-seed-2" || n.MAC != "02:aa:bb:cc:dd:01" || n.IfName != "" || n.IP != "10.1.1.5" || n.DHCP ||
+		n.SeedPath != filepath.Join(instDir, "vsa-seed02_seed.iso") || n.ISOPath != "" || n.KSUrl != "" ||
+		n.BaseISOPath != filepath.Join(s.deps.DataDir, "iso", "VeeamSoftwareAppliance_13.2.0.193.iso") {
+		t.Fatalf("seed node = %+v", n)
+	}
+	if c.VeeamAdminPassword == "" {
+		t.Error("the readiness hook needs the admin password from the returned config")
 	}
 
 	list := getPage(t, s, h, "/media/output", "en")

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
@@ -25,14 +26,42 @@ type mockHV struct {
 	libISOs   map[string]bool   // ISO names already present in the library
 	ips       map[string]string // VM id -> guest IP reported by GetVMIP
 	typed     [][]string        // keys passed to SendKeys, in order
+
+	// Seed deploy (SeedCapable).
+	specs         []hypervisor.VMSpec // VMSpec of every CreateVM, in order
+	deleteErr     error               // DeleteISO fails with it (nil = succeeds)
+	uploadErrSeed bool                // UploadISO fails for seed copies (adw-*-seed.iso)
+	seedInLib     bool                // FindISO reports adw-* names as present
+	onUpload      func(path string)   // called at the start of UploadISO
+}
+
+var _ hypervisor.SeedCapable = (*mockHV)(nil)
+
+func (h *mockHV) AttachISOToSlot(_ context.Context, vm hypervisor.VMRef, slot int, ref string) error {
+	h.log(fmt.Sprintf("attach%d:%s:%s", slot, vm.ID, ref))
+	return nil
+}
+func (h *mockHV) DetachISOFromSlot(_ context.Context, vm hypervisor.VMRef, slot int) error {
+	h.log(fmt.Sprintf("detach%d:%s", slot, vm.ID))
+	return nil
+}
+func (h *mockHV) DeleteISO(_ context.Context, ref string) error {
+	h.log("delete:" + ref)
+	return h.deleteErr
 }
 
 func (h *mockHV) log(s string) { h.mu.Lock(); h.calls = append(h.calls, s); h.mu.Unlock() }
 
 func (h *mockHV) UploadISO(_ context.Context, p string, progress hypervisor.ProgressFunc) (string, error) {
 	h.log("upload:" + p)
+	if h.onUpload != nil {
+		h.onUpload(p)
+	}
 	if h.uploadErr != "" && p == h.uploadErr {
 		return "", fmt.Errorf("synthetic upload failure")
+	}
+	if h.uploadErrSeed && strings.HasPrefix(filepath.Base(p), "adw-") {
+		return "", fmt.Errorf("synthetic seed upload failure")
 	}
 	if progress != nil {
 		progress(50, 100) // exercise the progress path
@@ -42,7 +71,7 @@ func (h *mockHV) UploadISO(_ context.Context, p string, progress hypervisor.Prog
 }
 func (h *mockHV) FindISO(_ context.Context, name string) (string, error) {
 	h.log("findiso:" + name)
-	if h.libISOs[name] {
+	if h.libISOs[name] || (h.seedInLib && strings.HasPrefix(name, "adw-")) {
 		return "local:iso/" + name, nil
 	}
 	return "", nil
@@ -60,6 +89,9 @@ func (h *mockHV) CreateVM(_ context.Context, spec hypervisor.VMSpec) (hypervisor
 	id := fmt.Sprintf("%d", 100+h.nextID)
 	h.mu.Unlock()
 	h.log(fmt.Sprintf("create:%s:disks=%v", spec.Name, spec.Disks))
+	h.mu.Lock()
+	h.specs = append(h.specs, spec)
+	h.mu.Unlock()
 	return hypervisor.VMRef{ID: id, Node: "test"}, nil
 }
 func (h *mockHV) AttachISO(_ context.Context, vm hypervisor.VMRef, ref string) error {

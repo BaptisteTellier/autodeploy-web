@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -28,6 +29,10 @@ import (
 	"github.com/BaptisteTellier/autodeploy-web/internal/logbus"
 	"github.com/google/uuid"
 )
+
+// ErrSeedLeft is returned by Delete while a configuration disk may still be on
+// the hypervisor storage (it holds clear-text secrets).
+var ErrSeedLeft = errors.New("Seed still on hypervisor storage: clear it first")
 
 // ErrRemoved is returned for operations that need live VMs (wiring retry,
 // console, target lookup) on a deployment whose VMs were removed.
@@ -74,6 +79,22 @@ type NodeDeploy struct {
 	BaseISOPath string // local path of the ORIGINAL Veeam ISO (uploaded only if absent from the library)
 	BootCommand string // optional override of the GRUB boot command (one line per row); "" = role default
 
+	// Cloud-init seed (Seed set => seed mode for this node). The installer is the
+	// ORIGINAL Veeam ISO (BaseISOPath, as in kickstart mode) and SeedPath is the
+	// configuration disk built beforehand (output/<job>/<Hostname>_seed.iso).
+	Seed     bool
+	SeedPath string // absolute path of the seed ISO in the output folder
+	// MAC is written to the VM's first network card (static seed with a
+	// generated or typed MAC). Empty for an interface-name or DHCP seed.
+	MAC string
+	// IfName is the adapter name written in the seed (interface-name seed). It
+	// is only used in messages; the VM's MAC is then picked by the hypervisor.
+	IfName string
+	// OutputID is the id of the output folder the seed comes from. A static seed
+	// fixes the appliance identity, so one output may be live in one deployment
+	// only (design D16).
+	OutputID string
+
 	// Ref is populated by the orchestrator after VM creation. Used by the
 	// DHCP IP-resolution step to query the hypervisor guest agent.
 	Ref hypervisor.VMRef
@@ -81,6 +102,42 @@ type NodeDeploy struct {
 
 // kickstart reports whether this node deploys via remote kickstart.
 func (n NodeDeploy) kickstart() bool { return n.KSUrl != "" }
+
+// seed reports whether this node deploys from a cloud-init configuration disk.
+func (n NodeDeploy) seed() bool { return n.Seed }
+
+// SeedState values of NodeStatus.SeedState.
+const (
+	SeedPending      = "pending"       // from before the upload until the seed is deleted
+	SeedDeleted      = "deleted"       // gone from the hypervisor storage
+	SeedDeleteFailed = "delete-failed" // the app could not delete it: the user must
+)
+
+// ErrSettle is returned by a Spec.Ready hook for a node it cannot probe (VIA
+// nodes, or a VSA whose admin password is temporary): the orchestrator then
+// applies the fixed settle delay after "installed".
+var ErrSettle = errors.New("deploy: no readiness probe for this node, settle instead")
+
+// SeedInUseError is returned by Start and Retry while another deployment of the
+// same seed output is not removed (design D16).
+type SeedInUseError struct{ DeploymentID string }
+
+func (e *SeedInUseError) Error() string {
+	return fmt.Sprintf("Remove deployment %s first", short8(e.DeploymentID))
+}
+
+func short8(id string) string {
+	if len(id) > 8 {
+		return id[:8]
+	}
+	return id
+}
+
+// ReadyFunc reports whether the seed node n, reachable at ip, has applied its
+// configuration. It is built by the server (it holds the Veeam client and the
+// admin password), so this package stays free of the Veeam REST client. It may
+// return ErrSettle.
+type ReadyFunc func(ctx context.Context, n NodeDeploy, ip string, log func(string)) error
 
 // Wirer registers the booted appliances into the VSA after deployment (the
 // Veeam-REST "wiring" step). Implemented by internal/wiring; nil = skip wiring.
@@ -97,6 +154,17 @@ type NodeStatus struct {
 	Progress int    `json:"progress"` // 0–100: ISO upload percent (only meaningful during "uploading")
 	IP       string `json:"ip,omitempty"`
 	Error    string `json:"error,omitempty"`
+
+	// Seed deploy. None of these is secret. SeedRef is the seed's reference on
+	// the hypervisor storage (the bare file name until the upload returns).
+	OutputID  string `json:"output_id,omitempty"` // seed output the node comes from (D16)
+	SeedRef   string `json:"seed_ref,omitempty"`
+	SeedState string `json:"seed_state,omitempty"` // pending | deleted | delete-failed
+}
+
+// seedLeft reports whether the seed may still be on the hypervisor storage.
+func (ns NodeStatus) seedLeft() bool {
+	return ns.SeedState == SeedPending || ns.SeedState == SeedDeleteFailed
 }
 
 // progressPrefix marks a log line as a structured upload-progress event rather
@@ -192,6 +260,11 @@ type Spec struct {
 	// SkipIPCheck disables the static-IP "in use" pre-flight (intentional
 	// IP reuse). The pre-flight never runs on retries.
 	SkipIPCheck bool
+
+	// Ready is the "configured" probe of seed nodes, built by the server. It runs
+	// whether or not wiring is on. nil (or ErrSettle) = "installed" plus the
+	// fixed settle delay.
+	Ready ReadyFunc
 }
 
 // DefaultWireTimeout caps the wiring step so it never waits forever.
@@ -233,6 +306,12 @@ type View struct {
 	HasWirer    bool         `json:"has_wirer"`              // true when the deployment had wiring configured
 	Form        FormSnapshot `json:"form"`                   // non-secret form snapshot for "Copy to deploy"
 	RetriedFrom string       `json:"retried_from,omitempty"` // source deployment id when this is a retry
+
+	// Seed is true for a configuration-disk deployment; HasHV is false for a
+	// deployment reloaded after a restart (its hypervisor client is gone). Both
+	// are computed, not persisted.
+	Seed  bool `json:"-"`
+	HasHV bool `json:"-"`
 }
 
 // View returns a snapshot safe to hand to HTTP handlers / templates.
@@ -252,7 +331,43 @@ func (d *Deployment) View() View {
 		HasWirer:    d.spec.Wirer != nil,
 		Form:        d.form,
 		RetriedFrom: d.retriedFrom,
+		Seed:        hasSeedStatus(nodes),
+		HasHV:       d.hv != nil,
 	}
+}
+
+// SeedLeft returns the nodes whose configuration disk may still be on the
+// hypervisor storage (pending or delete-failed). The deployment page shows them
+// in a banner once the run is over.
+func (v View) SeedLeft() []NodeStatus {
+	var out []NodeStatus
+	for _, n := range v.Nodes {
+		if n.seedLeft() {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// hasSeedStatus reports whether any node of a deployment came from a seed output.
+func hasSeedStatus(nodes []NodeStatus) bool {
+	for _, n := range nodes {
+		if n.OutputID != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// anySeedLeft reports whether a seed of the deployment may still be on the
+// hypervisor storage. MUST be called with d.mu held.
+func (d *Deployment) anySeedLeft() bool {
+	for _, n := range d.Nodes {
+		if n.seedLeft() {
+			return true
+		}
+	}
+	return false
 }
 
 // Done is closed when the deployment finishes (done/failed/canceled).
@@ -351,7 +466,31 @@ type Manager struct {
 	stopCh        chan struct{}
 	store         *Store // nil when persistence is disabled
 	keepCompleted int    // 0 = unlimited; set via SetKeepCompleted
+
+	persistMu sync.Mutex // serialises store writes (seed nodes persist mid-run, concurrently)
+	workDir   string     // base of the per-deployment seed copies (SetWorkDir)
+
+	// Seed-deploy timings. Tests shorten them to milliseconds.
+	seedPoll       time.Duration // GetVMIP / port probe cadence while waiting for a seed node
+	mismatchWindow time.Duration // the same other address reported this long = ip-mismatch
+	cleanupTimeout time.Duration // own context of the seed clean-up
+	seedSettle     time.Duration // settle delay when a node has no readiness probe
 }
+
+// Default seed-deploy timings.
+const (
+	defaultSeedPoll       = 15 * time.Second
+	defaultMismatchWindow = 3 * time.Minute
+	defaultCleanupTimeout = 2 * time.Minute
+	// DefaultSeedSettle is the wait after "installed" for a node that has no
+	// readiness probe (VIA, or a VSA with a temporary admin password). LAB-
+	// DEPENDENT (open question 1): it is also the fallback if a REST login does
+	// not prove the configuration was applied.
+	DefaultSeedSettle = 5 * time.Minute
+	// removeSeedWait is how long Remove waits for a seed deployment's run to
+	// unwind (and run its clean-up) before it destroys the VMs.
+	removeSeedWait = 3 * time.Minute
+)
 
 // NewManager returns a deployment manager. store may be nil (disables persistence).
 func NewManager(store *Store) *Manager {
@@ -360,11 +499,28 @@ func NewManager(store *Store) *Manager {
 		deployments: make(map[string]*Deployment),
 		stopCh:      make(chan struct{}),
 		store:       store,
+
+		seedPoll:       defaultSeedPoll,
+		mismatchWindow: defaultMismatchWindow,
+		cleanupTimeout: defaultCleanupTimeout,
+		seedSettle:     DefaultSeedSettle,
 	}
 	if m.store != nil {
 		m.loadFromStore()
 	}
 	return m
+}
+
+// SetWorkDir sets the directory under which seed deployments keep their
+// temporary copy of the seed ISO (<dir>/deploy-<id>/). Empty = the OS temp dir.
+func (m *Manager) SetWorkDir(dir string) { m.workDir = dir }
+
+func (m *Manager) deployWorkDir(id string) string {
+	base := m.workDir
+	if base == "" {
+		base = os.TempDir()
+	}
+	return filepath.Join(base, "deploy-"+id)
 }
 
 // SetKeepCompleted sets the cap on finished deployments kept in the registry
@@ -396,7 +552,11 @@ func (m *Manager) pruneCompleted() {
 		d.mu.Lock()
 		st := d.State
 		ca := d.CreatedAt
+		seedLeft := d.anySeedLeft()
 		d.mu.Unlock()
+		if seedLeft {
+			continue // its seed may still be on the hypervisor: keep the record and its banner
+		}
 		switch st {
 		case StateDone, StateFailed, StateCanceled, StateRemoved:
 			finished = append(finished, finishedEntry{d: d, createdAt: ca})
@@ -476,6 +636,8 @@ func (m *Manager) persist(d *Deployment) {
 	if m.store == nil {
 		return
 	}
+	m.persistMu.Lock()
+	defer m.persistMu.Unlock()
 	rec := PersistedDeployment{
 		View:  d.View(),
 		Lines: d.Snapshot(),
@@ -493,14 +655,38 @@ func (m *Manager) Start(spec Spec) (*Deployment, error) {
 	if spec.HV == nil {
 		return nil, fmt.Errorf("deploy: hypervisor is required")
 	}
+	seedOutputs := map[string]bool{}
 	for i, n := range spec.Nodes {
-		if n.kickstart() {
+		switch {
+		case n.seed():
+			if n.kickstart() {
+				return nil, fmt.Errorf("deploy: node %d (%s) is both seed and kickstart", i, n.Name)
+			}
+			if n.BaseISOPath == "" || n.SeedPath == "" {
+				return nil, fmt.Errorf("deploy: node %d (%s) is a seed node but has no base ISO or seed file", i, n.Name)
+			}
+			if n.OutputID == "" {
+				return nil, fmt.Errorf("deploy: node %d (%s) is a seed node but has no output id", i, n.Name)
+			}
+			if seedOutputs[n.OutputID] {
+				return nil, fmt.Errorf("deploy: node %d (%s): one configuration disk cannot be used by two nodes", i, n.Name)
+			}
+			seedOutputs[n.OutputID] = true
+			// Safety net: the form already hides seed outputs for providers
+			// without SupportsSeed.
+			if _, ok := spec.HV.(hypervisor.SeedCapable); !ok {
+				return nil, fmt.Errorf("deploy: node %d (%s): this hypervisor cannot deploy configuration disks", i, n.Name)
+			}
+		case n.kickstart():
 			if n.BaseISOPath == "" {
 				return nil, fmt.Errorf("deploy: node %d (%s) is kickstart but has no base ISO", i, n.Name)
 			}
-		} else if n.ISOPath == "" {
+		case n.ISOPath == "":
 			return nil, fmt.Errorf("deploy: node %d (%s) has no ISO selected", i, n.Name)
 		}
+	}
+	if len(seedOutputs) > 0 && len(seedOutputs) != len(spec.Nodes) {
+		return nil, fmt.Errorf("deploy: a deployment uses either configuration disks or customised ISOs, not both")
 	}
 
 	// d.spec and the run goroutine get separate copies of the node list: the
@@ -527,9 +713,22 @@ func (m *Manager) Start(spec Spec) (*Deployment, error) {
 		// and get filled by GetVMIP later). Without this, a static-IP node shows
 		// no IP in the UI / console / standalone-target picker.
 		d.Nodes[i] = NodeStatus{Hostname: n.Name, Role: n.Role, Step: "queued", IP: n.IP}
+		if n.seed() {
+			d.Nodes[i].OutputID = n.OutputID
+		}
 	}
 
 	m.mu.Lock()
+	if len(seedOutputs) > 0 {
+		// D16: a static seed fixes the appliance identity, so one seed output may be
+		// live in one deployment only. The check reads the persisted
+		// NodeStatus.OutputID (Spec is empty after a restart) and the new
+		// deployment is inserted under the same lock, so two launches cannot both pass.
+		if other := m.seedOutputInUseLocked(seedOutputs); other != "" {
+			m.mu.Unlock()
+			return nil, &SeedInUseError{DeploymentID: other}
+		}
+	}
 	m.deployments[d.ID] = d
 	m.mu.Unlock()
 
@@ -540,10 +739,37 @@ func (m *Manager) Start(spec Spec) (*Deployment, error) {
 	return d, nil
 }
 
+// seedOutputInUseLocked returns the id of a deployment that is not removed and
+// has a node from one of outputs ("" = none). MUST be called with m.mu held.
+func (m *Manager) seedOutputInUseLocked(outputs map[string]bool) string {
+	for id, d := range m.deployments {
+		d.mu.Lock()
+		removed := d.State == StateRemoved
+		used := false
+		for _, n := range d.Nodes {
+			if n.OutputID != "" && outputs[n.OutputID] {
+				used = true
+				break
+			}
+		}
+		d.mu.Unlock()
+		if used && !removed {
+			return id
+		}
+	}
+	return ""
+}
+
 // run executes the deployment sequence node by node.
 func (m *Manager) run(d *Deployment, spec Spec) {
 	defer m.wg.Done()
 	defer func() {
+		// Seed clean-up first, on every path that ends the run (failure, STOP,
+		// success): detach the CDs and delete the seed from the hypervisor
+		// storage while it is still pending. It uses its own context because STOP
+		// and Shutdown cancel the run's context.
+		m.cleanupSeeds(d, spec.HV)
+		m.removeSeedCopies(d)
 		d.mu.Lock()
 		d.FinishedAt = time.Now()
 		d.mu.Unlock()
@@ -610,6 +836,16 @@ func (m *Manager) run(d *Deployment, spec Spec) {
 		d.mu.Unlock()
 	}
 	d.AppendLine("All nodes deployed.")
+
+	// Seed nodes: wait (in parallel, under one WireTimeout) until every node is
+	// installed and configured, then detach the CDs and delete the seed. This runs
+	// whether or not wiring is on. A failure leaves the rest to the deferred
+	// clean-up above.
+	if hasSeedNodes(spec.Nodes) {
+		if !m.runSeedReadiness(ctx, d, &spec) {
+			return
+		}
+	}
 
 	// DHCP IP resolution: if wiring is requested and any node has no static IP,
 	// poll the hypervisor guest agent until all IPs are known. Bounded by
@@ -694,6 +930,9 @@ func (m *Manager) run(d *Deployment, spec Spec) {
 // It returns the VMRef of the created VM so the caller can store it for later
 // DHCP IP resolution via GetVMIP.
 func (m *Manager) deployNode(ctx context.Context, d *Deployment, i int, node NodeDeploy, spec Spec) (hypervisor.VMRef, error) {
+	if node.seed() {
+		return m.deploySeedNode(ctx, d, i, node, spec)
+	}
 	host := node.Name
 
 	d.setNode(i, func(ns *NodeStatus) { ns.Step = "uploading"; ns.Progress = 0; ns.IP = node.IP })
@@ -914,16 +1153,23 @@ func (m *Manager) Remove(ctx context.Context, id string) (int, error) {
 	// Stop the run first and wait (bounded) for the goroutine to unwind so we
 	// don't race against in-flight VM creation.
 	m.Cancel(id)
+	wait := 30 * time.Second
+	if d.View().Seed {
+		wait = removeSeedWait // the run's own clean-up may need its 2 minutes
+	}
 	select {
 	case <-d.Done():
 	case <-ctx.Done():
-	case <-time.After(30 * time.Second):
+	case <-time.After(wait):
 	}
 
 	v := d.View()
 	var errs []string
 	removed := 0
 	if d.hv != nil {
+		// A seed still on the hypervisor storage (pending or delete-failed) is
+		// cleared before the VMs go: detach, then delete.
+		m.cleanupSeeds(d, d.hv)
 		for _, n := range v.Nodes {
 			if n.VMID == "" {
 				continue // never got created
@@ -941,6 +1187,9 @@ func (m *Manager) Remove(ctx context.Context, id string) (int, error) {
 		for _, n := range v.Nodes {
 			if n.VMID != "" {
 				d.AppendLine("No live hypervisor connection (deployment was reloaded after a restart) — its VMs were NOT destroyed; remove them manually on the hypervisor.")
+				if v.Seed {
+					d.AppendLine("The app cannot reach the hypervisor for this deployment: delete VM " + n.Hostname + " yourself before deploying this output again.")
+				}
 				break
 			}
 		}
@@ -986,9 +1235,14 @@ func (m *Manager) Retry(id string) (*Deployment, error) {
 	d.mu.Lock()
 	spec := d.spec
 	spec.Nodes = cloneNodes(d.spec.Nodes)
+	notRemoved := d.State != StateRemoved
 	d.mu.Unlock()
 	if spec.HV == nil || len(spec.Nodes) == 0 {
 		return nil, fmt.Errorf("deploy: deployment %q cannot be retried (no stored spec)", id)
+	}
+	// A seed deployment fixes the appliance identity (D16): its VMs must be gone first.
+	if hasSeedNodes(spec.Nodes) && notRemoved {
+		return nil, &SeedInUseError{DeploymentID: id}
 	}
 	// A retry creates new VMs: drop the old refs and any DHCP address the old
 	// VMs held, so the new run resolves fresh ones and types ip=dhcp.
@@ -1191,6 +1445,13 @@ func (m *Manager) Delete(id string) error {
 	if st == StateRunning || st == StatePending {
 		m.mu.Unlock()
 		return fmt.Errorf("cannot delete a running deployment")
+	}
+	d.mu.Lock()
+	seedLeft := d.anySeedLeft()
+	d.mu.Unlock()
+	if seedLeft {
+		m.mu.Unlock()
+		return ErrSeedLeft
 	}
 	delete(m.deployments, id)
 	m.mu.Unlock()

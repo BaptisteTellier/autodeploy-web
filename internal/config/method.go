@@ -10,9 +10,10 @@ const (
 	MethodSeed
 )
 
-// DefaultMethod is the method a new build starts with. It stays the customised
-// ISO until seed deploy ships (design decision D9).
-const DefaultMethod = MethodLegacy
+// DefaultMethod is the method a new build starts with (design decision D9):
+// the configuration disk, now that seed deploy ships. ?method= in the URL and a
+// preset's detected method override it.
+const DefaultMethod = MethodSeed
 
 // Method returns the install method selected by LegacyISOPatch.
 func (c Config) Method() Method {

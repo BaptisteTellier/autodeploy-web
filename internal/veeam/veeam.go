@@ -19,6 +19,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -70,6 +71,31 @@ func New(cfg Config) *Client {
 
 func (c *Client) url(path string) string { return strings.TrimRight(c.cfg.BaseURL, "/") + path }
 
+// ErrPasswordChangeRequired is wrapped by Authenticate when the appliance
+// refuses the login because the (temporary) password must be changed first. The
+// seed-deploy readiness check treats it as "the configuration was applied".
+//
+// LAB-DEPENDENT (design open question 1): the wording below is a best guess. If
+// the lab shows the appliance answers differently, change looksLikePasswordChange
+// only; callers rely on errors.Is(err, ErrPasswordChangeRequired).
+var ErrPasswordChangeRequired = errors.New("veeam: password change required")
+
+// looksLikePasswordChange reports whether an error body from the token endpoint
+// says the password must be changed or has expired. It is deliberately strict:
+// a plain "invalid password" must not match.
+func looksLikePasswordChange(msg string) bool {
+	m := strings.ToLower(msg)
+	if !strings.Contains(m, "password") {
+		return false
+	}
+	for _, w := range []string{"must be changed", "change required", "change the password", "password change", "expired", "temporary"} {
+		if strings.Contains(m, w) {
+			return true
+		}
+	}
+	return false
+}
+
 // Authenticate performs the OAuth2 password grant and stores the bearer token.
 func (c *Client) Authenticate(ctx context.Context) error {
 	form := url.Values{
@@ -92,7 +118,11 @@ func (c *Client) Authenticate(ctx context.Context) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
-		return apiError("POST", c.url("/api/oauth2/token"), resp)
+		err := apiError("POST", c.url("/api/oauth2/token"), resp)
+		if looksLikePasswordChange(err.Error()) {
+			return fmt.Errorf("%w: %v", ErrPasswordChangeRequired, err)
+		}
+		return err
 	}
 	var out struct {
 		AccessToken string `json:"access_token"`

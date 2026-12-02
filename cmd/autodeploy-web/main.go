@@ -86,6 +86,7 @@ func main() {
 
 	deployMgr := deploy.NewManager(deployStore)
 	deployMgr.SetKeepCompleted(settings.MaxHistory)
+	deployMgr.SetWorkDir(workDir) // seed deployments keep their temporary seed copy here
 	deployPresets := deploy.NewPresetStore(filepath.Join(dataDir, "deploy-presets"))
 	craftPresets := craftapi.NewPresetStore(filepath.Join(dataDir, "craft-presets"))
 
@@ -147,7 +148,14 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_ = httpSrv.Shutdown(ctx)
-	deployMgr.Shutdown(ctx)
+	// A seed deployment's run-end clean-up (detach the CDs, delete the seed from
+	// the hypervisor) can take up to 2 minutes, so the deploy manager gets its own
+	// 2.5-minute deadline instead of sharing the 10-second one. The container
+	// needs stop_grace_period: 3m for this to finish. A clean-up cut short leaves
+	// the seed "pending" and the deployment page shows the banner.
+	deployCtx, deployCancel := context.WithTimeout(context.Background(), 150*time.Second)
+	defer deployCancel()
+	deployMgr.Shutdown(deployCtx)
 	mgr.Shutdown(ctx)
 	log.Println("bye")
 }

@@ -7,6 +7,9 @@ services:
   autodeploy-web:
     image: ghcr.io/baptistetellier/autodeploy-web:latest
     restart: unless-stopped
+    # Configuration-disk deployments detach and delete their seed when they end;
+    # give that up to 2 minutes at shutdown.
+    stop_grace_period: 3m
     ports:
       - "8080:8080"
     # Mount the WHOLE /data directory as one volume. The app keeps its

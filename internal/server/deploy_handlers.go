@@ -295,7 +295,24 @@ func (s *Server) handleDeployPage(w http.ResponseWriter, r *http.Request) {
 		"PrefillJSON":   prefillJSON,
 		"DeployPresets": presets,
 		"PresetName":    presetName,
+		"SeedProviders": seedProvidersJS(),
 	})
+}
+
+// seedProvidersJS lists the providers that can deploy configuration disks, as a
+// JS array literal for the deploy form (the JS twin of hypervisor.SupportsSeed).
+func seedProvidersJS() template.JS {
+	list := []string{}
+	for _, p := range []hypervisor.Provider{
+		hypervisor.ProviderProxmox, hypervisor.ProviderVSphere, hypervisor.ProviderHyperV,
+		hypervisor.ProviderNutanix, hypervisor.ProviderXCPng, hypervisor.ProviderWorkstation,
+	} {
+		if hypervisor.SupportsSeed(p) {
+			list = append(list, string(p))
+		}
+	}
+	b, _ := json.Marshal(list)
+	return template.JS(b) //nolint:gosec — JSON of constant provider names
 }
 
 // handleListDeployPresets returns the saved deploy templates as JSON.
@@ -476,13 +493,12 @@ type ksParams struct {
 func (s *Server) resolveOutputNode(jobid, role string, diskSizes []int, ks ksParams, bootCmd string) (deploy.NodeDeploy, config.Config, error) {
 	jobid = filepath.Base(jobid)
 	dir := filepath.Join(s.deps.DataDir, "output", jobid)
-	c, m, iso, cfgFile, _, ok := loadOutputMeta(dir)
+	c, m, iso, cfgFile, seedFile, ok := loadOutputMeta(dir)
 	if !ok {
 		return deploy.NodeDeploy{}, config.Config{}, fmt.Errorf("output %q: missing config", jobid)
 	}
 	if m == config.MethodSeed {
-		// Seed deploy arrives with stage S3.
-		return deploy.NodeDeploy{}, config.Config{}, errors.New("This output is a configuration disk; deploy it with the seed method.")
+		return s.resolveSeedNode(jobid, dir, role, diskSizes, ks, c, seedFile)
 	}
 	name := c.Hostname
 	if name == "" {
@@ -532,6 +548,55 @@ func (s *Server) resolveOutputNode(jobid, role string, diskSizes []int, ks ksPar
 	}
 	node.ISOPath = filepath.Join(dir, iso)
 	return node, c, nil
+}
+
+// resolveSeedNode builds the deploy node of a configuration-disk (seed) output.
+// The installer is the original Veeam ISO picked in the form (vsa_base_iso /
+// via_base_iso, used whether or not remote kickstart is ticked) and the seed is
+// the output's <Hostname>_seed.iso. Deploying offers "install" only (D7).
+func (s *Server) resolveSeedNode(jobid, dir, role string, diskSizes []int, ks ksParams, c config.Config, seedFile string) (deploy.NodeDeploy, config.Config, error) {
+	if c.InstallMode != "install" {
+		return deploy.NodeDeploy{}, config.Config{}, fmt.Errorf("output %q: only configuration disks built with the install mode can be deployed (this one is %q)", jobid, c.InstallMode)
+	}
+	if seedFile == "" {
+		return deploy.NodeDeploy{}, config.Config{}, fmt.Errorf("output %q: the configuration disk file is missing", jobid)
+	}
+	baseISO := ks.viaISO
+	if strings.HasPrefix(role, "VSA") {
+		baseISO = ks.vsaISO
+	}
+	if baseISO == "" {
+		return deploy.NodeDeploy{}, config.Config{}, fmt.Errorf("no base ISO selected for role %s", role)
+	}
+	name := c.Hostname
+	if name == "" {
+		name = jobid[:min(8, len(jobid))]
+	}
+	// As for the other methods: DHCP nodes get their address from the hypervisor.
+	ip := ""
+	var gw, netmask string
+	if !c.UseDHCP {
+		ip = c.StaticIP
+		gw = c.Gateway
+		netmask = c.Subnet
+	}
+	return deploy.NodeDeploy{
+		Name:        name,
+		Role:        role,
+		Disks:       buildNodeDisks(c, diskSizes),
+		IP:          ip,
+		Gateway:     gw,
+		Netmask:     netmask,
+		PairingCode: wiring.DefaultPairingCode,
+		DHCP:        c.UseDHCP,
+		Seed:        true,
+		SeedPath:    filepath.Join(dir, seedFile),
+		BaseISOPath: filepath.Join(s.deps.DataDir, "iso", filepath.Base(baseISO)),
+		MAC:         c.MacAddress,
+		IfName:      c.InterfaceName,
+		OutputID:    jobid,
+		SingleDisk:  c.VIASingleDisk,
+	}, c, nil
 }
 
 // originalISOs lists the ORIGINAL Veeam ISOs in dir, excluding customised builds
@@ -665,6 +730,25 @@ func (s *Server) handleDeployRemove(w http.ResponseWriter, r *http.Request) {
 	}
 	s.console.close(id) // drop any open REST console session for the destroyed VSA
 	// The record is kept (state "removed") so the user can retry it.
+	http.Redirect(w, r, "/deploy/"+id, http.StatusSeeOther)
+}
+
+// handleDeploySeedCleared records that the user deleted a leftover seed by hand
+// ("I deleted it" on the deployment page).
+func (s *Server) handleDeploySeedCleared(w http.ResponseWriter, r *http.Request) {
+	if s.deps.DeployManager == nil {
+		http.NotFound(w, r)
+		return
+	}
+	id := r.PathValue("id")
+	if _, ok := s.deps.DeployManager.Get(id); !ok {
+		http.NotFound(w, r)
+		return
+	}
+	if err := s.deps.DeployManager.MarkSeedCleared(id); err != nil {
+		http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+		return
+	}
 	http.Redirect(w, r, "/deploy/"+id, http.StatusSeeOther)
 }
 
@@ -866,7 +950,8 @@ func (s *Server) handleDeployStart(w http.ResponseWriter, r *http.Request) {
 
 	standalone := kind.IsStandalone()
 	nodes := make([]deploy.NodeDeploy, nodeCount)
-	var primaryCfg config.Config // first VSA's config — wiring creds come from it (non-standalone)
+	seedCfgs := map[string]config.Config{} // seed outputs by job id, for the readiness hook
+	var primaryCfg config.Config           // first VSA's config — wiring creds come from it (non-standalone)
 	for i := 0; i < nodeCount; i++ {
 		jobid := strings.TrimSpace(r.FormValue(fmt.Sprintf("node_%d_output", i)))
 		if jobid == "" {
@@ -901,12 +986,31 @@ func (s *Server) handleDeployStart(w http.ResponseWriter, r *http.Request) {
 		}
 		n.CPUs = atoiDefault(r.FormValue(fmt.Sprintf("node_%d_cpus", i)), 4)
 		n.MemoryMiB = atoiDefault(r.FormValue(fmt.Sprintf("node_%d_memory", i)), 8192)
+		if n.Seed {
+			seedCfgs[n.OutputID] = c
+		}
 		// For non-standalone topologies the first node is the primary VSA — its
 		// config carries the wiring credentials.
 		if i == 0 && !standalone {
 			primaryCfg = c
 		}
 		nodes[i] = n
+	}
+
+	// Configuration disks (seed): one method per deployment, a provider whose
+	// driver can attach two CDs, and no remote kickstart.
+	if len(seedCfgs) > 0 {
+		switch {
+		case len(seedCfgs) != len(nodes):
+			http.Error(w, translate(lang, "deploy.err_seed_mixed"), http.StatusUnprocessableEntity)
+			return
+		case ks.enabled:
+			http.Error(w, translate(lang, "deploy.err_seed_ks"), http.StatusUnprocessableEntity)
+			return
+		case !hypervisor.SupportsSeed(provider):
+			http.Error(w, translate(lang, "deploy.err_seed_unsupported"), http.StatusUnprocessableEntity)
+			return
+		}
 	}
 
 	hv, err := buildHypervisor(provider, r)
@@ -923,7 +1027,8 @@ func (s *Server) handleDeployStart(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Remote kickstart and wiring both require the VM to boot; force power-on.
-	powerOn := r.FormValue("power_on") != "" || ks.enabled
+	// A seed node is always powered on too (the seed must be removed after the install).
+	powerOn := r.FormValue("power_on") != "" || ks.enabled || len(seedCfgs) > 0
 
 	// Optional post-boot wiring (register VIA/HA into the VSA via Veeam REST).
 	// Wiring needs the VMs powered on; enabling it implies power-on.
@@ -957,6 +1062,11 @@ func (s *Server) handleDeployStart(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, translate(lang, "deploy.err_no_admin_pw"), http.StatusUnprocessableEntity)
 				return
 			}
+			// D8: wiring must log in, which a temporary password refuses.
+			if bool(primaryCfg.VeeamAdminIsTempPassword) {
+				http.Error(w, translate(lang, "deploy.err_wire_temp_pw"), http.StatusUnprocessableEntity)
+				return
+			}
 			// Optional license install over REST: a remote-kickstarted VSA cannot
 			// carry the .lic inside the ISO, so it boots unlicensed. When a license
 			// is selected, the wiring step pushes it once the VSA REST is up.
@@ -983,7 +1093,13 @@ func (s *Server) handleDeployStart(w http.ResponseWriter, r *http.Request) {
 		BootWait:    time.Duration(atoiMin(r.FormValue("boot_wait"), 10, 3)) * time.Second,
 		Form:        snap,
 		SkipIPCheck: r.FormValue("skip_ip_check") != "",
+		Ready:       seedReadyHook(seedCfgs),
 	})
+	var inUse *deploy.SeedInUseError
+	if errors.As(err, &inUse) { // D16: this seed output is live in another deployment
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -1103,6 +1219,9 @@ func (s *Server) resolveTargetVBR(r *http.Request) (wiring.TargetVBR, string) {
 		pastCfg, _, _, cfgOK := loadOutputConfig(dir)
 		if !cfgOK || pastCfg.VeeamAdminPassword == "" {
 			return wiring.TargetVBR{}, "deploy.err_no_admin_pw"
+		}
+		if bool(pastCfg.VeeamAdminIsTempPassword) {
+			return wiring.TargetVBR{}, "deploy.err_wire_temp_pw" // D8
 		}
 		return wiring.TargetVBR{
 			Address:  vsaIP,

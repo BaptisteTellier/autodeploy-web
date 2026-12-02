@@ -29,6 +29,32 @@ type VMSpec struct {
 	Bridge    string // host network bridge / port group the NIC attaches to
 	VLAN      int    // 0 = untagged
 	UEFI      bool   // boot via OVMF/UEFI (adds q35 machine + an EFI vars disk)
+	// MAC, when set, is the MAC address of the first network card (cloud-init
+	// seed deploy: the seed names the adapter by this address). Only
+	// SeedCapable drivers apply it; the others ignore it. Empty = the
+	// hypervisor picks one.
+	MAC string
+}
+
+// CD drive slots used by SeedCapable drivers.
+const (
+	SlotInstaller = 0 // the stock Veeam installer ISO
+	SlotSeed      = 1 // the cloud-init configuration disk
+)
+
+// SeedCapable is implemented by drivers that can deploy a cloud-init
+// configuration disk next to the installer ISO (two CD drives). It is optional:
+// the 14-method Hypervisor interface does not change, and the classic and
+// kickstart deploy paths never use it.
+type SeedCapable interface {
+	// AttachISOToSlot mounts isoRef on CD drive slot (SlotInstaller or
+	// SlotSeed), creating the drive if needed.
+	AttachISOToSlot(ctx context.Context, vm VMRef, slot int, isoRef string) error
+	// DetachISOFromSlot empties CD drive slot. Removing the drive is optional.
+	// Detaching an already empty slot must not fail.
+	DetachISOFromSlot(ctx context.Context, vm VMRef, slot int) error
+	// DeleteISO removes an uploaded ISO from the hypervisor storage.
+	DeleteISO(ctx context.Context, isoRef string) error
 }
 
 // ProgressFunc reports transfer progress during a long upload: done and total
