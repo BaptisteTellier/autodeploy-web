@@ -145,6 +145,11 @@ type Wirer interface {
 	Wire(ctx context.Context, nodes []NodeDeploy, log func(string)) error
 }
 
+// StepVMKept marks a node of a removed deployment whose VM is still on the
+// hypervisor (no connection after a restart, or Destroy failed). Its VMID is
+// kept so the user can delete the VM by hand.
+const StepVMKept = "vm-kept"
+
 // NodeStatus is the per-node progress within a deployment.
 type NodeStatus struct {
 	Hostname string `json:"hostname"`
@@ -382,7 +387,9 @@ func (d *Deployment) Done() <-chan struct{} { return d.done }
 // Sends happen under the bus lock (non-blocking), so a send can never race
 // a subscriber's channel being closed.
 func (d *Deployment) AppendLine(line string) {
-	d.log.Publish(time.Now().Format("15:04:05") + " " + line)
+	// Append, not Publish: lines written after the run ended (Remove, seed
+	// clean-up) must still reach the stored log.
+	d.log.Append(time.Now().Format("15:04:05") + " " + line)
 }
 
 // emit fans a line out to live subscribers WITHOUT buffering it. Used for
@@ -1166,6 +1173,10 @@ func (m *Manager) Remove(ctx context.Context, id string) (int, error) {
 	v := d.View()
 	var errs []string
 	removed := 0
+	// kept holds the VM ids that are still on the hypervisor after this call
+	// (no connection, or Destroy failed): the record keeps them so the user can
+	// find and delete those VMs by hand.
+	kept := map[string]bool{}
 	if d.hv != nil {
 		// A seed still on the hypervisor storage (pending or delete-failed) is
 		// cleared before the VMs go: detach, then delete.
@@ -1176,22 +1187,24 @@ func (m *Manager) Remove(ctx context.Context, id string) (int, error) {
 			}
 			if err := d.hv.Destroy(ctx, hypervisor.VMRef{ID: n.VMID}); err != nil {
 				errs = append(errs, fmt.Sprintf("VM %s: %v", n.VMID, err))
+				kept[n.VMID] = true
 				continue
 			}
 			removed++
 		}
 	} else {
 		// d.hv is nil when this deployment was reloaded from the store after a
-		// restart (loadFromStore sets hv=nil). Warn only when VMs were actually
-		// created (at least one node has a non-empty VMID).
+		// restart (loadFromStore sets hv=nil): its VMs cannot be destroyed here.
+		// Name each one in the log and keep its id in the record.
+		var left []string
 		for _, n := range v.Nodes {
 			if n.VMID != "" {
-				d.AppendLine("No live hypervisor connection (deployment was reloaded after a restart) — its VMs were NOT destroyed; remove them manually on the hypervisor.")
-				if v.Seed {
-					d.AppendLine("The app cannot reach the hypervisor for this deployment: delete VM " + n.Hostname + " yourself before deploying this output again.")
-				}
-				break
+				kept[n.VMID] = true
+				left = append(left, fmt.Sprintf("%s (VM id %s)", n.Hostname, n.VMID))
 			}
+		}
+		if len(left) > 0 {
+			d.AppendLine("No live hypervisor connection (deployment was reloaded after a restart): these VMs were NOT destroyed, delete them on the hypervisor yourself: " + strings.Join(left, ", "))
 		}
 	}
 
@@ -1199,6 +1212,10 @@ func (m *Manager) Remove(ctx context.Context, id string) (int, error) {
 	d.mu.Lock()
 	d.State = StateRemoved
 	for i := range d.Nodes {
+		if d.Nodes[i].VMID != "" && kept[d.Nodes[i].VMID] {
+			d.Nodes[i].Step = StepVMKept
+			continue
+		}
 		d.Nodes[i].Step = "removed"
 		d.Nodes[i].VMID = ""
 	}
@@ -1208,13 +1225,17 @@ func (m *Manager) Remove(ctx context.Context, id string) (int, error) {
 		d.spec.Nodes[i].Ref = hypervisor.VMRef{}
 		if d.spec.Nodes[i].DHCP {
 			d.spec.Nodes[i].IP = ""
-			if i < len(d.Nodes) {
+			if i < len(d.Nodes) && d.Nodes[i].Step != StepVMKept {
 				d.Nodes[i].IP = ""
 			}
 		}
 	}
 	d.mu.Unlock()
-	d.AppendLine(fmt.Sprintf("Removed deployment: destroyed %d VM(s).", removed))
+	if len(kept) > 0 {
+		d.AppendLine(fmt.Sprintf("Removed deployment: destroyed %d VM(s), %d VM(s) left on the hypervisor.", removed, len(kept)))
+	} else {
+		d.AppendLine(fmt.Sprintf("Removed deployment: destroyed %d VM(s).", removed))
+	}
 	m.persist(d) // state=removed
 
 	if len(errs) > 0 {

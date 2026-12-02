@@ -34,9 +34,13 @@
       {{end}}
     </span>
     {{if or (eq (printf "%s" .Deployment.State) "done") (eq (printf "%s" .Deployment.State) "failed") (eq (printf "%s" .Deployment.State) "canceled") (eq (printf "%s" .Deployment.State) "removed")}}
+    {{if .Deployment.HasHV}}
     <form method="POST" action="/deploy/{{.Deployment.ID}}/retry">
       <button type="submit" class="ad-btn ad-btn-secondary"><span class="mi">replay</span>{{t "deploy.retry"}}</button>
     </form>
+    {{else}}
+    <a href="/deploy?copy={{.Deployment.ID}}" class="ad-btn ad-btn-secondary" title="{{t "deploy.redeploy_hint"}}"><span class="mi">replay</span>{{t "deploy.redeploy"}}</a>
+    {{end}}
     {{if and .Deployment.HasWirer (eq (printf "%s" .Deployment.State) "failed")}}
     <form method="POST" action="/deploy/{{.Deployment.ID}}/rewire" style="display:flex;align-items:center;gap:6px;">
       <input name="wire_timeout" type="number" min="5" value="{{or (.Deployment.Form.Text.wire_timeout) "45"}}"
@@ -76,18 +80,19 @@
       <div class="ad-card" style="max-width:28rem;width:100%;box-shadow:0 24px 60px rgba(0,0,0,.4);">
         <div class="ad-card-body" style="display:flex;flex-direction:column;gap:14px;">
           <h3 style="font-family:var(--font-display);font-size:17px;font-weight:600;color:var(--ink);">{{t "deploy.remove_title"}}</h3>
-          <p style="font-size:13px;color:var(--body);line-height:1.5;">{{t "deploy.remove_warning"}}</p>
+          {{if .Deployment.HasHV}}<p style="font-size:13px;color:var(--body);line-height:1.5;">{{t "deploy.remove_warning"}}</p>{{end}}
           <p style="font-size:12px;color:var(--faint);font-family:var(--font-mono);">{{len .Deployment.Nodes}} VM(s) · {{.Deployment.Kind}}</p>
           {{if .Deployment.Seed}}<p style="font-size:12px;color:var(--body);line-height:1.5;">{{t "deploy.seed_remove_wait_note"}}</p>{{end}}
+          {{if not .Deployment.HasHV}}<p style="font-size:12px;color:#8C2A1F;line-height:1.5;">{{t "deploy.remove_no_hv"}}</p>{{end}}
           {{if and .Deployment.Seed (not .Deployment.HasHV)}}<p style="font-size:12px;color:#8C2A1F;line-height:1.5;">{{t "deploy.seed_remove_manual"}}</p>{{end}}
           <label class="ad-checkrow" style="align-items:flex-start;">
             <input type="checkbox" x-model="confirmed" class="ad-check" style="margin-top:2px;">
-            <span style="font-size:13px;color:var(--body);">{{t "deploy.remove_confirm"}}</span>
+            <span style="font-size:13px;color:var(--body);">{{if .Deployment.HasHV}}{{t "deploy.remove_confirm"}}{{else}}{{t "deploy.remove_confirm_no_hv"}}{{end}}</span>
           </label>
           <div style="display:flex;justify-content:flex-end;gap:8px;">
             <button type="button" @click="showRemove=false" class="ad-btn ad-btn-secondary">{{t "deploy.cancel"}}</button>
             <form method="POST" action="/deploy/{{.Deployment.ID}}/remove">
-              <button type="submit" :disabled="!confirmed" class="ad-btn ad-btn-red" style="font-weight:700;">{{t "deploy.remove_button"}}</button>
+              <button type="submit" :disabled="!confirmed" class="ad-btn ad-btn-red" style="font-weight:700;">{{if .Deployment.HasHV}}{{t "deploy.remove_button"}}{{else}}{{t "deploy.remove_button_no_hv"}}{{end}}</button>
             </form>
           </div>
         </div>

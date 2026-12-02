@@ -81,3 +81,14 @@ func TestConcurrentNoPanic(t *testing.T) {
 		wg.Wait()
 	}
 }
+
+func TestAppendAfterCloseKeepsHistory(t *testing.T) {
+	b := New[int](2, nil)
+	b.Publish(1)
+	b.Close()
+	b.Append(2)
+	b.Append(3)
+	if got := b.Snapshot(); len(got) != 2 || got[0] != 2 || got[1] != 3 {
+		t.Fatalf("history = %v, want [2 3]", got)
+	}
+}

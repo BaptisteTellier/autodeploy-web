@@ -131,9 +131,13 @@ async function deleteDeployment(id) {
           <a href="/deploy/{{.ID}}" class="ad-iconbtn" title="{{t "jobs.open"}}" style="display:inline-flex;color:var(--body);margin-right:6px;vertical-align:middle;"><span class="mi">search</span></a>
           {{$dst := printf "%s" .State}}
           {{if or (eq $dst "done") (eq $dst "failed") (eq $dst "canceled") (eq $dst "removed")}}
+            {{if .HasHV}}
             <form method="POST" action="/deploy/{{.ID}}/retry" style="display:inline;margin-right:10px;">
               <button type="submit" class="mi" title="{{t "deploy.retry"}}" style="font-size:16px;color:var(--muted);vertical-align:middle;cursor:pointer;background:none;border:none;padding:0;">replay</button>
             </form>
+            {{else}}
+            <a href="/deploy?copy={{.ID}}" class="mi" title="{{t "deploy.redeploy_hint"}}" style="font-size:16px;color:var(--muted);vertical-align:middle;margin-right:10px;text-decoration:none;">replay</a>
+            {{end}}
             <span class="mi ad-del" onclick="deleteDeployment('{{.ID}}')" title="{{t "jobs.delete"}}" style="font-size:16px;vertical-align:middle;cursor:pointer;">delete</span>
           {{end}}
         </td>

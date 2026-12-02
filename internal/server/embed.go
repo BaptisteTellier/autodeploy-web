@@ -50,7 +50,7 @@ var baseFuncMap = template.FuncMap{
 			return "ad-chip-done"
 		case "running", "installing", "configuring", "cleaning", "uploading", "wiring", "booting", "creating":
 			return "ad-chip-running"
-		case "failed", "error":
+		case "failed", "error", "vm-kept":
 			return "ad-chip-failed"
 		default:
 			return "ad-chip-pending"

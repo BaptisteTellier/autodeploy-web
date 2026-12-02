@@ -13,7 +13,7 @@ window.chipClass = function (state) {
     case 'running': case 'installing': case 'configuring': case 'cleaning':
     case 'uploading': case 'wiring': case 'booting': case 'creating':
       return 'ad-chip-running';
-    case 'failed': case 'error':
+    case 'failed': case 'error': case 'vm-kept':
       return 'ad-chip-failed';
     default:
       return 'ad-chip-pending';

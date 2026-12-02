@@ -56,6 +56,22 @@ func (b *Bus[T]) Publish(v T) {
 	b.sendLocked(v)
 }
 
+// Append is Publish that still records v in the history after Close (with
+// nothing to send it to). Actions taken on a finished run, such as removing its
+// VMs, use it so their outcome stays in the replayable log.
+func (b *Bus[T]) Append(v T) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.hist) >= b.capacity {
+		n := copy(b.hist, b.hist[1:])
+		b.hist = b.hist[:n]
+	}
+	b.hist = append(b.hist, v)
+	if !b.closed {
+		b.sendLocked(v)
+	}
+}
+
 // Emit sends v to every subscriber without storing it in the history.
 // Used for transient events (progress, node updates). No-op after Close.
 func (b *Bus[T]) Emit(v T) {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -759,7 +760,15 @@ func (s *Server) handleDeployRetry(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	d, err := s.deps.DeployManager.Retry(r.PathValue("id"))
+	id := r.PathValue("id")
+	// A deployment reloaded after a restart has no hypervisor connection and no
+	// stored secrets: send the user to the deploy form, prefilled from the
+	// record, to re-enter the passwords and launch again.
+	if v, ok := s.deps.DeployManager.Get(id); ok && !v.View().HasHV {
+		http.Redirect(w, r, "/deploy?copy="+url.QueryEscape(id), http.StatusSeeOther)
+		return
+	}
+	d, err := s.deps.DeployManager.Retry(id)
 	if err != nil {
 		http.Error(w, translate(lang, "deploy.err_retry")+err.Error(), http.StatusUnprocessableEntity)
 		return
