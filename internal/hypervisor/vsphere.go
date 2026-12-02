@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -46,8 +47,11 @@ type VSphere struct {
 	client *govmomi.Client // lazy-initialised, guarded by mu
 }
 
-// compile-time assertion that *VSphere satisfies the interface.
-var _ Hypervisor = (*VSphere)(nil)
+// compile-time assertions that *VSphere satisfies the interfaces.
+var (
+	_ Hypervisor  = (*VSphere)(nil)
+	_ SeedCapable = (*VSphere)(nil)
+)
 
 // NewVSphere builds a vSphere client from cfg.
 func NewVSphere(cfg VSphereConfig) (*VSphere, error) {
@@ -377,6 +381,14 @@ func (v *VSphere) CreateVM(ctx context.Context, spec VMSpec) (VMRef, error) {
 	if err != nil {
 		return VMRef{}, fmt.Errorf("vsphere: create NIC: %w", err)
 	}
+	if spec.MAC != "" {
+		// Seed deploy: the configuration disk names the adapter by this MAC.
+		// ESXi accepts manual addresses in 00:50:56:00:00:00-00:50:56:3F:FF:FF,
+		// the range GenerateMAC draws from.
+		card := nic.(types.BaseVirtualEthernetCard).GetVirtualEthernetCard()
+		card.AddressType = string(types.VirtualEthernetCardMacTypeManual)
+		card.MacAddress = spec.MAC
+	}
 	devList = append(devList, nic)
 
 	// 4. IDE controller (needed for CD-ROM).
@@ -521,6 +533,153 @@ func (v *VSphere) DetachISO(ctx context.Context, vm VMRef) error {
 	}
 	if err := vmObj.EditDevice(ctx, cdrom); err != nil {
 		return fmt.Errorf("vsphere: detach ISO from VM %s: %w", vm.ID, err)
+	}
+	return nil
+}
+
+// --------------------------------------------------------------------------
+// SeedCapable: CD drives by slot, DeleteISO
+// --------------------------------------------------------------------------
+
+// cdromForSlot returns the CD-ROM device of slot (nil when the VM has fewer
+// drives) and the number of CD-ROM drives. Slots follow the controller key then
+// the unit number, so slot 0 is the drive CreateVM made and slot 1 the one
+// AttachISOToSlot adds. The classic AttachISO/DetachISO keep using
+// FindCdrom(""), which returns that same first drive.
+func cdromForSlot(devices object.VirtualDeviceList, slot int) (*types.VirtualCdrom, int) {
+	var cds []*types.VirtualCdrom
+	for _, d := range devices.SelectByType((*types.VirtualCdrom)(nil)) {
+		cds = append(cds, d.(*types.VirtualCdrom))
+	}
+	unit := func(c *types.VirtualCdrom) int32 {
+		if c.UnitNumber != nil {
+			return *c.UnitNumber
+		}
+		return 0
+	}
+	sort.SliceStable(cds, func(i, j int) bool {
+		if cds[i].ControllerKey != cds[j].ControllerKey {
+			return cds[i].ControllerKey < cds[j].ControllerKey
+		}
+		return unit(cds[i]) < unit(cds[j])
+	})
+	if slot >= 0 && slot < len(cds) {
+		return cds[slot], len(cds)
+	}
+	return nil, len(cds)
+}
+
+// AttachISOToSlot mounts isoRef on the CD drive of slot (0 = installer, 1 =
+// seed). A missing drive is added on the IDE controller. IDE devices cannot be
+// hot-added, so the VM must be powered off for that (the seed deploy attaches
+// both drives before the first power-on).
+func (v *VSphere) AttachISOToSlot(ctx context.Context, vm VMRef, slot int, isoRef string) error {
+	if slot != SlotInstaller && slot != SlotSeed {
+		return fmt.Errorf("vsphere: unknown CD slot %d", slot)
+	}
+	vmObj, err := v.vmObject(ctx, vm)
+	if err != nil {
+		return err
+	}
+	devices, err := vmObj.Device(ctx)
+	if err != nil {
+		return fmt.Errorf("vsphere: attach ISO to slot %d: get devices for VM %s: %w", slot, vm.ID, err)
+	}
+	backing := &types.VirtualCdromIsoBackingInfo{
+		VirtualDeviceFileBackingInfo: types.VirtualDeviceFileBackingInfo{FileName: isoRef},
+	}
+	connect := &types.VirtualDeviceConnectInfo{AllowGuestControl: true, Connected: true, StartConnected: true}
+
+	cdrom, count := cdromForSlot(devices, slot)
+	if cdrom != nil {
+		cdrom.Backing = backing
+		cdrom.Connectable = connect
+		if err := vmObj.EditDevice(ctx, cdrom); err != nil {
+			return fmt.Errorf("vsphere: attach ISO to slot %d of VM %s: %w", slot, vm.ID, err)
+		}
+		return nil
+	}
+	if slot != count {
+		return fmt.Errorf("vsphere: attach ISO to slot %d of VM %s: slot %d has no drive yet", slot, vm.ID, count)
+	}
+	ide, err := devices.FindIDEController("")
+	if err != nil {
+		return fmt.Errorf("vsphere: attach ISO to slot %d of VM %s: find IDE controller: %w", slot, vm.ID, err)
+	}
+	nd, err := devices.CreateCdrom(ide)
+	if err != nil {
+		return fmt.Errorf("vsphere: attach ISO to slot %d of VM %s: create CD-ROM: %w", slot, vm.ID, err)
+	}
+	nd.Backing = backing
+	nd.Connectable = connect
+	if err := vmObj.AddDevice(ctx, nd); err != nil {
+		return fmt.Errorf("vsphere: attach ISO to slot %d of VM %s: add CD-ROM: %w", slot, vm.ID, err)
+	}
+	return nil
+}
+
+// DetachISOFromSlot ejects the ISO of slot and disconnects the drive; the drive
+// stays on the VM (works while the VM runs). A slot without a drive is not an
+// error.
+func (v *VSphere) DetachISOFromSlot(ctx context.Context, vm VMRef, slot int) error {
+	if slot != SlotInstaller && slot != SlotSeed {
+		return fmt.Errorf("vsphere: unknown CD slot %d", slot)
+	}
+	vmObj, err := v.vmObject(ctx, vm)
+	if err != nil {
+		return err
+	}
+	devices, err := vmObj.Device(ctx)
+	if err != nil {
+		return fmt.Errorf("vsphere: detach ISO from slot %d: get devices for VM %s: %w", slot, vm.ID, err)
+	}
+	cdrom, _ := cdromForSlot(devices, slot)
+	if cdrom == nil {
+		return nil
+	}
+	devices.EjectIso(cdrom)
+	cdrom.Connectable = &types.VirtualDeviceConnectInfo{
+		AllowGuestControl: true,
+		Connected:         false,
+		StartConnected:    false,
+	}
+	if err := vmObj.EditDevice(ctx, cdrom); err != nil {
+		return fmt.Errorf("vsphere: detach ISO from slot %d of VM %s: %w", slot, vm.ID, err)
+	}
+	return nil
+}
+
+// datacenter resolves the configured (or default) datacenter, which the
+// FileManager needs to resolve a "[datastore] path" reference.
+func (v *VSphere) datacenter(ctx context.Context) (*object.Datacenter, error) {
+	c, err := v.connect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	f := find.NewFinder(c.Client, true)
+	if v.cfg.Datacenter != "" {
+		return f.Datacenter(ctx, v.cfg.Datacenter)
+	}
+	return f.DefaultDatacenter(ctx)
+}
+
+// DeleteISO deletes an uploaded ISO ("[datastore] iso/<name>") through the
+// datastore FileManager.
+func (v *VSphere) DeleteISO(ctx context.Context, isoRef string) error {
+	c, err := v.connect(ctx)
+	if err != nil {
+		return err
+	}
+	dc, err := v.datacenter(ctx)
+	if err != nil {
+		return fmt.Errorf("vsphere: delete %q: find datacenter: %w", isoRef, err)
+	}
+	task, err := object.NewFileManager(c.Client).DeleteDatastoreFile(ctx, isoRef, dc)
+	if err != nil {
+		return fmt.Errorf("vsphere: delete %q: %w", isoRef, err)
+	}
+	if err := vsWaitTask(ctx, task); err != nil {
+		return fmt.Errorf("vsphere: delete %q: %w", isoRef, err)
 	}
 	return nil
 }

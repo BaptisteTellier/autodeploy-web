@@ -47,8 +47,11 @@ type Nutanix struct {
 	subnetUUID  string
 }
 
-// compile-time assertion that *Nutanix satisfies the interface.
-var _ Hypervisor = (*Nutanix)(nil)
+// compile-time assertions that *Nutanix satisfies the interfaces.
+var (
+	_ Hypervisor  = (*Nutanix)(nil)
+	_ SeedCapable = (*Nutanix)(nil)
+)
 
 // NewNutanix builds a Nutanix Prism client from cfg.
 func NewNutanix(cfg NutanixConfig) (*Nutanix, error) {
@@ -414,6 +417,13 @@ func (nx *Nutanix) CreateVM(ctx context.Context, spec VMSpec) (VMRef, error) {
 		},
 	}
 
+	// Seed deploy: the configuration disk names the adapter by this MAC. nil
+	// (the classic path) lets AHV pick one.
+	var nicMAC *string
+	if spec.MAC != "" {
+		nicMAC = ptr(spec.MAC)
+	}
+
 	cpus := int64(spec.CPUs)
 	if cpus < 1 {
 		cpus = 1
@@ -443,6 +453,7 @@ func (nx *Nutanix) CreateVM(ctx context.Context, spec VMSpec) (VMRef, error) {
 							Kind: ptr("subnet"),
 							UUID: ptr(subnetUUID),
 						},
+						MacAddress: nicMAC,
 					},
 				},
 				BootConfig: bootConfig,
@@ -575,6 +586,133 @@ func (nx *Nutanix) DetachISO(ctx context.Context, vm VMRef) error {
 	}
 	if err := nx.updateVM(ctx, vm, input); err != nil {
 		return fmt.Errorf("nutanix: detach ISO from VM %s: %w", vm.ID, err)
+	}
+	return nil
+}
+
+// nutanixCDIndex maps a SeedCapable slot to the IDE device index of its CD-ROM.
+// Slot 0 is index 0, as the classic AttachISO has always used; the seed is 1.
+//
+// LAB-DEPENDENT (design open questions 5 and 6): the seed drive is a second IDE
+// CD-ROM, and "detach" ejects the image (the drive stays, with no data source)
+// on a running VM instead of removing the drive, which AHV does not hot-remove
+// from IDE. If the lab shows Prism refuses the ejecting update on a running VM,
+// DetachISOFromSlot needs the VM powered off; nothing else changes.
+func nutanixCDIndex(slot int) (int64, error) {
+	switch slot {
+	case SlotInstaller:
+		return 0, nil
+	case SlotSeed:
+		return 1, nil
+	}
+	return 0, fmt.Errorf("nutanix: unknown CD slot %d", slot)
+}
+
+// ideCDROMAt returns the IDE CD-ROM entry with the given device index, or nil.
+func ideCDROMAt(disks []*v3client.VMDisk, index int64) *v3client.VMDisk {
+	for _, d := range disks {
+		p := d.DeviceProperties
+		if p == nil || p.DeviceType == nil || !strings.EqualFold(*p.DeviceType, "CDROM") {
+			continue
+		}
+		if p.DiskAddress == nil || p.DiskAddress.AdapterType == nil || !strings.EqualFold(*p.DiskAddress.AdapterType, "IDE") ||
+			p.DiskAddress.DeviceIndex == nil || *p.DiskAddress.DeviceIndex != index {
+			continue
+		}
+		return d
+	}
+	return nil
+}
+
+// AttachISOToSlot mounts the image isoRef on the IDE CD-ROM of slot, adding the
+// drive when the VM has none at that index (slot 0 then builds the same entry
+// as AttachISO).
+func (nx *Nutanix) AttachISOToSlot(ctx context.Context, vm VMRef, slot int, isoRef string) error {
+	index, err := nutanixCDIndex(slot)
+	if err != nil {
+		return err
+	}
+	current, err := nx.getVM(ctx, vm)
+	if err != nil {
+		return fmt.Errorf("nutanix: attach ISO to VM %s slot %d: %w", vm.ID, slot, err)
+	}
+	spec := current.Spec
+	if spec == nil {
+		spec = &v3client.VM{}
+	}
+	if spec.Resources == nil {
+		spec.Resources = &v3client.VMResources{}
+	}
+	image := &v3client.Reference{Kind: ptr("image"), UUID: ptr(isoRef)}
+	if cd := ideCDROMAt(spec.Resources.DiskList, index); cd != nil {
+		cd.DataSourceReference = image
+	} else {
+		spec.Resources.DiskList = append(spec.Resources.DiskList, &v3client.VMDisk{
+			DeviceProperties: &v3client.VMDiskDeviceProperties{
+				DeviceType: ptr("CDROM"),
+				DiskAddress: &v3client.DiskAddress{
+					AdapterType: ptr("IDE"),
+					DeviceIndex: ptr(index),
+				},
+			},
+			DataSourceReference: image,
+		})
+	}
+	input := &v3client.VMIntentInput{Metadata: current.Metadata, Spec: spec}
+	if err := nx.updateVM(ctx, vm, input); err != nil {
+		return fmt.Errorf("nutanix: attach ISO to VM %s slot %d: %w", vm.ID, slot, err)
+	}
+	return nil
+}
+
+// DetachISOFromSlot ejects the image of the slot's CD-ROM and keeps the drive.
+// A missing or already empty drive is not an error and sends no update.
+func (nx *Nutanix) DetachISOFromSlot(ctx context.Context, vm VMRef, slot int) error {
+	index, err := nutanixCDIndex(slot)
+	if err != nil {
+		return err
+	}
+	current, err := nx.getVM(ctx, vm)
+	if err != nil {
+		return fmt.Errorf("nutanix: detach ISO from VM %s slot %d: %w", vm.ID, slot, err)
+	}
+	spec := current.Spec
+	if spec == nil || spec.Resources == nil {
+		return nil
+	}
+	cd := ideCDROMAt(spec.Resources.DiskList, index)
+	if cd == nil || cd.DataSourceReference == nil {
+		return nil
+	}
+	cd.DataSourceReference = nil
+	cd.DiskSizeMib = nil // an empty CD-ROM carries no size
+	input := &v3client.VMIntentInput{Metadata: current.Metadata, Spec: spec}
+	if err := nx.updateVM(ctx, vm, input); err != nil {
+		return fmt.Errorf("nutanix: detach ISO from VM %s slot %d: %w", vm.ID, slot, err)
+	}
+	return nil
+}
+
+// DeleteISO deletes the uploaded image (its UUID is the isoRef) from the image
+// service and waits for the task.
+func (nx *Nutanix) DeleteISO(ctx context.Context, isoRef string) error {
+	if !isUUID(isoRef) {
+		return fmt.Errorf("nutanix: delete image: %q is not an image UUID", isoRef)
+	}
+	svc, err := nx.client()
+	if err != nil {
+		return err
+	}
+	resp, err := svc.DeleteImage(ctx, isoRef)
+	if err != nil {
+		return fmt.Errorf("nutanix: delete image %s: %w", isoRef, err)
+	}
+	if resp != nil && resp.Status != nil && resp.Status.ExecutionContext != nil {
+		if taskID, ok := taskUUIDFromExecCtx(resp.Status.ExecutionContext.TaskUUID); ok {
+			if err := nx.waitTask(ctx, taskID); err != nil {
+				return fmt.Errorf("nutanix: delete image %s: %w", isoRef, err)
+			}
+		}
 	}
 	return nil
 }

@@ -36,11 +36,11 @@ func SupportsKickstart(p Provider) bool {
 
 // SupportsSeed reports whether the provider's backend implements SeedCapable,
 // so nodes may pick configuration-disk (seed) outputs in the deploy form.
-// Proxmox only for now; each other driver is added in stage S4 together with
-// its SeedCapable implementation (a test keeps the two in agreement).
+// Every driver implements it (Proxmox in S3, the others in S4); a test keeps the
+// two in agreement.
 func SupportsSeed(p Provider) bool {
 	switch p {
-	case ProviderProxmox:
+	case ProviderProxmox, ProviderVSphere, ProviderHyperV, ProviderNutanix, ProviderXCPng, ProviderWorkstation:
 		return true
 	default:
 		return false

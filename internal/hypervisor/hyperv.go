@@ -36,10 +36,16 @@ type HyperV struct {
 	cfg    HyperVConfig
 	mu     sync.Mutex
 	client *winrm.Client // lazily initialised; guarded by mu
+
+	// runner, when set, replaces the WinRM call (tests only).
+	runner func(ctx context.Context, script string) (string, error)
 }
 
-// compile-time assertion that *HyperV satisfies the interface.
-var _ Hypervisor = (*HyperV)(nil)
+// compile-time assertions that *HyperV satisfies the interfaces.
+var (
+	_ Hypervisor  = (*HyperV)(nil)
+	_ SeedCapable = (*HyperV)(nil)
+)
 
 // NewHyperV builds a Hyper-V (WinRM) client from cfg.
 func NewHyperV(cfg HyperVConfig) (*HyperV, error) {
@@ -98,6 +104,9 @@ func (h *HyperV) getClient() (*winrm.Client, error) {
 // On a non-zero exit code the stderr output is included in the returned error
 // so callers get actionable diagnostics.
 func (h *HyperV) runPS(ctx context.Context, script string) (string, error) {
+	if h.runner != nil {
+		return h.runner(ctx, script)
+	}
 	c, err := h.getClient()
 	if err != nil {
 		return "", err
@@ -243,6 +252,14 @@ func (h *HyperV) CreateVM(ctx context.Context, spec VMSpec) (VMRef, error) {
 			i, sizeBytes,
 		)
 	}
+	if spec.MAC != "" {
+		// Seed deploy: the configuration disk names the adapter by this MAC.
+		mac, err := hypervStaticMAC(spec.MAC)
+		if err != nil {
+			return VMRef{}, fmt.Errorf("hyperv: CreateVM %q: %w", spec.Name, err)
+		}
+		fmt.Fprintf(&diskPS, "Set-VMNetworkAdapter -VM $vm -StaticMacAddress '%s'\n", mac)
+	}
 
 	script := fmt.Sprintf(`
 $ErrorActionPreference = 'Stop'
@@ -337,6 +354,90 @@ if ($dvd) {
 		return fmt.Errorf("hyperv: DetachISO VM %s: %w", vm.ID, err)
 	}
 	return nil
+}
+
+// hypervDVDsSorted is the PowerShell prologue of the SeedCapable methods: the
+// VM's DVD drives ordered by controller then location, so slot N is index N.
+// The classic AttachISO/DetachISO keep their own unsorted "-First 1" scripts.
+const hypervDVDsSorted = `$dvds = @(Get-VMDvdDrive -VMName '%s' -ErrorAction SilentlyContinue | Sort-Object ControllerNumber, ControllerLocation)`
+
+// AttachISOToSlot mounts isoRef on DVD drive slot (0 = installer, 1 = seed).
+// A missing drive is added with Add-VMDvdDrive (the next free SCSI location);
+// slot 1 needs slot 0 to exist first.
+//
+// LAB-DEPENDENT (design open question 6): two SCSI DVD drives on a Generation
+// 2 VM next to the data disks. Only the installer drive is placed in the
+// firmware boot order (SetBootDiskThenCD takes the first DVD).
+func (h *HyperV) AttachISOToSlot(ctx context.Context, vm VMRef, slot int, isoRef string) error {
+	if slot != SlotInstaller && slot != SlotSeed {
+		return fmt.Errorf("hyperv: unknown CD slot %d", slot)
+	}
+	name, err := h.vmName(ctx, vm)
+	if err != nil {
+		return fmt.Errorf("hyperv: AttachISOToSlot: %w", err)
+	}
+	script := fmt.Sprintf("\n$ErrorActionPreference = 'Stop'\n"+hypervDVDsSorted+"\n"+
+		"if ($dvds.Count -gt %d) {\n"+
+		"    $dvd = $dvds[%d]\n"+
+		"    Set-VMDvdDrive -VMName '%s' -ControllerNumber $dvd.ControllerNumber -ControllerLocation $dvd.ControllerLocation -Path '%s'\n"+
+		"} elseif ($dvds.Count -eq %d) {\n"+
+		"    Add-VMDvdDrive -VMName '%s' -Path '%s'\n"+
+		"} else { throw 'DVD slot %d needs the lower slots first' }\n",
+		psLit(name), slot, slot, psLit(name), psLit(isoRef), slot, psLit(name), psLit(isoRef), slot)
+	if _, err := h.runPS(ctx, script); err != nil {
+		return fmt.Errorf("hyperv: AttachISOToSlot VM %s slot %d: %w", vm.ID, slot, err)
+	}
+	return nil
+}
+
+// DetachISOFromSlot empties DVD drive slot (the drive stays; works while the VM
+// runs on Generation 2). A slot without a drive is not an error.
+func (h *HyperV) DetachISOFromSlot(ctx context.Context, vm VMRef, slot int) error {
+	if slot != SlotInstaller && slot != SlotSeed {
+		return fmt.Errorf("hyperv: unknown CD slot %d", slot)
+	}
+	name, err := h.vmName(ctx, vm)
+	if err != nil {
+		return fmt.Errorf("hyperv: DetachISOFromSlot: %w", err)
+	}
+	script := fmt.Sprintf("\n$ErrorActionPreference = 'Stop'\n"+hypervDVDsSorted+"\n"+
+		"if ($dvds.Count -gt %d) {\n"+
+		"    $dvd = $dvds[%d]\n"+
+		"    Set-VMDvdDrive -VMName '%s' -ControllerNumber $dvd.ControllerNumber -ControllerLocation $dvd.ControllerLocation -Path $null\n"+
+		"}\n",
+		psLit(name), slot, slot, psLit(name))
+	if _, err := h.runPS(ctx, script); err != nil {
+		return fmt.Errorf("hyperv: DetachISOFromSlot VM %s slot %d: %w", vm.ID, slot, err)
+	}
+	return nil
+}
+
+// DeleteISO deletes an uploaded ISO from the host. The path must be a file
+// directly under cfg.ISOPath (the value UploadISO/FindISO return), never a
+// reparse point, so a forged reference cannot delete anything else.
+func (h *HyperV) DeleteISO(ctx context.Context, isoRef string) error {
+	if err := checkWinISORef(h.cfg.ISOPath, isoRef); err != nil {
+		return fmt.Errorf("hyperv: DeleteISO: %w", err)
+	}
+	if _, err := h.runPS(ctx, winDeleteISOScript(isoRef)); err != nil {
+		return fmt.Errorf("hyperv: DeleteISO %q: %w", isoRef, err)
+	}
+	return nil
+}
+
+// hypervStaticMAC turns a colon or dash separated MAC into the 12 hex digits
+// Set-VMNetworkAdapter -StaticMacAddress takes.
+func hypervStaticMAC(mac string) (string, error) {
+	s := strings.NewReplacer(":", "", "-", "").Replace(mac)
+	if len(s) != 12 {
+		return "", fmt.Errorf("invalid MAC address %q", mac)
+	}
+	for _, c := range s {
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return "", fmt.Errorf("invalid MAC address %q", mac)
+		}
+	}
+	return strings.ToUpper(s), nil
 }
 
 // SetBootFromCD places the DVD drive first in the Gen 2 firmware boot order so

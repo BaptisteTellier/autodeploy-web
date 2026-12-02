@@ -161,7 +161,6 @@ func TestDeployStartSeedRefusals(t *testing.T) {
 	}{
 		{"mixed outputs", func(v url.Values) { v.Set("node_1_output", "classic1") }, 422, "either configuration disks or customised ISOs"},
 		{"kickstart and seed", func(v url.Values) { v.Set("remote_ks", "on") }, 422, "kickstart cannot be combined"},
-		{"provider without seed support", func(v url.Values) { v.Set("provider", "vsphere") }, 422, "cannot deploy configuration disks"},
 		{"seed with install mode none", func(v url.Values) {
 			seedOutput(t, s, "seed3", map[string]any{"InstallMode": "none"})
 			v.Set("node_1_output", "seed3")
@@ -194,8 +193,8 @@ func TestDeployPageOffersSeedOutputs(t *testing.T) {
 		if strings.Contains(p, "ZgotmplZ") {
 			t.Errorf("%s: ZgotmplZ in the deploy page", lang)
 		}
-		// Only Proxmox can deploy configuration disks (the JS twin of SupportsSeed).
-		if !strings.Contains(p, `const DEPLOY_SEED_PROVIDERS = ["proxmox"];`) {
+		// Every provider can deploy configuration disks (the JS twin of SupportsSeed).
+		if !strings.Contains(p, `const DEPLOY_SEED_PROVIDERS = ["proxmox","vsphere","hyperv","nutanix","xcpng","workstation"];`) {
 			t.Errorf("%s: seed provider list missing or wrong", lang)
 		}
 		// The seed output is a picker option flagged as a seed, the classic one is not.

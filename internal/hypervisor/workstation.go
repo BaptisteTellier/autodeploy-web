@@ -55,10 +55,16 @@ type Workstation struct {
 	client   *winrm.Client  // lazily initialised; guarded by mu
 	vncPorts map[string]int // vmxPath → VNC port; guarded by mu
 	nextPort int            // next VNC port to hand out; guarded by mu
+
+	// runner, when set, replaces the WinRM call (tests only).
+	runner func(ctx context.Context, script string) (string, error)
 }
 
-// compile-time assertion that *Workstation satisfies the Hypervisor interface.
-var _ Hypervisor = (*Workstation)(nil)
+// compile-time assertions that *Workstation satisfies the interfaces.
+var (
+	_ Hypervisor  = (*Workstation)(nil)
+	_ SeedCapable = (*Workstation)(nil)
+)
 
 // NewWorkstation constructs a Workstation backend from cfg, applying defaults
 // and validating required fields.
@@ -164,6 +170,9 @@ func (w *Workstation) getClient() (*winrm.Client, error) {
 // vmrun.exe writes its error messages to stdout rather than stderr, so stderr
 // alone is often empty on failure — both streams are surfaced.
 func (w *Workstation) runPS(ctx context.Context, script string) (string, error) {
+	if w.runner != nil {
+		return w.runner(ctx, script)
+	}
 	c, err := w.getClient()
 	if err != nil {
 		return "", err
@@ -335,7 +344,15 @@ func buildVMX(name string, spec VMSpec, isoPath, vnet string, vncPort int) strin
 	sb.WriteString(`ethernet0.connectionType = "custom"` + "\n")
 	fmt.Fprintf(&sb, `ethernet0.vnet = "%s"`+"\n", vnet)
 	sb.WriteString(`ethernet0.virtualDev = "e1000e"` + "\n")
-	sb.WriteString(`ethernet0.addressType = "generated"` + "\n")
+	if spec.MAC != "" {
+		// Seed deploy: the configuration disk names the adapter by this MAC.
+		// Workstation accepts a static address in 00:50:56:00:00:00-3F:FF:FF
+		// (the range GenerateMAC draws from) without extra keys.
+		sb.WriteString(`ethernet0.addressType = "static"` + "\n")
+		fmt.Fprintf(&sb, `ethernet0.address = "%s"`+"\n", spec.MAC)
+	} else {
+		sb.WriteString(`ethernet0.addressType = "generated"` + "\n")
+	}
 
 	// Default boot order: disk first, CD-ROM second.
 	// Note: on EFI/UEFI VMs, bios.bootOrder is a best-effort hint on
@@ -477,6 +494,100 @@ func (w *Workstation) AttachISO(ctx context.Context, vm VMRef, isoRef string) er
 func (w *Workstation) DetachISO(ctx context.Context, vm VMRef) error {
 	if err := w.patchVMXLine(ctx, vm.ID, "sata0:1.present", "FALSE"); err != nil {
 		return fmt.Errorf("workstation: DetachISO: %w", err)
+	}
+	return nil
+}
+
+// SeedCapable CD drives. Slot 0 is the classic sata0:1 drive; the seed is
+// sata0:2 on the same SATA controller.
+const (
+	workstationInstallerCD = "sata0:1"
+	workstationSeedCD      = "sata0:2"
+)
+
+// workstationDetachWhileRunning is the lab-dependent assumption (design open
+// question 5). The .vmx is only edited with the VM powered off: Workstation
+// keeps the running configuration in memory and rewrites the file at power-off,
+// so an edit made while the VM runs is not honoured. A seed deploy detaches the
+// CDs after the install, with the VM running, so the drive is disconnected live
+// with `vmrun disconnectNamedDevice` instead. That releases the ISO (it can then
+// be deleted) but does not change the .vmx: a later power cycle reconnects the
+// drive at start-up if its file still exists, and with the file deleted the
+// drive just stays disconnected (msg.autoAnswer answers the "cannot connect"
+// question). Set it to false to refuse a detach while the VM runs.
+const workstationDetachWhileRunning = true
+
+func workstationCDDevice(slot int) (string, error) {
+	switch slot {
+	case SlotInstaller:
+		return workstationInstallerCD, nil
+	case SlotSeed:
+		return workstationSeedCD, nil
+	}
+	return "", fmt.Errorf("workstation: unknown CD slot %d", slot)
+}
+
+// AttachISOToSlot sets the CD image of slot in the .vmx (slot 0 writes the same
+// sata0:1 keys as AttachISO; slot 1 creates sata0:2). The VM must be powered off.
+func (w *Workstation) AttachISOToSlot(ctx context.Context, vm VMRef, slot int, isoRef string) error {
+	dev, err := workstationCDDevice(slot)
+	if err != nil {
+		return err
+	}
+	if slot == SlotInstaller {
+		return w.AttachISO(ctx, vm, isoRef)
+	}
+	for _, kv := range [][2]string{
+		{dev + ".deviceType", "cdrom-image"},
+		{dev + ".fileName", isoRef},
+		{dev + ".startConnected", "TRUE"},
+		{dev + ".present", "TRUE"},
+	} {
+		if err := w.patchVMXLine(ctx, vm.ID, kv[0], kv[1]); err != nil {
+			return fmt.Errorf("workstation: AttachISOToSlot: %w", err)
+		}
+	}
+	return nil
+}
+
+// DetachISOFromSlot empties CD slot. With the VM off it marks the drive not
+// present in the .vmx; with the VM running it disconnects the drive through
+// vmrun (see workstationDetachWhileRunning). An already empty slot is fine.
+func (w *Workstation) DetachISOFromSlot(ctx context.Context, vm VMRef, slot int) error {
+	dev, err := workstationCDDevice(slot)
+	if err != nil {
+		return err
+	}
+	state, err := w.Status(ctx, vm)
+	if err != nil {
+		return fmt.Errorf("workstation: DetachISOFromSlot: %w", err)
+	}
+	if state != PowerRunning {
+		if err := w.patchVMXLine(ctx, vm.ID, dev+".present", "FALSE"); err != nil {
+			return fmt.Errorf("workstation: DetachISOFromSlot: %w", err)
+		}
+		return nil
+	}
+	if !workstationDetachWhileRunning {
+		return fmt.Errorf("workstation: DetachISOFromSlot: the VM must be powered off to edit its .vmx")
+	}
+	script := fmt.Sprintf("\n$out = & '%s' -T ws disconnectNamedDevice '%s' '%s' 2>&1 | Out-String\n"+
+		"if ($LASTEXITCODE -ne 0 -and $out -notmatch 'not connected|already') { throw $out.Trim() }\n",
+		psLit(w.vmRun()), psLit(vm.ID), dev)
+	if _, err := w.runPS(ctx, script); err != nil {
+		return fmt.Errorf("workstation: DetachISOFromSlot: disconnect %s: %w", dev, err)
+	}
+	return nil
+}
+
+// DeleteISO deletes an uploaded ISO from the host. The path must be a file
+// directly under cfg.ISODir (what UploadISO and FindISO return).
+func (w *Workstation) DeleteISO(ctx context.Context, isoRef string) error {
+	if err := checkWinISORef(w.cfg.ISODir, isoRef); err != nil {
+		return fmt.Errorf("workstation: DeleteISO: %w", err)
+	}
+	if _, err := w.runPS(ctx, winDeleteISOScript(isoRef)); err != nil {
+		return fmt.Errorf("workstation: DeleteISO %q: %w", isoRef, err)
 	}
 	return nil
 }
