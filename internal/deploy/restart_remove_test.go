@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/BaptisteTellier/autodeploy-web/internal/hypervisor"
 )
 
 // After a restart a deployment has no hypervisor connection: Remove cannot
@@ -63,4 +65,72 @@ func TestRemoveAfterRestartKeepsVMIDs(t *testing.T) {
 	if all[0].View.Nodes[0].VMID != "101" {
 		t.Errorf("persisted VMID = %q, want 101", all[0].View.Nodes[0].VMID)
 	}
+}
+
+// reloaded saves one failed deployment with a created VM and reloads it, as
+// after a container restart.
+func reloaded(t *testing.T, hasWirer bool) *Manager {
+	t.Helper()
+	s, err := OpenStore(filepath.Join(t.TempDir(), "deployments.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	if err := s.Save(PersistedDeployment{View: View{
+		ID: "d1", Kind: "vsa", State: StateFailed, CreatedAt: time.Unix(1, 0), HasWirer: hasWirer,
+		Nodes: []NodeStatus{{Hostname: "vbr01", Role: "VSA", Step: "installing", VMID: "101", IP: "10.0.0.5"}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	return NewManager(s)
+}
+
+// A reloaded deployment given a hypervisor client again destroys its VMs on
+// Remove; a second client is refused.
+func TestAttachHVAfterRestart(t *testing.T) {
+	m := reloaded(t, true)
+	if v, _ := m.Get("d1"); !v.View().HasWirer {
+		t.Error("HasWirer lost by the restart: Re-wire would not be offered")
+	}
+	hv := &mockHV{}
+	if err := m.AttachHV("d1", hv); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.AttachHV("d1", &mockHV{}); err != ErrHasClient {
+		t.Fatalf("second AttachHV: %v", err)
+	}
+	if err := m.AttachSpec("d1", Spec{HV: &mockHV{}}); err != ErrHasClient {
+		t.Fatalf("AttachSpec over a client: %v", err)
+	}
+	n, err := m.Remove(context.Background(), "d1")
+	if err != nil || n != 1 {
+		t.Fatalf("Remove: %d %v", n, err)
+	}
+	if !strings.Contains(strings.Join(hv.calls, ","), "destroy:101") {
+		t.Fatalf("VM not destroyed: %v", hv.calls)
+	}
+	if err := m.AttachHV("nope", hv); err == nil {
+		t.Error("unknown id accepted")
+	}
+}
+
+// AttachSpec makes RetryWire work again on a reloaded deployment.
+func TestAttachSpecRetryWire(t *testing.T) {
+	m := reloaded(t, true)
+	if _, err := m.RetryWire("d1", time.Minute); err == nil {
+		t.Fatal("RetryWire without a spec should fail")
+	}
+	spec := Spec{Label: "vsa", HV: &mockHV{}, Wirer: &mockWirer{},
+		Nodes: []NodeDeploy{{Name: "vbr01", Role: "VSA", Ref: hypervisor.VMRef{ID: "101"}, IP: "10.0.0.5"}}}
+	if err := m.AttachSpec("d1", spec); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := m.Get("d1"); !v.View().HasHV {
+		t.Error("AttachSpec did not attach the client")
+	}
+	d, err := m.RetryWire("d1", time.Minute)
+	if err != nil {
+		t.Fatalf("RetryWire: %v", err)
+	}
+	<-d.Done()
 }

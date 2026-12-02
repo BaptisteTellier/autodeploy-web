@@ -38,6 +38,10 @@ var ErrSeedLeft = errors.New("Seed still on hypervisor storage: clear it first")
 // console, target lookup) on a deployment whose VMs were removed.
 var ErrRemoved = errors.New("deploy: deployment was removed")
 
+// ErrHasClient is returned by AttachHV and AttachSpec when the deployment still
+// has its live hypervisor client (it was not reloaded after a restart).
+var ErrHasClient = errors.New("deploy: the deployment already has a hypervisor connection")
+
 // PreflightPorts are probed on every static node IP before any VM is created
 // (VBR REST, web UI, SSH, Veeam installer service).
 var PreflightPorts = []int{9419, 443, 22, 6160}
@@ -323,6 +327,7 @@ type Deployment struct {
 	canceled    bool                  // true when a STOP was requested (vs. a real failure)
 	lastLineAt  time.Time             // memory only: time of the last log line
 	wireStages  []string              // memory only: wiring stages reached, in order
+	hadWirer    bool                  // reloaded after a restart: the run had wiring configured
 }
 
 // View is a race-free snapshot of a Deployment's public fields.
@@ -364,7 +369,7 @@ func (d *Deployment) View() View {
 		CreatedAt:   d.CreatedAt,
 		FinishedAt:  d.FinishedAt,
 		Error:       d.Error,
-		HasWirer:    d.spec.Wirer != nil,
+		HasWirer:    d.spec.Wirer != nil || d.hadWirer,
 		Form:        d.form,
 		RetriedFrom: d.retriedFrom,
 		Seed:        hasSeedStatus(nodes),
@@ -680,6 +685,7 @@ func (m *Manager) loadFromStore() {
 			form:        p.View.Form,
 			retriedFrom: p.View.RetriedFrom,
 			log:         bus,
+			hadWirer:    p.View.HasWirer,
 		}
 		m.deployments[d.ID] = d
 	}
@@ -1296,6 +1302,50 @@ func (m *Manager) Remove(ctx context.Context, id string) (int, error) {
 		return removed, fmt.Errorf("destroyed %d VM(s); errors: %s", removed, strings.Join(errs, "; "))
 	}
 	return removed, nil
+}
+
+// AttachHV gives a deployment reloaded after a restart a hypervisor client
+// again (rebuilt by the server from the form snapshot and a password), so
+// Remove can destroy its VMs. It returns ErrHasClient when the deployment has
+// one, and does nothing for a removed deployment.
+func (m *Manager) AttachHV(id string, hv hypervisor.Hypervisor) error {
+	d, ok := m.Get(id)
+	if !ok {
+		return fmt.Errorf("deploy: deployment %q not found", id)
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.hv != nil {
+		return ErrHasClient
+	}
+	if d.State == StateRemoved || hv == nil {
+		return nil
+	}
+	d.hv = hv
+	return nil
+}
+
+// AttachSpec gives a deployment reloaded after a restart the spec rebuilt from
+// its form snapshot (hypervisor client and wirer included), so Retry and
+// RetryWire work again. The node refs and IPs of the spec are the caller's:
+// RetryWire needs the recorded VM ids. A removed deployment gets the spec (for
+// Retry) but no client, since its VMs are gone.
+func (m *Manager) AttachSpec(id string, spec Spec) error {
+	d, ok := m.Get(id)
+	if !ok {
+		return fmt.Errorf("deploy: deployment %q not found", id)
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.hv != nil {
+		return ErrHasClient
+	}
+	d.spec = spec
+	d.spec.Nodes = cloneNodes(spec.Nodes)
+	if d.State != StateRemoved {
+		d.hv = spec.HV
+	}
+	return nil
 }
 
 // Retry re-launches a finished/removed deployment with the same spec, returning

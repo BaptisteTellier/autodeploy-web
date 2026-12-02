@@ -137,7 +137,7 @@
 
   <!-- Viewer modal -->
   <div x-show="viewer.open" x-cloak
-       style="position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.6);"
+       class="adw-overlay" style="position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.6);"
        @click="viewer.open=false"
        @keydown.escape.window="viewer.open=false">
     <div class="ad-card" style="width:92%;max-width:1024px;height:84vh;display:flex;flex-direction:column;box-shadow:0 24px 60px rgba(0,0,0,.4);margin:auto;"
@@ -155,7 +155,7 @@
 
   <!-- Link modal -->
   <div x-show="linkModal.open" x-cloak
-       style="position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.6);"
+       class="adw-overlay" style="position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.6);"
        @click="linkModal.open=false"
        @keydown.escape.window="linkModal.open=false">
     <div class="ad-card" style="width:92%;max-width:640px;display:flex;flex-direction:column;box-shadow:0 24px 60px rgba(0,0,0,.4);margin:auto;" @click.stop>

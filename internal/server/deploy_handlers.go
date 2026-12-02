@@ -488,7 +488,8 @@ func (s *Server) handleDeployDetail(w http.ResponseWriter, r *http.Request) {
 		"Lines":        d.Snapshot(),
 		"SwaggerURL":   deploySwaggerURL(view),
 		"ApplianceURL": deployApplianceURL(view),
-		"Wiring":       view.HasWirer,
+		"Wiring":       view.HasWirer && view.HasHV, // stage chips: live runs only
+		"Reconnect":    s.reconnectFor(r, view),
 	})
 }
 
@@ -835,6 +836,15 @@ func (s *Server) handleDeployRemove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
+	// Reloaded after a restart: reconnect with the typed or saved password so
+	// the VMs are destroyed. Without one, the record is only marked removed.
+	if d, ok := s.deps.DeployManager.Get(id); ok {
+		if v := d.View(); !v.HasHV && v.State != deploy.StateRemoved {
+			if handled, _ := s.reconnectHV(w, r, v); handled {
+				return
+			}
+		}
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
 	defer cancel()
 	if _, err := s.deps.DeployManager.Remove(ctx, id); err != nil {
@@ -874,11 +884,18 @@ func (s *Server) handleDeployRetry(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 	// A deployment reloaded after a restart has no hypervisor connection and no
-	// stored secrets: send the user to the deploy form, prefilled from the
-	// record, to re-enter the passwords and launch again.
-	if v, ok := s.deps.DeployManager.Get(id); ok && !v.View().HasHV {
-		http.Redirect(w, r, "/deploy?copy="+url.QueryEscape(id), http.StatusSeeOther)
-		return
+	// stored secrets: rebuild its spec from the snapshot and the typed or saved
+	// passwords. With no password at all, send the user to the deploy form,
+	// prefilled from the record, as before.
+	if dd, ok := s.deps.DeployManager.Get(id); ok && !dd.View().HasHV {
+		v := dd.View()
+		if sub, err := s.reconnectRequest(r, v); err != nil || !hasHVSecret(sub, v) {
+			http.Redirect(w, r, "/deploy?copy="+url.QueryEscape(id), http.StatusSeeOther)
+			return
+		}
+		if !s.reconnectSpec(w, r, v, false) {
+			return
+		}
 	}
 	d, err := s.deps.DeployManager.Retry(id)
 	if err != nil {
@@ -900,6 +917,12 @@ func (s *Server) handleDeployRewire(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	wireTimeout := time.Duration(atoiMin(r.FormValue("wire_timeout"), 45, 5)) * time.Minute
+	// Reloaded after a restart: rebuild the spec, keeping the recorded VM ids.
+	if dd, ok := s.deps.DeployManager.Get(r.PathValue("id")); ok {
+		if v := dd.View(); !v.HasHV && v.State != deploy.StateRemoved && !s.reconnectSpec(w, r, v, true) {
+			return
+		}
+	}
 	d, err := s.deps.DeployManager.RetryWire(r.PathValue("id"), wireTimeout)
 	if errors.Is(err, deploy.ErrRemoved) {
 		http.Error(w, translate(lang, "deploy.err_removed"), http.StatusConflict)
@@ -1034,17 +1057,40 @@ func (s *Server) handleDeployStart(w http.ResponseWriter, r *http.Request) {
 	}
 	s.fillSavedSecrets(r)
 
+	spec, code, msg := s.buildDeploySpec(r)
+	if code != 0 {
+		http.Error(w, msg, code)
+		return
+	}
+	d, err := s.deps.DeployManager.Start(spec)
+	var inUse *deploy.SeedInUseError
+	if errors.As(err, &inUse) { // D16: this seed output is live in another deployment
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	http.Redirect(w, r, "/deploy/"+d.ID, http.StatusSeeOther)
+}
+
+// buildDeploySpec turns a deploy-form request into a deployment spec. On a
+// problem it returns the HTTP status and the (translated) message; code is 0
+// on success. The reconnect path after a restart (reconnectRequest) feeds it a
+// request rebuilt from the recorded form snapshot.
+func (s *Server) buildDeploySpec(r *http.Request) (deploy.Spec, int, string) {
+	lang := langFromRequest(r)
+
 	kind := topology.Kind(r.FormValue("kind"))
 	specs := topology.Catalog(kind)
 	if specs == nil {
-		http.Error(w, translate(lang, "deploy.err_kind"), http.StatusBadRequest)
-		return
+		return deploy.Spec{}, http.StatusBadRequest, translate(lang, "deploy.err_kind")
 	}
 
 	provider := hypervisor.Provider(strDefault(strings.TrimSpace(r.FormValue("provider")), string(hypervisor.ProviderProxmox)))
 	if !hypervisor.KnownProvider(provider) {
-		http.Error(w, translate(lang, "deploy.err_provider"), http.StatusBadRequest)
-		return
+		return deploy.Spec{}, http.StatusBadRequest, translate(lang, "deploy.err_provider")
 	}
 
 	ks := ksParams{
@@ -1056,8 +1102,7 @@ func (s *Server) handleDeployStart(w http.ResponseWriter, r *http.Request) {
 	// Remote kickstart types the GRUB command at the console; reject it up front
 	// for providers with no keystroke-injection API (Nutanix AHV, XCP-ng).
 	if ks.enabled && !hypervisor.SupportsKickstart(provider) {
-		http.Error(w, translate(lang, "deploy.err_ks_unsupported"), http.StatusUnprocessableEntity)
-		return
+		return deploy.Spec{}, http.StatusUnprocessableEntity, translate(lang, "deploy.err_ks_unsupported")
 	}
 
 	// Base roles come from the catalog; the form may APPEND extra VIA nodes
@@ -1080,16 +1125,14 @@ func (s *Server) handleDeployStart(w http.ResponseWriter, r *http.Request) {
 	for i := 0; i < nodeCount; i++ {
 		jobid := strings.TrimSpace(r.FormValue(fmt.Sprintf("node_%d_output", i)))
 		if jobid == "" {
-			http.Error(w, translate(lang, "deploy.err_output_missing"), http.StatusUnprocessableEntity)
-			return
+			return deploy.Spec{}, http.StatusUnprocessableEntity, translate(lang, "deploy.err_output_missing")
 		}
 		role := strings.TrimSpace(r.FormValue(fmt.Sprintf("node_%d_role", i)))
 		if role == "" {
 			if i < len(baseRoles) {
 				role = baseRoles[i]
 			} else {
-				http.Error(w, translate(lang, "deploy.err_output_missing"), http.StatusUnprocessableEntity)
-				return
+				return deploy.Spec{}, http.StatusUnprocessableEntity, translate(lang, "deploy.err_output_missing")
 			}
 		}
 		bootCmd := r.FormValue(fmt.Sprintf("node_%d_bootcmd", i))
@@ -1106,20 +1149,17 @@ func (s *Server) handleDeployStart(w http.ResponseWriter, r *http.Request) {
 
 		n, c, err := s.resolveOutputNode(jobid, role, diskSizes, ks, bootCmd)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
-			return
+			return deploy.Spec{}, http.StatusUnprocessableEntity, err.Error()
 		}
 		// Blocking review-panel checks, re-done here so a direct POST cannot
 		// bypass them: the media must match the node role, and two nodes cannot
 		// share a static IP.
 		if strings.HasPrefix(role, "VSA") != (c.ApplianceType == "VSA") {
-			http.Error(w, translate(lang, "deploy.role_mismatch")+" ("+role+")", http.StatusUnprocessableEntity)
-			return
+			return deploy.Spec{}, http.StatusUnprocessableEntity, translate(lang, "deploy.role_mismatch") + " (" + role + ")"
 		}
 		if !c.UseDHCP && c.StaticIP != "" {
 			if seenIP[c.StaticIP] {
-				http.Error(w, translate(lang, "deploy.ip_conflict")+" "+c.StaticIP, http.StatusUnprocessableEntity)
-				return
+				return deploy.Spec{}, http.StatusUnprocessableEntity, translate(lang, "deploy.ip_conflict") + " " + c.StaticIP
 			}
 			seenIP[c.StaticIP] = true
 		}
@@ -1141,21 +1181,17 @@ func (s *Server) handleDeployStart(w http.ResponseWriter, r *http.Request) {
 	if len(seedCfgs) > 0 {
 		switch {
 		case len(seedCfgs) != len(nodes):
-			http.Error(w, translate(lang, "deploy.err_seed_mixed"), http.StatusUnprocessableEntity)
-			return
+			return deploy.Spec{}, http.StatusUnprocessableEntity, translate(lang, "deploy.err_seed_mixed")
 		case ks.enabled:
-			http.Error(w, translate(lang, "deploy.err_seed_ks"), http.StatusUnprocessableEntity)
-			return
+			return deploy.Spec{}, http.StatusUnprocessableEntity, translate(lang, "deploy.err_seed_ks")
 		case !hypervisor.SupportsSeed(provider):
-			http.Error(w, translate(lang, "deploy.err_seed_unsupported"), http.StatusUnprocessableEntity)
-			return
+			return deploy.Spec{}, http.StatusUnprocessableEntity, translate(lang, "deploy.err_seed_unsupported")
 		}
 	}
 
 	hv, err := buildHypervisor(provider, r)
 	if err != nil {
-		http.Error(w, translate(lang, "deploy.err_destination")+err.Error(), http.StatusBadRequest)
-		return
+		return deploy.Spec{}, http.StatusBadRequest, translate(lang, "deploy.err_destination") + err.Error()
 	}
 
 	// Bridge and VLAN are shared across all nodes on the same host.
@@ -1187,24 +1223,20 @@ func (s *Server) handleDeployStart(w http.ResponseWriter, r *http.Request) {
 		if standalone {
 			tv, errKey := s.resolveTargetVBR(r)
 			if errKey == "deploy.err_target_removed" {
-				http.Error(w, translate(lang, errKey), http.StatusConflict)
-				return
+				return deploy.Spec{}, http.StatusConflict, translate(lang, errKey)
 			}
 			if errKey != "" {
-				http.Error(w, translate(lang, errKey), http.StatusUnprocessableEntity)
-				return
+				return deploy.Spec{}, http.StatusUnprocessableEntity, translate(lang, errKey)
 			}
 			wireCfg.TargetVBR = tv
 		} else {
 			// Normal (VSA-present) topology: creds come from the primary VSA output.
 			if primaryCfg.VeeamAdminPassword == "" {
-				http.Error(w, translate(lang, "deploy.err_no_admin_pw"), http.StatusUnprocessableEntity)
-				return
+				return deploy.Spec{}, http.StatusUnprocessableEntity, translate(lang, "deploy.err_no_admin_pw")
 			}
 			// D8: wiring must log in, which a temporary password refuses.
 			if bool(primaryCfg.VeeamAdminIsTempPassword) {
-				http.Error(w, translate(lang, "deploy.err_wire_temp_pw"), http.StatusUnprocessableEntity)
-				return
+				return deploy.Spec{}, http.StatusUnprocessableEntity, translate(lang, "deploy.err_wire_temp_pw")
 			}
 			// Optional license install over REST: a remote-kickstarted VSA cannot
 			// carry the .lic inside the ISO, so it boots unlicensed. When a license
@@ -1221,7 +1253,7 @@ func (s *Server) handleDeployStart(w http.ResponseWriter, r *http.Request) {
 	}
 
 	snap := deployFormSnapshot(r, nodeCount)
-	d, err := s.deps.DeployManager.Start(deploy.Spec{
+	return deploy.Spec{
 		Label:       string(kind),
 		Nodes:       nodes,
 		HV:          hv,
@@ -1233,17 +1265,7 @@ func (s *Server) handleDeployStart(w http.ResponseWriter, r *http.Request) {
 		Form:        snap,
 		SkipIPCheck: r.FormValue("skip_ip_check") != "",
 		Ready:       seedReadyHook(seedCfgs),
-	})
-	var inUse *deploy.SeedInUseError
-	if errors.As(err, &inUse) { // D16: this seed output is live in another deployment
-		http.Error(w, err.Error(), http.StatusConflict)
-		return
-	}
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	http.Redirect(w, r, "/deploy/"+d.ID, http.StatusSeeOther)
+	}, 0, ""
 }
 
 // applyAdvancedWiring copies the "Advanced" wiring options (node_exporter, syslog,

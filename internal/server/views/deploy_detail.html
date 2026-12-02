@@ -28,7 +28,7 @@
   </div>
 
   <!-- Actions: stop a running deployment, retry/re-wire/copy a finished one, or remove it (destroying its VMs) -->
-  <div x-data="{ showRemove:false, confirmed:false }" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+  <div x-data="{ showRemove:false, confirmed:false, reconnect:'', rpw:false }" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
     <span id="dep-actions" data-running="{{if or (eq (printf "%s" .Deployment.State) "running") (eq (printf "%s" .Deployment.State) "pending")}}1{{end}}" style="display:contents;">
       {{if or (eq (printf "%s" .Deployment.State) "running") (eq (printf "%s" .Deployment.State) "pending")}}
       <form method="POST" action="/deploy/{{.Deployment.ID}}/stop">
@@ -42,9 +42,12 @@
       <button type="submit" class="ad-btn ad-btn-secondary"><span class="mi">replay</span>{{t "deploy.retry"}}</button>
     </form>
     {{else}}
-    <a href="/deploy?copy={{.Deployment.ID}}" class="ad-btn ad-btn-secondary" title="{{t "deploy.redeploy_hint"}}"><span class="mi">replay</span>{{t "deploy.redeploy"}}</a>
+    <button type="button" id="reconnect-retry" class="ad-btn ad-btn-secondary" @click="reconnect='retry'"><span class="mi">replay</span>{{t "deploy.retry"}}</button>
+    <a href="/deploy?copy={{.Deployment.ID}}" class="ad-btn ad-btn-secondary" title="{{t "deploy.redeploy_hint"}}"><span class="mi">edit_note</span>{{t "deploy.redeploy"}}</a>
     {{end}}
-    {{if and .Deployment.HasWirer (eq (printf "%s" .Deployment.State) "failed")}}
+    {{if and .Deployment.HasWirer (eq (printf "%s" .Deployment.State) "failed") (not .Deployment.HasHV)}}
+    <button type="button" id="reconnect-rewire" class="ad-btn ad-btn-secondary" @click="reconnect='rewire'"><span class="mi">cable</span>{{t "deploy.rewire"}}</button>
+    {{else if and .Deployment.HasWirer (eq (printf "%s" .Deployment.State) "failed")}}
     <form method="POST" action="/deploy/{{.Deployment.ID}}/rewire" style="display:flex;align-items:center;gap:6px;">
       <input name="wire_timeout" type="number" min="5" value="{{or (.Deployment.Form.Text.wire_timeout) "45"}}"
              class="ad-input mono" style="width:62px;height:34px;"
@@ -78,7 +81,7 @@
 
     <!-- Confirmation modal -->
     <div x-show="showRemove" x-cloak
-         style="position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.4);padding:16px;"
+         class="adw-overlay" style="position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.4);padding:16px;"
          @click.self="showRemove=false" @keydown.escape.window="showRemove=false">
       <div class="ad-card" style="max-width:28rem;width:100%;box-shadow:0 24px 60px rgba(0,0,0,.4);">
         <div class="ad-card-body" style="display:flex;flex-direction:column;gap:14px;">
@@ -86,21 +89,68 @@
           {{if .Deployment.HasHV}}<p style="font-size:13px;color:var(--body);line-height:1.5;">{{t "deploy.remove_warning"}}</p>{{end}}
           <p style="font-size:12px;color:var(--faint);font-family:var(--font-mono);">{{len .Deployment.Nodes}} VM(s) · {{.Deployment.Kind}}</p>
           {{if .Deployment.Seed}}<p style="font-size:12px;color:var(--body);line-height:1.5;">{{t "deploy.seed_remove_wait_note"}}</p>{{end}}
-          {{if not .Deployment.HasHV}}<p style="font-size:12px;color:#8C2A1F;line-height:1.5;">{{t "deploy.remove_no_hv"}}</p>{{end}}
-          {{if and .Deployment.Seed (not .Deployment.HasHV)}}<p style="font-size:12px;color:#8C2A1F;line-height:1.5;">{{t "deploy.seed_remove_manual"}}</p>{{end}}
+          {{if .Deployment.HasHV}}
           <label class="ad-checkrow" style="align-items:flex-start;">
             <input type="checkbox" x-model="confirmed" class="ad-check" style="margin-top:2px;">
-            <span style="font-size:13px;color:var(--body);">{{if .Deployment.HasHV}}{{t "deploy.remove_confirm"}}{{else}}{{t "deploy.remove_confirm_no_hv"}}{{end}}</span>
+            <span style="font-size:13px;color:var(--body);">{{t "deploy.remove_confirm"}}</span>
           </label>
           <div style="display:flex;justify-content:flex-end;gap:8px;">
             <button type="button" @click="showRemove=false" class="ad-btn ad-btn-secondary">{{t "deploy.cancel"}}</button>
             <form method="POST" action="/deploy/{{.Deployment.ID}}/remove">
-              <button type="submit" :disabled="!confirmed" class="ad-btn ad-btn-red" style="font-weight:700;">{{if .Deployment.HasHV}}{{t "deploy.remove_button"}}{{else}}{{t "deploy.remove_button_no_hv"}}{{end}}</button>
+              <button type="submit" :disabled="!confirmed" class="ad-btn ad-btn-red" style="font-weight:700;">{{t "deploy.remove_button"}}</button>
             </form>
           </div>
+          {{else}}
+          {{$vms := false}}{{range .Deployment.Nodes}}{{if .VMID}}{{$vms = true}}{{end}}{{end}}
+          <form method="POST" action="/deploy/{{.Deployment.ID}}/remove" id="reconnect-remove" class="space-y-3"
+                @input="rpw = {{if and $vms .Reconnect.HVSaved}}true{{else}}[...$el.querySelectorAll('input[type=password]')].some(i => i.value){{end}}"
+                x-init="rpw = {{if and $vms .Reconnect.HVSaved}}true{{else}}false{{end}}">
+            {{if $vms}}
+            <p style="font-size:12px;color:var(--body);line-height:1.5;">{{t "deploy.reconnect_intro"}}</p>
+            <ul class="mono" style="font-size:12px;color:var(--body);margin:0;padding-left:18px;">
+              {{range .Deployment.Nodes}}{{if .VMID}}<li>{{.Hostname}} · VM id {{.VMID}}</li>{{end}}{{end}}
+            </ul>
+            {{if .Reconnect.HVSaved}}<p style="font-size:12px;color:var(--vg-deep);">{{t "deploy.reconnect_saved"}}</p>
+            {{else}}{{template "reconnect_fields" .Reconnect.HV}}{{end}}
+            {{end}}
+            {{if $vms}}<p x-show="!rpw" style="font-size:12px;color:#8C2A1F;line-height:1.5;">{{t "deploy.remove_no_hv"}}</p>{{end}}
+            {{if .Deployment.Seed}}<p x-show="!rpw" style="font-size:12px;color:#8C2A1F;line-height:1.5;">{{t "deploy.seed_remove_manual"}}</p>{{end}}
+            <label class="ad-checkrow" style="align-items:flex-start;">
+              <input type="checkbox" x-model="confirmed" class="ad-check" style="margin-top:2px;">
+              <span style="font-size:13px;color:var(--body);" x-text="rpw ? {{tjs "deploy.remove_confirm"}} : {{tjs "deploy.remove_confirm_no_hv"}}"></span>
+            </label>
+            <div style="display:flex;justify-content:flex-end;gap:8px;">
+              <button type="button" @click="showRemove=false" class="ad-btn ad-btn-secondary">{{t "deploy.cancel"}}</button>
+              <button type="submit" :disabled="!confirmed" class="ad-btn ad-btn-red" style="font-weight:700;"
+                      x-text="rpw ? {{tjs "deploy.remove_button"}} : {{tjs "deploy.remove_button_no_hv"}}"></button>
+            </div>
+          </form>
+          {{end}}
         </div>
       </div>
     </div>
+
+    {{if not .Deployment.HasHV}}
+    <!-- Retry / Re-wire after a restart: the passwords that are never recorded -->
+    <div x-show="reconnect" x-cloak id="reconnect-dialog"
+         class="adw-overlay" style="position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.4);padding:16px;"
+         @click.self="reconnect=''" @keydown.escape.window="reconnect=''">
+      <div class="ad-card" style="max-width:28rem;width:100%;box-shadow:0 24px 60px rgba(0,0,0,.4);">
+        <form method="POST" :action="'/deploy/{{.Deployment.ID}}/' + reconnect" class="ad-card-body" style="display:flex;flex-direction:column;gap:12px;">
+          <h3 style="font-family:var(--font-display);font-size:17px;font-weight:600;color:var(--ink);" x-text="reconnect==='rewire' ? {{tjs "deploy.rewire"}} : {{tjs "deploy.retry"}}"></h3>
+          <p style="font-size:12px;color:var(--body);line-height:1.5;">{{t "deploy.reconnect_retry_intro"}}</p>
+          {{if .Reconnect.HVSaved}}<p style="font-size:12px;color:var(--vg-deep);">{{t "deploy.reconnect_saved"}}</p>
+          {{else}}{{template "reconnect_fields" .Reconnect.HV}}{{end}}
+          {{template "reconnect_fields" .Reconnect.Wire}}
+          <template x-if="reconnect==='rewire'"><input type="hidden" name="wire_timeout" value="{{or (.Deployment.Form.Text.wire_timeout) "45"}}"></template>
+          <div style="display:flex;justify-content:flex-end;gap:8px;">
+            <button type="button" @click="reconnect=''" class="ad-btn ad-btn-secondary">{{t "deploy.cancel"}}</button>
+            <button type="submit" class="ad-btn ad-btn-primary" x-text="reconnect==='rewire' ? {{tjs "deploy.rewire"}} : {{tjs "deploy.retry"}}"></button>
+          </div>
+        </form>
+      </div>
+    </div>
+    {{end}}
   </div>
 
   {{if .Deployment.Error}}
@@ -111,7 +161,9 @@
       {{if $h.key}}
       <div id="failure-hint" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
         <span><strong>{{t "hint.possible_cause"}}</strong> {{t $h.key}}</span>
-        {{if and (eq $h.action "rewire") .Deployment.HasWirer (eq (printf "%s" .Deployment.State) "failed")}}
+        {{if and (eq $h.action "rewire") .Deployment.HasWirer (eq (printf "%s" .Deployment.State) "failed") (not .Deployment.HasHV)}}
+        <button type="button" class="ad-btn ad-btn-secondary" style="height:28px;font-size:12px;" onclick="document.getElementById('reconnect-rewire').click()"><span class="mi" style="font-size:15px;">cable</span>{{t "deploy.rewire"}}</button>
+        {{else if and (eq $h.action "rewire") .Deployment.HasWirer (eq (printf "%s" .Deployment.State) "failed")}}
         <form method="POST" action="/deploy/{{.Deployment.ID}}/rewire"><button type="submit" class="ad-btn ad-btn-secondary" style="height:28px;font-size:12px;"><span class="mi" style="font-size:15px;">cable</span>{{t "deploy.rewire"}}</button></form>
         {{end}}
       </div>
@@ -557,3 +609,7 @@
 
 </div>
 {{end}}
+
+{{define "reconnect_fields"}}{{range .}}<label class="block"><span class="ad-flabel">{{t (printf "deploy.%s" .)}}</span>
+            <input name="{{.}}" type="password" autocomplete="off" class="ad-input mono"></label>
+          {{end}}{{end}}
