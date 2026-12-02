@@ -195,6 +195,14 @@ func funcMapForLang(lang string) template.FuncMap {
 	return fm
 }
 
+// partialViews are template fragments shared by several pages (the users editor
+// and the interface-name table). They define named templates and are never
+// rendered as pages: parseTemplates parses them into every page set instead.
+var partialViews = map[string]bool{
+	"views/users_editor.html":    true,
+	"views/interface_names.html": true,
+}
+
 // parseTemplates returns lang → (page-name → parsed template). Each page is
 // parsed together with layout.html in its own template set (which avoids
 // collisions on the shared `{{define "content"}}` block) and once per
@@ -212,8 +220,18 @@ func parseTemplates() map[string]map[string]*template.Template {
 	for _, lang := range supportedLangs {
 		fm := funcMapForLang(lang)
 		set := make(map[string]*template.Template)
+		var partials []string
 		for _, m := range matches {
-			if m == "views/layout.html" {
+			if partialViews[m] {
+				body, err := viewsFS.ReadFile(m)
+				if err != nil {
+					panic(err)
+				}
+				partials = append(partials, string(body))
+			}
+		}
+		for _, m := range matches {
+			if m == "views/layout.html" || partialViews[m] {
 				continue
 			}
 			body, err := viewsFS.ReadFile(m)
@@ -224,6 +242,11 @@ func parseTemplates() map[string]map[string]*template.Template {
 			t, err = t.Parse(string(layout))
 			if err != nil {
 				panic(err)
+			}
+			for _, p := range partials {
+				if t, err = t.Parse(p); err != nil {
+					panic(err)
+				}
 			}
 			t, err = t.Parse(string(body))
 			if err != nil {

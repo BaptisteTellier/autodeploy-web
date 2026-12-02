@@ -90,7 +90,7 @@ var reskinEN = map[string]string{
 
 	// wizard (6-step rebuild)
 	"wiz.page_title":         "Guided ISO wizard",
-	"wiz.page_subtitle":      "Same job as the expert form, six clear steps with inline help.",
+	"wiz.page_subtitle":      "Same job as the expert form, in clear steps with inline help.",
 	"wiz.steplabel.1":        "Source",
 	"wiz.steplabel.2":        "System",
 	"wiz.steplabel.3":        "Network",
@@ -251,7 +251,7 @@ var reskinFR = map[string]string{
 
 	// wizard (6-step rebuild)
 	"wiz.page_title":         "Assistant ISO guidé",
-	"wiz.page_subtitle":      "Le même travail que le formulaire expert, en six étapes claires avec aide intégrée.",
+	"wiz.page_subtitle":      "Le même travail que le formulaire expert, en étapes claires avec aide intégrée.",
 	"wiz.steplabel.1":        "Source",
 	"wiz.steplabel.2":        "Système",
 	"wiz.steplabel.3":        "Réseau",

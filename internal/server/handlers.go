@@ -84,6 +84,7 @@ func (s *Server) handleNewJob(w http.ResponseWriter, r *http.Request) {
 		"LicenseFiles":    listDir(filepath.Join(s.deps.DataDir, "license"), []string{".lic"}),
 		"Jobs":            s.deps.JobManager.List(),
 	}
+	addSeedEditorData(data, cfg)
 	s.render(w, r, "views/form.html", data)
 }
 
@@ -129,6 +130,7 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 			"LicenseFiles":    listDir(filepath.Join(s.deps.DataDir, "license"), []string{".lic"}),
 			"Jobs":            s.deps.JobManager.List(),
 		}
+		addSeedEditorData(data, cfg)
 		for k, v := range extra {
 			data[k] = v
 		}

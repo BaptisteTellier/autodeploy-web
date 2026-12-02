@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -36,17 +37,59 @@ func modeFromRequest(r *http.Request) string {
 // data the classic form needs so the wizard's inputs (which reuse the exact
 // form field names) can be pre-filled and validated identically.
 func (s *Server) handleWizard(w http.ResponseWriter, r *http.Request) {
-	// Fresh random secrets: the wizard never shows the public example values.
-	cfg := config.Defaults()
-	config.FreshSecrets().Apply(&cfg)
-	s.render(w, r, "views/wizard.html", map[string]any{
+	// Method: ?method=seed|legacy first, then config.DefaultMethod. Each method
+	// starts from its own defaults (and fresh random secrets: the wizard never
+	// shows the public example values).
+	method := config.DefaultMethod
+	switch r.URL.Query().Get("method") {
+	case "seed":
+		method = config.MethodSeed
+	case "legacy":
+		method = config.MethodLegacy
+	}
+	cfg := config.BaseFor(method)
+	if method == config.MethodSeed {
+		config.FreshSeedSecrets().Apply(&cfg)
+	} else {
+		config.FreshSecrets().Apply(&cfg)
+	}
+	data := map[string]any{
 		"Config":          cfg,
+		"Seed":            method == config.MethodSeed,
+		"Method":          map[bool]string{true: "seed", false: "legacy"}[method == config.MethodSeed],
+		"InstallModes":    config.InstallModesBuild,
+		"StaticAdapter":   "",
+		"InterfaceHelp":   config.InterfaceNameHelp,
 		"ApplianceTypes":  config.ApplianceTypes,
 		"KeyboardLayouts": config.KeyboardLayouts,
 		"Timezones":       config.Timezones,
 		"SourceISOs":      listDir(filepath.Join(s.deps.DataDir, "iso"), []string{".iso"}),
 		"LicenseFiles":    listDir(filepath.Join(s.deps.DataDir, "license"), []string{".lic"}),
+	}
+	addSeedEditorData(data, cfg)
+	s.render(w, r, "views/wizard.html", data)
+}
+
+// addSeedEditorData adds what the users editor partial needs: the value lists
+// and the current users as JSON. html/template only escapes a string, so the
+// array is encoded here and read back by the component through a data
+// attribute.
+func addSeedEditorData(data map[string]any, cfg config.Config) {
+	users := cfg.Users
+	if users == nil {
+		users = []config.SeedUser{}
+	}
+	usersJSON, _ := json.Marshal(users)
+	lists, _ := json.Marshal(map[string][]string{
+		"vbr":    config.VBRRolesUser,
+		"scopes": config.APIScopes,
 	})
+	data["UserRoles"] = config.UserRoles
+	data["APIScopes"] = config.APIScopes
+	data["VBRRolesUser"] = config.VBRRolesUser
+	data["VBRRoleHostAdmin"] = config.VBRRoleHostAdmin
+	data["UsersJSON"] = string(usersJSON)
+	data["EditorLists"] = string(lists)
 }
 
 // handleSetMode persists the chosen UI mode in a cookie and redirects. Expert

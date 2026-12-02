@@ -1,0 +1,127 @@
+{{define "users_editor"}}
+<!-- Users editor (seed method). The component usersEditor() lives in app.js and
+     writes the users as JSON into the hidden "Users" field. Inputs here carry no
+     name attribute on purpose: only the hidden field is submitted. The scope
+     variable cfg.ApplianceType comes from the page (formApp or wizardApp). -->
+<div x-data="usersEditor()" data-users="{{.UsersJSON}}" data-lists="{{.EditorLists}}" @change="reloadIfUsers($event)" style="display:flex;flex-direction:column;gap:12px;">
+  <input type="hidden" name="Users" id="users-json" value="{{.UsersJSON}}" :value="usersJSON(cfg.ApplianceType==='VSA')">
+  <div class="ad-info"><span class="mi">info</span><div>{{t "ue.help"}}</div></div>
+  <div x-show="users.length===0" style="font-size:12.5px;color:var(--faint);">{{t "ue.empty"}}</div>
+
+  <template x-for="(u, i) in users" :key="u.id">
+    <div class="ue-card" style="border:1px solid var(--line);border-radius:9px;padding:14px;background:var(--card);">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
+        <span class="ad-grouplabel"><span>{{t "ue.user"}}</span> <span x-text="i+1"></span></span>
+        <button type="button" class="ad-del" title="{{t "ue.remove"}}" @click="remove(i)"><span class="mi">delete</span></button>
+      </div>
+
+      <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;">
+        <label style="display:block;">
+          <span class="ad-flabel">{{t "ue.name"}}</span>
+          <input type="text" x-model="u.name" autocomplete="off" spellcheck="false" class="ad-input mono">
+        </label>
+        <label style="display:block;">
+          <span class="ad-flabel">{{t "ue.role"}}</span>
+          <select x-model="u.role" @change="roleChanged(u)" class="ad-select">
+            {{range .UserRoles}}<option value="{{.}}" {{if eq . "Service Account"}}:disabled="cfg.ApplianceType!=='VSA'"{{end}}>{{.}}</option>{{end}}
+          </select>
+          <small x-show="u.role==='Service Account' && cfg.ApplianceType!=='VSA'" style="color:#8C2A1F;font-size:11px;">{{t "ue.sa_vsa_only"}}</small>
+        </label>
+        <div>
+          <span class="ad-flabel">{{t "ue.password"}}</span>
+          <div style="display:flex;gap:7px;">
+            <input type="password" data-secret autocomplete="new-password" spellcheck="false" x-model="u.password" class="ad-input mono" style="flex:1;min-width:0;">
+            <button type="button" class="ad-gen" title="{{t "form.generate"}}" @click="u.password=genCompliantPassword()"><span class="mi">casino</span></button>
+          </div>
+        </div>
+        <label style="display:block;">
+          <span class="ad-flabel">{{t "ue.description"}}</span>
+          <input type="text" x-model="u.description" class="ad-input">
+        </label>
+      </div>
+
+      <label class="ad-checkrow" style="margin-top:12px;"><input type="checkbox" class="ad-check" x-model="u.temp"> {{t "ue.temp"}} {{helpTip "ue.temp_hint"}}</label>
+
+      <!-- MFA: Host Administrator and Security Officer only; not with a temporary password -->
+      <div x-show="(u.role==='Host Administrator' || u.role==='Security Officer') && !u.temp" style="margin-top:12px;padding-top:12px;border-top:1px dashed var(--line);">
+        <label class="ad-checkrow"><input type="checkbox" class="ad-check" x-model="u.mfa" :disabled="u.role==='Security Officer'"> {{t "ue.mfa"}}</label>
+        <small x-show="u.role==='Security Officer'" style="color:var(--faint);font-size:11px;">{{t "ue.mfa_so_forced"}}</small>
+        <div x-show="u.mfa || u.role==='Security Officer'" style="margin-top:8px;max-width:26rem;">
+          <span class="ad-flabel">{{t "ue.mfa_key"}}</span>
+          <div style="display:flex;gap:7px;">
+            <input type="password" data-secret autocomplete="new-password" spellcheck="false" maxlength="16" x-model="u.mfaKey" @input="u.mfaKey=cleanBase32(u.mfaKey)" class="ad-input mono" style="flex:1;min-width:0;text-transform:uppercase;">
+            <button type="button" class="ad-gen" title="{{t "form.generate"}}" @click="u.mfaKey=genBase32(16)"><span class="mi">casino</span></button>
+          </div>
+        </div>
+      </div>
+
+      <!-- VBR roles: VSA only, Host Administrator or User -->
+      <div x-show="cfg.ApplianceType==='VSA' && (u.role==='Host Administrator' || u.role==='User')" style="margin-top:12px;padding-top:12px;border-top:1px dashed var(--line);">
+        <span class="ad-flabel">{{t "ue.vbr_roles"}}</span>
+        <div x-show="u.role==='Host Administrator'">
+          <label class="ad-checkrow"><input type="checkbox" class="ad-check" value="{{.VBRRoleHostAdmin}}" x-model="u.vbrRoles"> {{.VBRRoleHostAdmin}}</label>
+          <small style="color:var(--faint);font-size:11px;">{{t "ue.vbr_ha_note"}}</small>
+        </div>
+        <div x-show="u.role==='User'">
+          <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 16px;">
+            {{range .VBRRolesUser}}<label class="ad-checkrow"><input type="checkbox" class="ad-check" value="{{.}}" x-model="u.vbrRoles"> {{.}}</label>{{end}}
+          </div>
+          <label style="display:block;margin-top:8px;">
+            <span class="ad-flabel">{{t "ue.vbr_extra"}}</span>
+            <input type="text" x-model="u.vbrExtra" class="ad-input mono">
+          </label>
+        </div>
+      </div>
+
+      <!-- API keys: Host Administrator only -->
+      <div x-show="u.role==='Host Administrator'" style="margin-top:12px;padding-top:12px;border-top:1px dashed var(--line);">
+        <div style="display:flex;align-items:center;justify-content:space-between;">
+          <span class="ad-flabel" style="margin:0;">{{t "ue.api_keys"}}</span>
+          <button type="button" class="ad-btn ad-btn-secondary" @click="addKey(u)"><span class="mi" style="font-size:16px;">add</span>{{t "ue.api_add"}}</button>
+        </div>
+        <template x-for="(k, j) in u.apiKeys" :key="k.id">
+          <div style="border:1px solid var(--line);border-radius:8px;padding:12px;margin-top:10px;background:var(--sunken);">
+            <div style="display:flex;justify-content:flex-end;">
+              <button type="button" class="ad-del" title="{{t "ue.remove"}}" @click="u.apiKeys.splice(j,1)"><span class="mi">delete</span></button>
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;">
+              <div style="grid-column:span 2;">
+                <span class="ad-flabel">{{t "ue.api_value"}}</span>
+                <div style="display:flex;gap:7px;">
+                  <input type="password" data-secret autocomplete="new-password" spellcheck="false" x-model="k.value" class="ad-input mono" style="flex:1;min-width:0;">
+                  <button type="button" class="ad-gen" title="{{t "form.generate"}}" @click="k.value=genAPIKeyValue()"><span class="mi">casino</span></button>
+                </div>
+                <small style="color:var(--faint);font-size:11px;">{{t "ue.api_value_hint"}}</small>
+              </div>
+              <label style="display:block;">
+                <span class="ad-flabel">{{t "ue.api_name"}}</span>
+                <input type="text" x-model="k.name" class="ad-input mono">
+              </label>
+              <label style="display:block;">
+                <span class="ad-flabel">{{t "ue.api_days"}}</span>
+                <input type="number" min="1" max="365" x-model.number="k.validForDays" class="ad-input mono">
+              </label>
+              <label style="display:block;grid-column:span 2;">
+                <span class="ad-flabel">{{t "ue.api_desc"}}</span>
+                <input type="text" x-model="k.description" class="ad-input">
+              </label>
+              <div style="grid-column:span 2;">
+                <span class="ad-flabel">{{t "ue.api_scopes"}}</span>
+                <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px 16px;">
+                  {{range .APIScopes}}<label class="ad-checkrow"><input type="checkbox" class="ad-check" value="{{.}}" x-model="k.scopes"> {{.}}</label>{{end}}
+                </div>
+                <label style="display:block;margin-top:8px;">
+                  <span class="ad-flabel">{{t "ue.api_scopes_extra"}}</span>
+                  <input type="text" x-model="k.scopesExtra" class="ad-input mono">
+                </label>
+              </div>
+            </div>
+          </div>
+        </template>
+      </div>
+    </div>
+  </template>
+
+  <div><button type="button" class="ad-btn ad-btn-secondary" @click="add()"><span class="mi" style="font-size:16px;">person_add</span>{{t "ue.add"}}</button></div>
+</div>
+{{end}}

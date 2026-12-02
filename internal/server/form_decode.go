@@ -181,11 +181,22 @@ func seedFromForm(c config.Config, r *http.Request,
 	c.VeeamAdminPassword = get("VeeamAdminPassword")
 	c.VeeamAdminMfaSecretKey = get("VeeamAdminMfaSecretKey")
 	c.VeeamAdminIsMfaEnabled = config.FlexBool(getBool("VeeamAdminIsMfaEnabled"))
+	c.VeeamAdminIsTempPassword = config.FlexBool(getBool("VeeamAdminIsTempPassword"))
+	c.VeeamSoIsTempPassword = config.FlexBool(getBool("VeeamSoIsTempPassword"))
 	c.VeeamSoIsEnabled = config.FlexBool(getBool("VeeamSoIsEnabled"))
 	c.VeeamSoPassword = get("VeeamSoPassword")
 	c.VeeamSoMfaSecretKey = get("VeeamSoMfaSecretKey")
 	c.VeeamSoIsMfaEnabled = config.FlexBool(getBool("VeeamSoIsMfaEnabled"))
 	c.VeeamSoRecoveryToken = get("VeeamSoRecoveryToken")
+
+	// Domain join (VSA only: the script refuses it elsewhere). Both credentials
+	// are passed on as typed; the script checks "exactly one".
+	if c.ApplianceType == "VSA" {
+		c.DomainAddress = get("DomainAddress")
+		c.DomainOneTimePassword = get("DomainOneTimePassword")
+		c.DomainKerberosTicketBase64 = get("DomainKerberosTicketBase64")
+		c.DomainComputerOU = get("DomainComputerOU")
+	}
 
 	// Options
 	c.NtpServer = getArray("NtpServer")
@@ -202,7 +213,7 @@ func seedFromForm(c config.Config, r *http.Request,
 		c.VIASingleDisk = getBool("VIASingleDisk")
 	}
 
-	// Users is a hidden JSON field (the editor arrives in S5). Bad JSON is a
+	// Users is a hidden JSON field written by the users editor. Bad JSON is a
 	// 400. MFA fields only make sense for Host Administrator and Security
 	// Officer; isTempPassword stays nil unless the field is present.
 	if raw := strings.TrimSpace(r.FormValue("Users")); raw != "" {

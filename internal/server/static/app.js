@@ -397,23 +397,32 @@ const LEGACY_ONLY_KEYS = [
   'VCSPConnection', 'VCSPUrl', 'VCSPLogin', 'VCSPPassword',
 ];
 // Form-only helper fields that are not Config keys.
-const FORM_ONLY_KEYS = new Set(['preset_name', 'install_method', 'static_adapter']);
+const FORM_ONLY_KEYS = new Set(['preset_name', 'install_method', 'static_adapter', 'domain_cred']);
+// Real booleans of the seed method. An unchecked box is absent from FormData, so
+// they start false for a seed form. NtpStrict defaults to true in the script and
+// is never forced for the customised-ISO method.
+const SEED_BOOL_KEYS = ['NtpStrict', 'VeeamAdminIsTempPassword', 'VeeamSoIsTempPassword'];
 
 function formToConfigJSON(fd) {
   // LegacyISOPatch is false only when the form says install_method=seed. A
-  // missing field (the wizard has none until S5) means the customised ISO:
-  // autodeploy.ps1 v2.10+ treats a missing LegacyISOPatch as seed mode, so it is
-  // always sent explicitly. It is not in REAL_BOOL_KEYS (their default is false).
+  // missing field means the customised ISO: autodeploy.ps1 v2.10+ treats a
+  // missing LegacyISOPatch as seed mode, so it is always sent explicitly. It is
+  // not in REAL_BOOL_KEYS (their default is false).
   const seed = fd.get('install_method') === 'seed';
   const out = { LegacyISOPatch: !seed };
-  if (seed) out.NtpStrict = false; // unchecked box = absent from FormData
+  if (seed) for (const k of SEED_BOOL_KEYS) out[k] = false;
   // Initialise booleans to false (unchecked checkboxes are absent from FormData).
   for (const k of REAL_BOOL_KEYS) out[k] = false;
   for (const k of STRING_BOOL_KEYS) out[k] = "false";
 
   for (const [k, v] of fd.entries()) {
     if (FORM_ONLY_KEYS.has(k)) continue;
-    if (k === 'NtpStrict') { out[k] = (v === 'on' || v === 'true'); continue; }
+    if (SEED_BOOL_KEYS.includes(k)) { out[k] = (v === 'on' || v === 'true'); continue; }
+    if (k === 'Users') {
+      // The users editor writes JSON into a hidden field; an empty field is no user.
+      try { out.Users = v ? JSON.parse(v) : []; } catch (e) { out.Users = []; }
+      continue;
+    }
     if (REAL_BOOL_KEYS.has(k)) { out[k] = (v === 'on' || v === 'true'); continue; }
     if (STRING_BOOL_KEYS.has(k)) { out[k] = (v === 'on' || v === 'true') ? "true" : "false"; continue; }
     if (INT_KEYS.has(k)) { out[k] = parseInt(v, 10) || 0; continue; }
@@ -423,7 +432,15 @@ function formToConfigJSON(fd) {
     }
     out[k] = v;
   }
-  if (seed) for (const k of LEGACY_ONLY_KEYS) delete out[k];
+  if (seed) {
+    for (const k of LEGACY_ONLY_KEYS) delete out[k];
+    // static_adapter is not a config key: it decides which of MacAddress and
+    // InterfaceName is kept. This matters because the wizard saves a preset as
+    // JSON, which does not go through form_decode.go.
+    if (fd.get('static_adapter') === 'name') out.MacAddress = '';
+    else out.InterfaceName = '';
+    if (out.UseDHCP) { out.MacAddress = ''; out.InterfaceName = ''; }
+  }
   return out;
 }
 
@@ -442,6 +459,12 @@ function applyConfigToForm(data) {
   for (const [k, v] of Object.entries(data)) {
     const el = document.querySelector(`[name="${CSS.escape(k)}"]`);
     if (!el) continue;
+    if (k === 'Users') {
+      // The users editor reloads itself from the hidden field on change.
+      el.value = JSON.stringify(Array.isArray(v) ? v : []);
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      continue;
+    }
     if (el.type === 'checkbox') {
       el.checked = (v === true || v === 'true' || v === 'True' || v === 1);
     } else if (ARRAY_KEYS.has(k)) {
@@ -464,20 +487,217 @@ function applyConfigToForm(data) {
       radio.dispatchEvent(new Event('change', { bubbles: true }));
     }
   }
+  // Domain join credential (seed form only): Kerberos ticket or one-time password.
+  if (data.DomainKerberosTicketBase64 || data.DomainOneTimePassword) {
+    const radio = document.querySelector('input[name="domain_cred"][value="' + (data.DomainKerberosTicketBase64 ? 'krb' : 'otp') + '"]');
+    if (radio) {
+      radio.checked = true;
+      radio.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+  }
+}
+
+// --- Users editor (seed method) ---------------------------------------------
+// The component behind views/users_editor.html. It keeps one object per user,
+// applies the script's role rules when it serialises, and the hidden "Users"
+// field carries the JSON. Rules (autodeploy.ps1 Test-SeedInput):
+//   isTempPassword  always written as an explicit boolean (a missing one means
+//                   true for the script, except for a Service Account);
+//   isMfaEnabled    Host Administrator and Security Officer only; a Security
+//                   Officer can never have it false, and no MFA key is allowed
+//                   together with a temporary password;
+//   vbrRoles        VSA only, Host Administrator (Backup Administrator only) or User;
+//   apiKeys         Host Administrator only.
+
+function cleanBase32(v) {
+  return String(v || '').toUpperCase().replace(/[^A-Z2-7]/g, '').slice(0, 16);
+}
+
+// API key value: vhmk_ followed by 64 characters (letters and digits).
+function genAPIKeyValue() {
+  const alpha = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+  const buf = new Uint8Array(64);
+  crypto.getRandomValues(buf);
+  let out = 'vhmk_';
+  for (let i = 0; i < 64; i++) out += alpha[buf[i] % alpha.length];
+  return out;
+}
+
+const SEED_ROLE_HA = 'Host Administrator';
+const SEED_ROLE_SO = 'Security Officer';
+const SEED_ROLE_USER = 'User';
+const SEED_ROLE_SA = 'Service Account';
+const SEED_VBR_HA = 'Backup Administrator';
+
+function splitList(v) {
+  return String(v || '').split(/[\n,]+/).map(s => s.trim()).filter(Boolean);
+}
+
+// seedUserToJSON turns the editor state of one user into the object the script
+// reads. vsa tells whether the appliance is a VSA (vbrRoles are VSA only).
+function seedUserToJSON(u, vsa) {
+  const role = u.role;
+  const o = { name: String(u.name || '').trim(), password: u.password || '', role };
+  const desc = String(u.description || '').trim();
+  if (desc) o.description = desc;
+  o.isTempPassword = !!u.temp;
+  if (role === SEED_ROLE_HA || role === SEED_ROLE_SO) {
+    const on = role === SEED_ROLE_SO ? !u.temp : (!!u.mfa && !u.temp);
+    if (on) {
+      o.isMfaEnabled = true;
+      if (u.mfaKey) o.mfaSecretKey = u.mfaKey;
+    } else if (role === SEED_ROLE_HA) {
+      o.isMfaEnabled = false;
+    }
+  }
+  if (vsa && (role === SEED_ROLE_HA || role === SEED_ROLE_USER)) {
+    const picked = (u.vbrRoles || []).slice();
+    const list = role === SEED_ROLE_HA
+      ? picked.filter(r => r === SEED_VBR_HA)
+      : picked.concat(splitList(u.vbrExtra));
+    if (list.length) o.vbrRoles = [...new Set(list)];
+  }
+  if (role === SEED_ROLE_HA && (u.apiKeys || []).length) {
+    o.apiKeys = u.apiKeys.map(k => {
+      const key = { value: k.value || '', name: String(k.name || '').trim() };
+      const d = String(k.description || '').trim();
+      if (d) key.description = d;
+      key.scopes = [...new Set((k.scopes || []).concat(splitList(k.scopesExtra)))];
+      key.validForDays = Number(k.validForDays) || 0;
+      return key;
+    });
+  }
+  return o;
+}
+
+// validateSeedUsers checks the serialised users with the script's rules and
+// returns an error message, or '' when they are fine.
+function validateSeedUsers(users, vsa) {
+  const seen = new Set();
+  for (let i = 0; i < users.length; i++) {
+    const u = users[i];
+    const at = 'User ' + (i + 1) + ': ';
+    if (!u.name) return at + 'name is required.';
+    if (u.name === 'veeamadmin' || u.name === 'veeamso') return at + 'the name cannot be veeamadmin or veeamso.';
+    if (seen.has(u.name)) return at + 'the name "' + u.name + '" is used twice.';
+    seen.add(u.name);
+    if (!u.password) return at + 'password is required.';
+    if (u.role === SEED_ROLE_SA && !vsa) return at + 'Service Account is available on VSA only.';
+    if (u.role !== SEED_ROLE_HA && u.role !== SEED_ROLE_SO && ('isMfaEnabled' in u || 'mfaSecretKey' in u))
+      return at + 'MFA is only for Host Administrator and Security Officer.';
+    if (u.mfaSecretKey && !/^[A-Z2-7]{16}$/.test(u.mfaSecretKey)) return at + 'MFA key must be 16 Base32 characters (A-Z, 2-7).';
+    if (u.vbrRoles && !vsa) return at + 'VBR roles are for a VSA only.';
+    if (u.apiKeys) {
+      if (u.role !== SEED_ROLE_HA) return at + 'API keys are for Host Administrator only.';
+      for (let j = 0; j < u.apiKeys.length; j++) {
+        const k = u.apiKeys[j];
+        const kt = at + 'API key ' + (j + 1) + ': ';
+        if (!k.value) return kt + 'value is required.';
+        if (!k.name) return kt + 'name is required.';
+        if (!k.scopes.length) return kt + 'pick at least one scope.';
+        if (!(k.validForDays >= 1 && k.validForDays <= 365)) return kt + 'validity must be 1 to 365 days.';
+      }
+    }
+  }
+  return '';
+}
+
+function usersEditor() {
+  let seq = 0;
+  let lists = { vbr: [], scopes: [] };
+
+  const fromJSONKey = raw => ({
+    id: ++seq,
+    value: raw.value || '',
+    name: raw.name || '',
+    description: raw.description || '',
+    scopes: (raw.scopes || []).filter(s => lists.scopes.includes(s)),
+    scopesExtra: (raw.scopes || []).filter(s => !lists.scopes.includes(s)).join(', '),
+    validForDays: raw.validForDays || 90,
+  });
+  const fromJSON = raw => {
+    const role = raw.role || SEED_ROLE_USER;
+    const vbr = raw.vbrRoles || [];
+    return {
+      id: ++seq,
+      name: raw.name || '',
+      password: raw.password || '',
+      role,
+      description: raw.description || '',
+      temp: raw.isTempPassword !== undefined ? raw.isTempPassword === true : role !== SEED_ROLE_SA,
+      mfa: raw.isMfaEnabled === true || role === SEED_ROLE_SO,
+      mfaKey: raw.mfaSecretKey || genBase32(16),
+      vbrRoles: vbr.filter(r => lists.vbr.includes(r)),
+      vbrExtra: vbr.filter(r => !lists.vbr.includes(r)).join(', '),
+      apiKeys: (raw.apiKeys || []).map(fromJSONKey),
+    };
+  };
+  const parse = text => {
+    try { const a = JSON.parse(text || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; }
+  };
+
+  return {
+    users: [],
+
+    init() {
+      try { lists = JSON.parse(this.$el.dataset.lists || '{}'); } catch (e) { /* keep empty lists */ }
+      lists.vbr = lists.vbr || [];
+      lists.scopes = lists.scopes || [];
+      this.users = parse(this.$el.dataset.users).map(fromJSON);
+    },
+
+    // vsa is passed in by the template so Alpine tracks the appliance type.
+    usersJSON(vsa) { return JSON.stringify(this.users.map(u => seedUserToJSON(u, vsa))); },
+
+    // Import fills the hidden field and fires a change event: reload from it.
+    reloadIfUsers(ev) {
+      const el = ev.target;
+      if (!el || el.name !== 'Users') return;
+      this.users = parse(el.value).map(fromJSON);
+    },
+
+    add() {
+      this.users.push({
+        id: ++seq, name: '', password: genCompliantPassword(), role: SEED_ROLE_USER,
+        description: '', temp: true, mfa: false, mfaKey: genBase32(16),
+        vbrRoles: [], vbrExtra: '', apiKeys: [],
+      });
+    },
+    remove(i) { this.users.splice(i, 1); },
+
+    // A role change resets the temporary-password default of the new role
+    // (ticked, except for a Service Account) and the forced MFA of a Security Officer.
+    roleChanged(u) {
+      u.temp = u.role !== SEED_ROLE_SA;
+      if (u.role === SEED_ROLE_SO) u.mfa = true;
+    },
+
+    addKey(u) {
+      u.apiKeys.push({
+        id: ++seq, value: genAPIKeyValue(), name: '', description: '',
+        scopes: [], scopesExtra: '', validForDays: 90,
+      });
+    },
+  };
 }
 
 // --- Wizard ------------------------------------------------------------------
 
 function wizardApp(initialIsos = [], msgs = {}) {
-  const TOTAL = 6; // Source · System · Network · Accounts · Advanced · Review
-  // The six advanced feature keys, in display order. Labels/icons/descriptions
-  // come from msgs.adv (passed in from the template so they stay translatable).
-  const ADV_KEYS = ['ntp', 'ha', 'mon', 'lic', 'vcsp'];
+  const TOTAL = 6; // Source · System · Network · Accounts · Advanced · Review (after step 0, the method)
+  // The method is fixed for the page: the method choice of step 0 reloads the
+  // wizard with ?method=, so each method starts from its own defaults.
+  const METHOD = msgs.method === 'seed' ? 'seed' : 'legacy';
+  // The advanced feature keys, in display order. Labels/icons/descriptions come
+  // from msgs.adv (passed in from the template so they stay translatable). The
+  // configuration disk has no node exporter, syslog or VCSP, and adds users.
+  const ADV_KEYS = METHOD === 'seed' ? ['ntp', 'ha', 'lic', 'users'] : ['ntp', 'ha', 'mon', 'lic', 'vcsp'];
 
   return {
     // --- State ---------------------------------------------------------------
-    step: 1,
-    maxReached: 1,
+    method: METHOD,
+    step: 0,
+    maxReached: 0,
     stepError: '',
     saving: false,
     summary: {},
@@ -485,17 +705,26 @@ function wizardApp(initialIsos = [], msgs = {}) {
 
     // Advanced step (step 5) two-phase model.
     advPhase: 'select',        // 'select' | 'config'
-    advSel: { ntp: false, ha: false, mon: false, lic: false, vcsp: false },
+    advSel: { ntp: false, ha: false, mon: false, lic: false, vcsp: false, users: false },
 
     // Minimal reactive config — only fields needed for conditional visibility.
-    cfg: {
+    // msgs.init (seed only) carries the server-side defaults of the method:
+    // DHCP on, the install mode, the NtpStrict default and so on.
+    cfg: Object.assign({
       ApplianceType: 'VSA',
       UseDHCP: false,
       VeeamAdminIsMfaEnabled: true,
       VeeamSoIsEnabled: true,
       VeeamSoIsMfaEnabled: true,
       NodeExporter: false,
-    },
+      InstallMode: 'install',
+      static_adapter: 'mac',
+      VeeamAdminIsTempPassword: false,
+      VeeamSoIsTempPassword: false,
+      NtpStrict: true,
+      DomainAddress: '',
+      domain_cred: 'otp',
+    }, msgs.init || {}),
 
     // ISO list + selection (single source of truth, avoids duplicate name= bug)
     isoList:     initialIsos,
@@ -508,19 +737,20 @@ function wizardApp(initialIsos = [], msgs = {}) {
     isoError: '',
 
     // --- Computed ------------------------------------------------------------
-    // currentIndex is 0-based; with a flat 6-step model it is simply step-1.
-    get currentIndex() { return this.step - 1; },
+    // currentIndex is 0-based: step 0 is the method choice, then six steps.
+    get currentIndex() { return this.step; },
     get totalSteps() { return TOTAL; },
 
-    // Stepper bubbles: one per step, label from msgs.stepLabels.
+    // Stepper bubbles: one per step (0 is the method choice), labels from
+    // msgs.stepLabels (the labels of the active method).
     get wizSteps() {
       const labels = msgs.stepLabels || ['Source', 'System', 'Network', 'Accounts', 'Advanced', 'Review'];
-      return labels.map((label, i) => ({ n: i + 1, label }));
+      return [{ n: 0, label: msgs.stepLabel0 || 'Method' }].concat(labels.map((label, i) => ({ n: i + 1, label })));
     },
 
-    // "Step X of 6" — with the "· Configure" suffix while in the advanced config phase.
+    // "Step X of 7" — with the "· Configure" suffix while in the advanced config phase.
     get stepLabel() {
-      const base = (msgs.stepOf || 'Step {s} of 6').replace('{s}', this.step);
+      const base = (msgs.stepOf || 'Step {s} of {t}').replace('{s}', this.step + 1).replace('{t}', TOTAL + 1);
       if (this.step === 5 && this.advPhase === 'config') {
         return msgs.stepConfigSuffix ? (base + msgs.stepConfigSuffix) : base;
       }
@@ -575,7 +805,7 @@ function wizardApp(initialIsos = [], msgs = {}) {
 
     // --- Navigation ----------------------------------------------------------
     goTo(stepId) {
-      if (stepId < 1 || stepId > TOTAL) return;
+      if (stepId < 0 || stepId > TOTAL) return;
       if (stepId > this.maxReached) return; // can't jump ahead
       this.step = stepId;
       this.advPhase = 'select';
@@ -616,7 +846,7 @@ function wizardApp(initialIsos = [], msgs = {}) {
       this.stepError = '';
       // Within the advanced config phase, Back returns to the select phase.
       if (this.step === 5 && this.advPhase === 'config') { this.advPhase = 'select'; return; }
-      if (this.step > 1) { this.step = this.step - 1; this.advPhase = 'select'; }
+      if (this.step > 0) { this.step = this.step - 1; this.advPhase = 'select'; }
     },
 
     skip() {
@@ -705,6 +935,8 @@ function wizardApp(initialIsos = [], msgs = {}) {
       try {
         const form = document.getElementById('wizard-form');
         const cfg = formToConfigJSON(new FormData(form));
+        // The users card only counts while it is selected.
+        if (this.method === 'seed' && !this.advSel.users) cfg.Users = [];
         const res = await fetch('/configs', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -750,6 +982,13 @@ function wizardApp(initialIsos = [], msgs = {}) {
         vcsp:         !!this.advSel.vcsp,
         ha:           !!this.advSel.ha && isChecked('HighAvailabilityEnabled'),
         debug:        isChecked('Debug'),
+        installMode:  get('InstallMode'),
+        domain:       (this.cfg.ApplianceType === 'VSA') ? get('DomainAddress') : '',
+        ntpStrict:    isChecked('NtpStrict'),
+        userCount:    (() => {
+          if (!this.advSel.users) return 0;
+          try { return JSON.parse(get('Users') || '[]').length; } catch (e) { return 0; }
+        })(),
       };
       // Auto-fill preset_name with the current hostname, but only if the user
       // hasn't manually changed it from the last auto-filled value.
@@ -757,6 +996,84 @@ function wizardApp(initialIsos = [], msgs = {}) {
       if (presetEl && (presetEl.value === '' || presetEl.value === this._lastAutoPresetName)) {
         presetEl.value = this.summary.hostname || '';
         this._lastAutoPresetName = presetEl.value;
+      }
+    },
+
+    // --- Per-step validation, configuration disk (light) ----------------------
+    _validateSeed(get, checked) {
+      const vsa = this.cfg.ApplianceType === 'VSA';
+      switch (this.step) {
+        case 1:
+          return '';
+        case 2: {
+          const h = get('Hostname');
+          if (!h) return 'Hostname is required.';
+          if (!/^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/.test(h))
+            return 'Hostname: letters, digits and hyphens, up to 63 characters (not at start/end).';
+          if (vsa && get('DomainAddress')) {
+            if (h.length > 15) return 'Hostname: 15 characters or fewer when a domain is joined.';
+            const krb = this.cfg.domain_cred === 'krb';
+            if (!get(krb ? 'DomainKerberosTicketBase64' : 'DomainOneTimePassword'))
+              return 'Domain join needs a credential: ' + (krb ? 'the Kerberos ticket.' : 'the one-time password.');
+          }
+          return '';
+        }
+        case 3: {
+          if (!this.cfg.UseDHCP) {
+            const ipRe = /^\d{1,3}(\.\d{1,3}){3}$/;
+            if (!ipRe.test(get('StaticIP'))) return 'Valid static IP required.';
+            if (!ipRe.test(get('Subnet'))) return 'Valid subnet mask required.';
+            if (!ipRe.test(get('Gateway'))) return 'Valid gateway IP required.';
+            if (!get('DNSServers')) return 'At least one DNS server required.';
+            if (this.cfg.static_adapter === 'name' && !get('InterfaceName')) return 'Interface name required.';
+          }
+          return '';
+        }
+        case 4: {
+          const pw = get('VeeamAdminPassword');
+          if (pw.length < 15) return 'Admin password must be at least 15 characters.';
+          if (!/[A-Z]/.test(pw)) return 'Admin password must contain at least one uppercase letter.';
+          if (!/[a-z]/.test(pw)) return 'Admin password must contain at least one lowercase letter.';
+          if (!/[0-9]/.test(pw)) return 'Admin password must contain at least one digit.';
+          if (!/[^A-Za-z0-9]/.test(pw)) return 'Admin password must contain at least one special character.';
+          if (this.cfg.VeeamAdminIsMfaEnabled && !this.cfg.VeeamAdminIsTempPassword) {
+            if (!/^[A-Z2-7]{16}$/.test(get('VeeamAdminMfaSecretKey'))) return 'Admin MFA key: exactly 16 Base32 chars (A-Z, 2-7).';
+          }
+          if (this.cfg.VeeamSoIsEnabled) {
+            // The Security Officer password and recovery token are optional here.
+            const soPw = get('VeeamSoPassword');
+            if (soPw) {
+              if (soPw.length < 15) return 'Security Officer password must be at least 15 characters.';
+              if (soPw === pw) return 'Security Officer password must differ from admin password.';
+            } else if (this.cfg.VeeamSoIsTempPassword) {
+              return 'A temporary Security Officer password needs a password.';
+            }
+            if (this.cfg.VeeamSoIsMfaEnabled && !this.cfg.VeeamSoIsTempPassword) {
+              if (!/^[A-Z2-7]{16}$/.test(get('VeeamSoMfaSecretKey'))) return 'Security Officer MFA key: exactly 16 Base32 chars (A-Z, 2-7).';
+            }
+            const token = get('VeeamSoRecoveryToken');
+            if (token && !/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(token))
+              return 'Security Officer recovery token must be a GUID.';
+          }
+          return '';
+        }
+        case 5: {
+          // The legacy 60-86400 second bounds do not apply here: the script only wants a positive number.
+          if (this.advSel.ha) {
+            const em = parseInt(document.querySelector('[name="ExternalManagersInstallationTimeout"]')?.value || '0', 10);
+            const ha = parseInt(document.querySelector('[name="HighAvailabilityTimeout"]')?.value || '0', 10);
+            if (!(em > 0)) return 'External managers timeout must be a positive number of seconds.';
+            if (!(ha > 0)) return 'HA timeout must be a positive number of seconds.';
+          }
+          if (this.advSel.users) {
+            let users = [];
+            try { users = JSON.parse(get('Users') || '[]'); } catch (e) { return 'The users list is not valid.'; }
+            return validateSeedUsers(users, vsa);
+          }
+          return '';
+        }
+        default:
+          return '';
       }
     },
 
@@ -770,6 +1087,10 @@ function wizardApp(initialIsos = [], msgs = {}) {
         const el = document.querySelector(`[name="${CSS.escape(name)}"]`);
         return el ? el.checked : false;
       };
+
+      // Configuration-disk steps have their own light checks (the script and
+      // ValidateSeed stay the authority). Step 6 is shared.
+      if (this.method === 'seed' && this.step >= 1 && this.step <= 5) return this._validateSeed(get, checked);
 
       switch (this.step) {
         // --- Step 1: Source (appliance type + source ISO) ---
