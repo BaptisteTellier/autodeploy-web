@@ -677,6 +677,8 @@ type OutputJobInfo struct {
 	TotalSize    int64
 	Seed         bool   // configuration disk (cloud-init seed) output
 	SeedFile     string // <Hostname>_seed.iso
+	Hostname     string // from the output's configuration ("" when unreadable)
+	Appliance    string // ApplianceType (VSA, VIA, VIAHR, VIAiscsi)
 }
 
 // friendlyJobName builds a compact, human-readable label for a job output
@@ -750,8 +752,10 @@ func (s *Server) handleMediaOutput(w http.ResponseWriter, r *http.Request) {
 			total += f.Size
 		}
 		jobDir := filepath.Join(dir, e.Name())
-		_, meth, _, _, seedFile, _ := loadOutputMeta(jobDir)
+		ocfg, meth, _, _, seedFile, _ := loadOutputMeta(jobDir)
 		jobs = append(jobs, OutputJobInfo{
+			Hostname:     ocfg.Hostname,
+			Appliance:    ocfg.ApplianceType,
 			JobID:        e.Name(),
 			FriendlyName: friendlyJobName(jobDir, e.Name()),
 			ModTime:      modTime,

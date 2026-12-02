@@ -60,6 +60,8 @@
                  :checked="allChecked" @change="toggleAll()">
         </th>
         <th>{{t "th.job"}}</th>
+        <th>{{t "th.hostname"}}</th>
+        <th>{{t "th.appliance"}}</th>
         <th>{{t "th.date"}}</th>
         <th>{{t "th.files"}}</th>
         <th>{{t "th.total_size"}}</th>
@@ -80,6 +82,8 @@
           {{if .Seed}}<div style="margin-top:4px;"><span class="ad-chip" title="{{t "out.seed_badge_hint"}}"><span class="mi" style="font-size:13px;">album</span> {{t "out.seed_badge"}}</span></div>{{end}}
           <div class="idcell" style="margin-top:2px;color:var(--faint);">{{short8 .JobID}}…</div>
         </td>
+        <td class="mono" style="font-size:12.5px;">{{or .Hostname "—"}}</td>
+        <td>{{if .Appliance}}<span class="ad-tag">{{.Appliance}}</span>{{else}}—{{end}}</td>
         <td class="mono" style="font-size:11.5px;color:var(--muted);white-space:nowrap;" data-sort-value="{{.ModTime.Unix}}">
           {{.ModTime.Format "2006-01-02 15:04"}}
         </td>
@@ -87,9 +91,9 @@
         <td style="color:var(--body);white-space:nowrap;" data-sort-value="{{.TotalSize}}">{{humanSize .TotalSize}}</td>
         <td style="text-align:right;white-space:nowrap;">
           <a href="/deploy?output={{.JobID}}" class="ad-iconbtn" title="{{t "journey.deploy_this"}}" aria-label="{{t "journey.deploy_this"}}" style="display:inline-flex;color:var(--vg-deep);"><span class="mi">rocket_launch</span></a>
-          <a href="/media/output/{{.JobID}}" class="ad-iconbtn" title="{{t "out.open_label"}}" style="display:inline-flex;color:var(--vg-deep);"><span class="mi">folder_open</span></a>
-          <a href="/jobs/{{.JobID}}" class="ad-iconbtn" title="{{t "out.job_label"}}" style="display:inline-flex;color:var(--body);"><span class="mi">search</span></a>
-          <button type="button" class="ad-del" style="display:inline-flex;vertical-align:middle;" title="{{t "common.delete"}}"
+          <a href="/media/output/{{.JobID}}" class="ad-iconbtn" title="{{t "out.open_label"}}" aria-label="{{t "out.open_label"}}" style="display:inline-flex;color:var(--vg-deep);"><span class="mi">folder_open</span></a>
+          <a href="/jobs/{{.JobID}}" class="ad-iconbtn" title="{{t "out.job_label"}}" aria-label="{{t "out.job_label"}}" style="display:inline-flex;color:var(--body);"><span class="mi">search</span></a>
+          <button type="button" class="ad-del" style="display:inline-flex;vertical-align:middle;" title="{{t "common.delete"}}" aria-label="{{t "common.delete"}}"
                   @click="adwConfirm({{tjs "out.confirm_delete_one"}}, {danger:true}).then(ok => { if (ok) fetch('/media/output/'+{{jsonStr .JobID}},{method:'DELETE'}).then(()=>location.reload()) })">
             <span class="mi">delete</span>
           </button>

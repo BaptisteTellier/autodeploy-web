@@ -1,6 +1,7 @@
 package server
 
 import (
+	"html/template"
 	"io/fs"
 	"path/filepath"
 	"regexp"
@@ -80,5 +81,27 @@ func TestViewKeysTranslated(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// TestListsColumns: built media list the hostname and appliance type; the
+// build list hides the Exit column when no build has a non-zero exit code;
+// deployments offer "Remove from history".
+func TestListsColumns(t *testing.T) {
+	s, h := newSeedServer(t)
+	seedOutput(t, s, "out9", nil)
+	p := getPage(t, s, h, "/media/output", "en")
+	if !strings.Contains(p, "vsa-out9") || !strings.Contains(p, `<span class="ad-tag">VSA</span>`) {
+		t.Error("hostname or appliance column missing on built media")
+	}
+	if b := getPage(t, s, h, "/builds", "en"); strings.Contains(b, translate("en", "th.exit")+"<") {
+		t.Error("Exit column shown with no non-zero exit code")
+	}
+	ws := getPage(t, s, h, "/media/workspace", "fr")
+	if !strings.Contains(ws, `adwUpload(this, &#39;ws-status&#39;)`) && !strings.Contains(ws, `adwUpload(this, 'ws-status')`) {
+		t.Error("workspace upload does not use adwUpload")
+	}
+	if !strings.Contains(ws, template.HTMLEscapeString(translate("fr", "media.large_file_hint"))) {
+		t.Error("large file hint missing")
 	}
 }

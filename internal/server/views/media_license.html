@@ -43,7 +43,7 @@
         <label class="ad-btn ad-btn-primary" style="cursor:pointer;">
           <span class="mi">upload</span>{{t "lic.upload_label"}}
           <input type="file" name="file" accept=".lic" style="display:none;"
-                 onchange="document.getElementById('upload-status').textContent={{tjs "ws.uploading"}}; this.form.submit();">
+                 onchange="adwUpload(this, 'upload-status')">
         </label>
       </form>
     </div>
@@ -55,7 +55,7 @@
       <span class="ad-card-ico"><span class="mi">key</span></span>
       <span class="ad-card-title">{{t "lic.card_title"}}</span>
       <span style="font-size:12px;color:var(--muted);background:var(--sunken);padding:2px 9px;border-radius:999px;">{{len .Files}}</span>
-      <span id="upload-status" style="margin-left:auto;font-size:12px;color:var(--muted);"></span>
+      <span id="upload-status" data-uploading="{{t "ws.uploading"}}" style="margin-left:auto;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;"></span>
     </div>
     {{if not .Files}}
     <div style="padding:34px 18px;text-align:center;font-size:13px;color:var(--faint);">

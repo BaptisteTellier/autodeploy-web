@@ -949,39 +949,25 @@ function wizardApp(initialIsos = [], msgs = {}) {
       this.isoStatus = 'uploading';
       this.isoError = '';
 
-      return new Promise((resolve, reject) => {
-        const fd = new FormData();
-        fd.append('file', file);
-        const xhr = new XMLHttpRequest();
-        xhr.open('POST', '/media/workspace/upload');
-        xhr.upload.addEventListener('progress', e => {
-          if (e.lengthComputable) this.isoProgress = Math.round((e.loaded / e.total) * 100);
-        });
-        xhr.addEventListener('load', async () => {
-          if (xhr.status >= 200 && xhr.status < 400) {
-            this.isoStatus = 'done';
-            this.isoProgress = 100;
-            // Refresh the ISO list from the server and switch to select mode
-            try {
-              const list = await fetch('/library/iso').then(r => r.json());
-              if (Array.isArray(list)) this.isoList = list;
-            } catch (_) {}
-            this.isoSelected = file.name;
-            this.isoMode = 'select';
-            resolve(file.name);
-          } else {
-            this.isoStatus = 'error';
-            this.isoError = xhr.responseText || 'Unknown error';
-            reject(new Error(this.isoError));
-          }
-        });
-        xhr.addEventListener('error', () => {
-          this.isoStatus = 'error';
-          this.isoError = 'Network error';
-          reject(new Error('Network error'));
-        });
-        xhr.send(fd);
-      });
+      const fd = new FormData();
+      fd.append('file', file);
+      try {
+        await adwXHRUpload('/media/workspace/upload', fd, pct => { this.isoProgress = pct; });
+      } catch (e) {
+        this.isoStatus = 'error';
+        this.isoError = e.message;
+        throw e;
+      }
+      this.isoStatus = 'done';
+      this.isoProgress = 100;
+      // Refresh the ISO list from the server and switch to select mode
+      try {
+        const list = await fetch('/library/iso').then(r => r.json());
+        if (Array.isArray(list)) this.isoList = list;
+      } catch (_) {}
+      this.isoSelected = file.name;
+      this.isoMode = 'select';
+      return file.name;
     },
 
     // --- Generators ----------------------------------------------------------
@@ -1375,3 +1361,38 @@ function wizardApp(initialIsos = [], msgs = {}) {
     if (mark && !document.title.startsWith(mark)) document.title = mark + document.title.replace(/^[✓✗] /, '');
   };
 })();
+
+// adwXHRUpload posts a FormData with upload progress (fetch has none).
+// onProgress gets 0-100; the promise rejects with the server's error text.
+window.adwXHRUpload = function (url, fd, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', url);
+    xhr.upload.addEventListener('progress', e => {
+      if (e.lengthComputable && onProgress) onProgress(Math.round((e.loaded / e.total) * 100));
+    });
+    xhr.addEventListener('load', () => {
+      if (xhr.status >= 200 && xhr.status < 400) resolve(xhr);
+      else reject(new Error((xhr.responseText || xhr.statusText || String(xhr.status)).trim()));
+    });
+    xhr.addEventListener('error', () => reject(new Error(adwMsg('networkError'))));
+    xhr.send(fd);
+  });
+};
+
+// adwUpload uploads the form of a file input with a progress text in the
+// status element (data-uploading holds the "Uploading…" label), then reloads
+// the page; an error is shown in a dialog and the page stays as it was.
+window.adwUpload = function (input, statusId) {
+  const form = input.form;
+  const st = document.getElementById(statusId);
+  const label = (st && st.dataset.uploading) || '';
+  if (st) st.textContent = label;
+  adwXHRUpload(form.action, new FormData(form), pct => { if (st) st.textContent = label + ' ' + pct + ' %'; })
+    .then(() => location.reload())
+    .catch(e => {
+      if (st) st.textContent = '';
+      input.value = '';
+      adwAlert(adwMsg('uploadFailed') + ' ' + e.message);
+    });
+};

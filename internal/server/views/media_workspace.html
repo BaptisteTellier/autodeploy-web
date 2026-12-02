@@ -52,11 +52,13 @@
         <label class="ad-btn ad-btn-primary" style="cursor:pointer;">
           <span class="mi">upload</span>{{t "ws.upload_label"}}
           <input type="file" name="file" accept=".iso" style="display:none;"
-                 onchange="document.getElementById('ws-status').textContent={{tjs "ws.uploading"}}; this.form.submit();">
+                 onchange="adwUpload(this, 'ws-status')">
         </label>
       </form>
     </div>
   </div>
+
+  <p style="font-size:12px;color:var(--muted);margin:-6px 0 0;"><span class="mi" style="font-size:14px;vertical-align:-2px;">info</span> {{t "media.large_file_hint"}}</p>
 
   <!-- File list -->
   <div class="ad-card">
@@ -64,7 +66,7 @@
       <span class="ad-card-ico"><span class="mi">folder_open</span></span>
       <span class="ad-card-title">{{t "ws.card_title"}}</span>
       <span style="font-size:12px;color:var(--muted);background:var(--sunken);padding:2px 9px;border-radius:999px;">{{len .Files}}</span>
-      <span id="ws-status" style="margin-left:auto;font-size:12px;color:var(--muted);"></span>
+      <span id="ws-status" data-uploading="{{t "ws.uploading"}}" style="margin-left:auto;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;"></span>
     </div>
     {{if not .Files}}
     <div style="padding:34px 18px;text-align:center;font-size:13px;color:var(--faint);">

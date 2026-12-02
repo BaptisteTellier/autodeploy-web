@@ -168,6 +168,14 @@ var journeyEN = map[string]string{
 	"js.json_for_legacy": "This JSON file is for the patched ISO method. Switch the method first.",
 	"js.json_for_seed":   "This JSON file is for the configuration disk method. Switch the method first.",
 	"js.path_slash":      "The path must start with /",
+
+	// step 7b: uploads and lists
+	"js.upload_failed":        "Upload failed:",
+	"js.network_error":        "Network error",
+	"media.large_file_hint":   "Large ISO? Copying it into the iso folder of the data volume on the host is faster than a browser upload, which must not be interrupted.",
+	"media.exit_hint":         "Exit code of autodeploy.ps1: 0 means success.",
+	"deploy.remove_history":   "Remove from history",
+	"deploy.remove_history_q": "Remove deployment {id} from the history? Its VMs are not touched.",
 }
 
 var journeyFR = map[string]string{
@@ -318,4 +326,11 @@ var journeyFR = map[string]string{
 	"js.json_for_legacy": "Ce fichier JSON est pour la méthode ISO patchée. Changez d'abord de méthode.",
 	"js.json_for_seed":   "Ce fichier JSON est pour la méthode disque de configuration. Changez d'abord de méthode.",
 	"js.path_slash":      "Le chemin doit commencer par /",
+
+	"js.upload_failed":        "Échec de l'envoi :",
+	"js.network_error":        "Erreur réseau",
+	"media.large_file_hint":   "ISO volumineuse ? La copier dans le dossier iso du volume de données sur l'hôte est plus rapide qu'un envoi par le navigateur, qui ne doit pas être interrompu.",
+	"media.exit_hint":         "Code de sortie d'autodeploy.ps1 : 0 signifie succès.",
+	"deploy.remove_history":   "Retirer de l'historique",
+	"deploy.remove_history_q": "Retirer le déploiement {id} de l'historique ? Ses VM ne sont pas touchées.",
 }
