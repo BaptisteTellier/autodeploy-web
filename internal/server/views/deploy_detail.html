@@ -104,7 +104,21 @@
   </div>
 
   {{if .Deployment.Error}}
-  <div class="ad-warn"><span class="mi">warning</span>{{.Deployment.Error}}</div>
+  {{$h := hint .Deployment.Error}}
+  <div class="ad-warn" style="align-items:flex-start;">
+    <span class="mi">warning</span>
+    <div style="display:flex;flex-direction:column;gap:8px;min-width:0;">
+      {{if $h.key}}
+      <div id="failure-hint" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+        <span><strong>{{t "hint.possible_cause"}}</strong> {{t $h.key}}</span>
+        {{if and (eq $h.action "rewire") .Deployment.HasWirer (eq (printf "%s" .Deployment.State) "failed")}}
+        <form method="POST" action="/deploy/{{.Deployment.ID}}/rewire"><button type="submit" class="ad-btn ad-btn-secondary" style="height:28px;font-size:12px;"><span class="mi" style="font-size:15px;">cable</span>{{t "deploy.rewire"}}</button></form>
+        {{end}}
+      </div>
+      {{end}}
+      <span style="word-break:break-word;">{{.Deployment.Error}}</span>
+    </div>
+  </div>
   {{end}}
 
   {{if and (eq (printf "%s" .Deployment.State) "done") .ApplianceURL}}

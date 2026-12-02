@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"html/template"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -76,5 +77,34 @@ func TestDeployReveal(t *testing.T) {
 	_ = os.RemoveAll(filepath.Join(s.deps.DataDir, "output", "out1"))
 	if w := post("done1"); w.Code != 404 {
 		t.Errorf("output removed: %d", w.Code)
+	}
+}
+
+// TestFailureHintBanner: a known error text gets the "Possible cause" line
+// above the raw error; an unknown one shows the raw error only.
+func TestFailureHintBanner(t *testing.T) {
+	s, h := newSeedServer(t)
+	store, err := deploy.OpenStore(filepath.Join(t.TempDir(), "d.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	for id, msg := range map[string]string{"ipuse": "IP in use: 10.0.0.5:443", "other": "veeam: HTTP 500 GET /x: boom"} {
+		v := deploy.View{ID: id, Kind: "vsa", State: deploy.StateFailed, CreatedAt: time.Now(), Error: msg,
+			Nodes: []deploy.NodeStatus{{Hostname: "vsa-01", Role: "VSA", Step: "failed"}}}
+		if err := store.Save(deploy.PersistedDeployment{View: v}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.deps.DeployManager = deploy.NewManager(store)
+	for _, lang := range []string{"en", "fr"} {
+		p := getPage(t, s, h, "/deploy/ipuse", lang)
+		if !strings.Contains(p, `id="failure-hint"`) || !strings.Contains(p, template.HTMLEscapeString(translate(lang, "hint.ip_in_use"))) ||
+			!strings.Contains(p, "IP in use: 10.0.0.5:443") {
+			t.Errorf("%s: hint or raw error missing", lang)
+		}
+		if p := getPage(t, s, h, "/deploy/other", lang); strings.Contains(p, `id="failure-hint"`) || !strings.Contains(p, "HTTP 500") {
+			t.Errorf("%s: unknown error should show the raw text only", lang)
+		}
 	}
 }

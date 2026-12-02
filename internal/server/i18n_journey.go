@@ -150,6 +150,12 @@ var journeyEN = map[string]string{
 	"result.swagger":         "REST API (Swagger)",
 	"deploy.reveal_not_done": "The password is shown once the deployment is done.",
 	"deploy.reveal_gone":     "The built media of this appliance is gone: its password is no longer available here.",
+
+	// step 6b: failure hints
+	"hint.possible_cause": "Possible cause:",
+	"hint.seed_timeout":   "the appliance did not finish its install in time. Open the VM console on the hypervisor: an installer error, a wrong NIC name or a missing IP shows there.",
+	"hint.veeam_auth":     "the appliance refused the admin credentials of the build. Check that the VM was installed from this build (not an older one), then run the wiring again.",
+	"hint.ip_in_use":      "another machine already answers on this IP. Delete or stop it, or change the IP of the build.",
 }
 
 var journeyFR = map[string]string{
@@ -284,4 +290,9 @@ var journeyFR = map[string]string{
 	"result.swagger":         "API REST (Swagger)",
 	"deploy.reveal_not_done": "Le mot de passe s'affiche une fois le déploiement terminé.",
 	"deploy.reveal_gone":     "Le média construit de cette appliance a été supprimé : son mot de passe n'est plus disponible ici.",
+
+	"hint.possible_cause": "Cause possible :",
+	"hint.seed_timeout":   "l'appliance n'a pas fini son installation à temps. Ouvrez la console de la VM sur l'hyperviseur : une erreur de l'installeur, un mauvais nom de carte réseau ou une IP absente s'y voit.",
+	"hint.veeam_auth":     "l'appliance a refusé les identifiants admin de la construction. Vérifiez que la VM a bien été installée avec cette construction (et pas une plus ancienne), puis relancez le câblage.",
+	"hint.ip_in_use":      "une autre machine répond déjà sur cette IP. Supprimez-la ou arrêtez-la, ou changez l'IP de la construction.",
 }

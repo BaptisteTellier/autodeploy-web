@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/BaptisteTellier/autodeploy-web/internal/deploy"
 )
 
 //go:embed views/*.html
@@ -105,6 +107,12 @@ var baseFuncMap = template.FuncMap{
 			return s[:8]
 		}
 		return s
+	},
+	// hint maps a deployment error text to {key, action} (deploy.Hint);
+	// key is "" when no rule matches.
+	"hint": func(errText string) map[string]string {
+		k, a := deploy.Hint(errText)
+		return map[string]string{"key": k, "action": a}
 	},
 	// durSecs is the number of seconds between two instants, 0 if either is
 	// zero (sort key of the duration columns).
