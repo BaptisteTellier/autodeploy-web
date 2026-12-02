@@ -27,16 +27,16 @@ var seedDeployEN = map[string]string{
 	"deploy.err_wire_temp_pw":     "Wiring needs to log in to the VSA, which a temporary admin password refuses. Untick wiring, or build the configuration disk without a temporary admin password.",
 
 	// deployment page
-	"deploy.seed_left_title":       "Seed still on hypervisor storage",
+	"deploy.seed_left_title":       "Configuration disk still on hypervisor storage",
 	"deploy.seed_left_body":        "The configuration disk holds clear-text secrets and could not be removed by the app. Delete it on the hypervisor storage yourself:",
 	"deploy.seed_left_cleared":     "I deleted it",
-	"deploy.seed_remove_manual":    "The app cannot reach the hypervisor for this deployment: delete the VM yourself before deploying this output again.",
+	"deploy.seed_remove_manual":    "The app cannot reach the hypervisor for this deployment: delete the VM yourself before deploying this media again.",
 	"deploy.remove_no_hv":          "This deployment was reloaded after a restart: the app no longer has the hypervisor connection, so its VMs will NOT be destroyed. The record keeps each VM id so you can delete them on the hypervisor.",
 	"deploy.redeploy":              "Redeploy",
 	"deploy.remove_confirm_no_hv":  "I understand the VMs stay on the hypervisor and I must delete them myself.",
 	"deploy.remove_button_no_hv":   "Mark as removed",
 	"deploy.redeploy_hint":         "Reloaded after a restart: opens the deploy form prefilled with this deployment. Re-enter the passwords, then launch.",
-	"deploy.seed_remove_wait_note": "Removing a configuration-disk deployment first detaches and deletes the seed, which can take a few minutes.",
+	"deploy.seed_remove_wait_note": "Removing a configuration-disk deployment first detaches and deletes the configuration disk, which can take a few minutes.",
 }
 
 var seedDeployFR = map[string]string{
@@ -55,7 +55,7 @@ var seedDeployFR = map[string]string{
 	"deploy.err_seed_unsupported": "Cet hyperviseur ne sait pas encore déployer des disques de configuration. Choisissez un ISO personnalisé, ou utilisez Proxmox.",
 	"deploy.err_wire_temp_pw":     "Le câblage doit se connecter au VSA, ce qu'un mot de passe admin temporaire refuse. Décochez le câblage, ou construisez le disque de configuration sans mot de passe admin temporaire.",
 
-	"deploy.seed_left_title":       "Seed encore sur le stockage de l'hyperviseur",
+	"deploy.seed_left_title":       "Disque de configuration encore sur le stockage de l'hyperviseur",
 	"deploy.seed_left_body":        "Le disque de configuration contient des secrets en clair et l'application n'a pas pu le retirer. Supprimez-le vous-même sur le stockage de l'hyperviseur :",
 	"deploy.seed_left_cleared":     "Je l'ai supprimé",
 	"deploy.seed_remove_manual":    "L'application ne peut pas joindre l'hyperviseur pour ce déploiement : supprimez la VM vous-même avant de redéployer cette sortie.",
@@ -64,5 +64,5 @@ var seedDeployFR = map[string]string{
 	"deploy.remove_confirm_no_hv":  "Je comprends que les VMs restent sur l'hyperviseur et que je dois les supprimer moi-même.",
 	"deploy.remove_button_no_hv":   "Marquer comme supprimé",
 	"deploy.redeploy_hint":         "Rechargé après un redémarrage : ouvre le formulaire de déploiement pré-rempli avec ce déploiement. Ressaisissez les mots de passe, puis lancez.",
-	"deploy.seed_remove_wait_note": "Supprimer un déploiement par disque de configuration détache et supprime d'abord le seed, ce qui peut prendre quelques minutes.",
+	"deploy.seed_remove_wait_note": "Supprimer un déploiement par disque de configuration détache et supprime d'abord le disque de configuration, ce qui peut prendre quelques minutes.",
 }

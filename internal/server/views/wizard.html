@@ -76,21 +76,14 @@
              style="display:block;text-decoration:none;color:inherit;border:2px solid {{if .Seed}}var(--vg-deep){{else}}var(--line){{end}};border-radius:9px;padding:13px 15px;{{if .Seed}}background:var(--vg-tint);{{end}}">
             <div style="font-weight:700;color:var(--ink);display:flex;align-items:center;gap:8px;"><span class="mi" style="font-size:19px;">{{if .Seed}}radio_button_checked{{else}}radio_button_unchecked{{end}}</span>{{t "form.method_seed"}}</div>
             <div style="font-size:12.5px;color:var(--muted);margin-top:6px;line-height:1.5;">{{t "wiz.step0.seed_why"}}</div>
-            <ul style="font-size:12px;color:var(--muted);margin:8px 0 0 16px;padding:0;line-height:1.5;list-style:disc;">
-              <li>{{t "wiz.step0.seed_has"}}</li>
-              <li>{{t "wiz.step0.seed_not"}}</li>
-            </ul>
           </a>
           <a href="/wizard?method=legacy" data-method="legacy" aria-current="{{if .Seed}}false{{else}}true{{end}}"
              style="display:block;text-decoration:none;color:inherit;border:2px solid {{if .Seed}}var(--line){{else}}var(--vg-deep){{end}};border-radius:9px;padding:13px 15px;{{if not .Seed}}background:var(--vg-tint);{{end}}">
             <div style="font-weight:700;color:var(--ink);display:flex;align-items:center;gap:8px;"><span class="mi" style="font-size:19px;">{{if .Seed}}radio_button_unchecked{{else}}radio_button_checked{{end}}</span>{{t "form.method_legacy"}}</div>
             <div style="font-size:12.5px;color:var(--muted);margin-top:6px;line-height:1.5;">{{t "wiz.step0.legacy_why"}}</div>
-            <ul style="font-size:12px;color:var(--muted);margin:8px 0 0 16px;padding:0;line-height:1.5;list-style:disc;">
-              <li>{{t "wiz.step0.legacy_has"}}</li>
-              <li>{{t "wiz.step0.legacy_not"}}</li>
-            </ul>
           </a>
         </div>
+        {{template "method_diff" .}}
         <div style="font-size:11.5px;color:var(--faint);margin-top:10px;">{{t "form.method_switch_note"}}</div>
       </div>
 

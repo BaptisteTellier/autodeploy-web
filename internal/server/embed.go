@@ -210,6 +210,7 @@ var partialViews = map[string]bool{
 	"views/interface_names.html": true,
 	"views/media_tabs.html":      true,
 	"views/journey_strip.html":   true,
+	"views/method_diff.html":     true,
 }
 
 // parseTemplates returns lang → (page-name → parsed template). Each page is

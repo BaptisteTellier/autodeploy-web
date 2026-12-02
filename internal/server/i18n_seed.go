@@ -10,14 +10,14 @@ func init() {
 var seedWizardEN = map[string]string{
 	// wizard: step 0, the method choice
 	"wiz.steplabel.0":      "Method",
-	"wiz.step0.title":      "How should the appliance be configured?",
-	"wiz.step0.subtitle":   "Pick the method first: the next steps depend on it.",
-	"wiz.step0.seed_why":   "Builds a small configuration disk in seconds. The stock Veeam ISO stays untouched, so this is the cleanest way for Veeam 13.2.0.193 or later.",
+	"wiz.step0.title":      "Which Veeam version will you install?",
+	"wiz.step0.subtitle":   "The answer picks the install method; the next steps depend on it.",
+	"wiz.step0.seed_why":   "A small configuration disk, built in seconds, boots next to the stock Veeam ISO.",
 	"wiz.step0.seed_has":   "Adds extra users with API keys, domain join, temporary passwords and strict NTP.",
 	"wiz.step0.seed_not":   "No node exporter, syslog, hosts entries or VCSP connection (node exporter and syslog are set after deployment, from the Deploy page).",
-	"wiz.step0.legacy_why": "Rebuilds a customised copy of the Veeam ISO. It works with older 13.x builds, and with the kickstart (remote install) deployment.",
+	"wiz.step0.legacy_why": "A patched copy of the Veeam ISO, one per node. Also needed for the kickstart (remote install) deployment.",
 	"wiz.step0.legacy_has": "Node exporter, syslog, hosts entries, VCSP connection, keyboard layout and time zone.",
-	"wiz.step0.legacy_not": "No users editor. It needs a Veeam ISO in the workspace and takes longer to build.",
+	"wiz.step0.legacy_not": "No users editor. It needs a Veeam ISO in Source ISOs and takes longer to build.",
 
 	// wizard: configuration disk path
 	"wiz.steplabel.seed.1":       "Appliance",
@@ -91,14 +91,14 @@ var seedWizardEN = map[string]string{
 var seedWizardFR = map[string]string{
 	// wizard: step 0, the method choice
 	"wiz.steplabel.0":      "Méthode",
-	"wiz.step0.title":      "Comment configurer l'appliance ?",
-	"wiz.step0.subtitle":   "Choisissez d'abord la méthode : les étapes suivantes en dépendent.",
-	"wiz.step0.seed_why":   "Construit en quelques secondes un petit disque de configuration. L'ISO Veeam d'origine reste intact : c'est la méthode la plus propre pour Veeam 13.2.0.193 ou plus récent.",
+	"wiz.step0.title":      "Quelle version de Veeam allez-vous installer ?",
+	"wiz.step0.subtitle":   "La réponse choisit la méthode d'installation ; les étapes suivantes en dépendent.",
+	"wiz.step0.seed_why":   "Un petit disque de configuration, construit en quelques secondes, démarre à côté de l'ISO Veeam d'origine.",
 	"wiz.step0.seed_has":   "Ajoute des utilisateurs avec clés API, la jonction au domaine, les mots de passe temporaires et le NTP strict.",
 	"wiz.step0.seed_not":   "Pas de node exporter, de syslog, d'entrées hosts ni de connexion VCSP (node exporter et syslog se règlent après le déploiement, depuis la page Déploiement).",
-	"wiz.step0.legacy_why": "Reconstruit une copie personnalisée de l'ISO Veeam. Fonctionne avec les anciennes versions 13.x et avec le déploiement par kickstart (installation à distance).",
+	"wiz.step0.legacy_why": "Une copie patchée de l'ISO Veeam, une par nœud. Nécessaire aussi pour le déploiement par kickstart (installation à distance).",
 	"wiz.step0.legacy_has": "Node exporter, syslog, entrées hosts, connexion VCSP, disposition du clavier et fuseau horaire.",
-	"wiz.step0.legacy_not": "Pas d'éditeur d'utilisateurs. Il faut un ISO Veeam dans l'espace de travail et le build est plus long.",
+	"wiz.step0.legacy_not": "Pas d'éditeur d'utilisateurs. Il faut un ISO Veeam dans ISO sources et la construction est plus longue.",
 
 	// wizard: configuration disk path
 	"wiz.steplabel.seed.1":       "Appliance",

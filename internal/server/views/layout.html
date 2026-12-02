@@ -30,6 +30,11 @@
 
 <link rel="stylesheet" href="/static/fonts.css">
 
+<script>
+  // Texts used by the shared dialogs of app.js (adwConfirm / adwAlert).
+  window.ADW_MSG = {ok: {{tjs "common.ok"}}, cancel: {{tjs "common.cancel"}}, confirm: {{tjs "common.confirm"}},
+    methodSwitch: {{tjs "form.method_switch_confirm"}}};
+</script>
 <script src="/static/htmx.min.js" defer></script>
 <script src="/static/app.js" defer></script>
 <script src="/static/search.js" defer></script>

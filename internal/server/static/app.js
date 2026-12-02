@@ -220,6 +220,89 @@ function initCollapsibleTables(root) {
 
 document.addEventListener('DOMContentLoaded', function () { initSortableTables(); initCollapsibleTables(); initBase32Inputs(); });
 
+// --- Shared dialogs -----------------------------------------------------------
+// adwConfirm and adwAlert replace the browser's confirm() / alert(): a <dialog>
+// styled like the app, keyboard friendly (Esc cancels, focus on the safe
+// button). Both return a Promise; adwConfirm resolves to true or false.
+function adwDialog(message, opts) {
+  opts = opts || {};
+  const M = window.ADW_MSG || {};
+  return new Promise(function (resolve) {
+    const dlg = document.createElement('dialog');
+    dlg.className = 'adw-dialog';
+    dlg.setAttribute('aria-modal', 'true');
+    dlg.style.cssText = 'border:1px solid var(--bd,#DFE3E6);border-radius:12px;padding:20px 22px;max-width:32rem;width:calc(100% - 32px);box-shadow:0 24px 60px rgba(0,0,0,.35);color:var(--ink,#1F2229);';
+    const p = document.createElement('div');
+    p.style.cssText = 'font-size:14px;line-height:1.5;white-space:pre-line;';
+    p.textContent = message;
+    dlg.appendChild(p);
+    if (opts.items && opts.items.length) {
+      const ul = document.createElement('ul');
+      ul.style.cssText = 'margin:10px 0 0 18px;list-style:disc;font-family:var(--font-mono,monospace);font-size:12px;max-height:12rem;overflow:auto;';
+      opts.items.forEach(function (it) { const li = document.createElement('li'); li.textContent = it; ul.appendChild(li); });
+      dlg.appendChild(ul);
+    }
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;justify-content:flex-end;gap:8px;margin-top:18px;';
+    let cancel = null;
+    if (opts.confirm) {
+      cancel = document.createElement('button');
+      cancel.type = 'button';
+      cancel.className = 'ad-btn ad-btn-secondary';
+      cancel.textContent = opts.cancelLabel || M.cancel || 'Cancel';
+      cancel.onclick = function () { dlg.close('cancel'); };
+      row.appendChild(cancel);
+    }
+    const ok = document.createElement('button');
+    ok.type = 'button';
+    ok.className = 'ad-btn ' + (opts.danger ? 'ad-btn-red' : 'ad-btn-primary');
+    ok.textContent = opts.okLabel || (opts.confirm ? (M.confirm || 'Confirm') : (M.ok || 'OK'));
+    ok.onclick = function () { dlg.close('ok'); };
+    row.appendChild(ok);
+    dlg.appendChild(row);
+    dlg.addEventListener('close', function () {
+      const v = dlg.returnValue === 'ok';
+      dlg.remove();
+      resolve(v);
+    });
+    document.body.appendChild(dlg);
+    dlg.showModal();
+    (cancel || ok).focus();
+  });
+}
+window.adwConfirm = function (message, opts) { return adwDialog(message, Object.assign({}, opts, { confirm: true })); };
+window.adwAlert = function (message, opts) { return adwDialog(message, opts); };
+
+// --- Method switch guard ------------------------------------------------------
+// The method cards of the wizard and the expert form are links that reload the
+// page with the other method's defaults. Before leaving, list the fields whose
+// value changed since the page loaded and ask for a confirmation.
+function formValues(form) {
+  const out = {};
+  if (!form) return out;
+  Array.from(form.elements).forEach(function (el) {
+    if (!el.name || el.name === 'install_method' || el.type === 'button' || el.type === 'submit') return;
+    if (el.type === 'radio' && !el.checked) return;
+    out[el.name] = (el.type === 'checkbox') ? String(el.checked) : String(el.value);
+  });
+  return out;
+}
+function methodForm() { return document.getElementById('wizard-form') || document.getElementById('config-form'); }
+document.addEventListener('alpine:initialized', function () {
+  // Alpine and the page scripts fill some fields on init: take the snapshot after.
+  setTimeout(function () { window.__adwInitialValues = formValues(methodForm()); }, 400);
+});
+document.addEventListener('click', function (ev) {
+  const a = ev.target.closest && ev.target.closest('a[data-method]');
+  if (!a || a.getAttribute('aria-current') === 'true' || !window.__adwInitialValues) return;
+  const before = window.__adwInitialValues, now = formValues(methodForm());
+  const changed = Object.keys(now).filter(function (k) { return (before[k] || '') !== now[k]; });
+  if (!changed.length) return;
+  ev.preventDefault();
+  adwConfirm((window.ADW_MSG || {}).methodSwitch || 'Switching method discards these edits:', { items: changed })
+    .then(function (yes) { if (yes) location.href = a.href; });
+});
+
 // --- Deploy templates --------------------------------------------------------
 // Save the current deploy form as a named template (a non-secret FormSnapshot),
 // load via the dropdown (?preset=), or delete the selected one. Mirrors the ISO

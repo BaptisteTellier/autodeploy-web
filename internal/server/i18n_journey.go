@@ -70,6 +70,14 @@ var journeyEN = map[string]string{
 	"journey.redeploy":       "Redeploy",
 	"journey.output_unknown": "This build is unknown or not finished: nothing was prefilled.",
 	"journey.output_prefill": "Prefilled from build",
+
+	// step 3: method question
+	"form.method_diff_title":     "What is different?",
+	"form.method_diff_body":      "Veeam 13.2.0.193 and later read their answers from a small configuration disk attached next to the stock Veeam ISO. Older builds need a patched copy of the Veeam ISO for each node. The two methods also offer different settings:",
+	"form.method_switch_confirm": "Switching version reloads the page with the defaults of the other method. These edited fields will be lost:",
+	"common.ok":                  "OK",
+	"common.cancel":              "Cancel",
+	"common.confirm":             "Confirm",
 }
 
 var journeyFR = map[string]string{
@@ -129,4 +137,11 @@ var journeyFR = map[string]string{
 	"journey.redeploy":       "Redéployer",
 	"journey.output_unknown": "Cette construction est inconnue ou pas terminée : rien n'a été prérempli.",
 	"journey.output_prefill": "Prérempli depuis la construction",
+
+	"form.method_diff_title":     "Qu'est-ce qui change ?",
+	"form.method_diff_body":      "Veeam 13.2.0.193 et plus récent lisent leurs réponses sur un petit disque de configuration attaché à côté de l'ISO Veeam d'origine. Les versions plus anciennes demandent une copie patchée de l'ISO Veeam pour chaque nœud. Les deux méthodes proposent aussi des réglages différents :",
+	"form.method_switch_confirm": "Changer de version recharge la page avec les valeurs par défaut de l'autre méthode. Ces champs modifiés seront perdus :",
+	"common.ok":                  "OK",
+	"common.cancel":              "Annuler",
+	"common.confirm":             "Confirmer",
 }
