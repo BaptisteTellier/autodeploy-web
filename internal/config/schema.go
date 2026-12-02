@@ -100,6 +100,47 @@ type Config struct {
 
 	// --- Debug
 	Debug bool `json:"Debug"`
+
+	// --- Seed-only keys (cloud-init configuration disk, script v2.10+).
+	// Every one has omitempty so a legacy config, whose seed fields are zero,
+	// marshals exactly as before. The seed writer sets the booleans explicitly.
+	SeedISO                    string     `json:"SeedISO,omitempty"`
+	InstallMode                string     `json:"InstallMode,omitempty"` // install | reinstall | none
+	MacAddress                 string     `json:"MacAddress,omitempty"`
+	InterfaceName              string     `json:"InterfaceName,omitempty"` // experimental
+	NtpStrict                  FlexBool   `json:"NtpStrict,omitempty"`
+	VeeamAdminIsTempPassword   FlexBool   `json:"VeeamAdminIsTempPassword,omitempty"`
+	VeeamSoIsTempPassword      FlexBool   `json:"VeeamSoIsTempPassword,omitempty"`
+	DomainAddress              string     `json:"DomainAddress,omitempty"`
+	DomainOneTimePassword      string     `json:"DomainOneTimePassword,omitempty"`
+	DomainKerberosTicketBase64 string     `json:"DomainKerberosTicketBase64,omitempty"`
+	DomainComputerOU           string     `json:"DomainComputerOU,omitempty"`
+	Users                      []SeedUser `json:"Users,omitempty"`
+}
+
+// SeedUser is one entry of the seed "Users" array. The script hashes every
+// password itself, so there is no isPasswordCrypted field. Pointer booleans
+// distinguish "absent" from false: the script treats an absent isTempPassword
+// as true and rejects isMfaEnabled for the User and Service Account roles.
+type SeedUser struct {
+	Name         string   `json:"name"`
+	Password     string   `json:"password"`
+	Role         string   `json:"role"`
+	Description  string   `json:"description,omitempty"`
+	IsTempPass   *bool    `json:"isTempPassword,omitempty"`
+	IsMfaEnabled *bool    `json:"isMfaEnabled,omitempty"`
+	MfaSecretKey string   `json:"mfaSecretKey,omitempty"`
+	VbrRoles     []string `json:"vbrRoles,omitempty"`
+	APIKeys      []APIKey `json:"apiKeys,omitempty"`
+}
+
+// APIKey is one API key of a Host Administrator user.
+type APIKey struct {
+	Value        string   `json:"value"`
+	Name         string   `json:"name"`
+	Description  string   `json:"description,omitempty"`
+	Scopes       []string `json:"scopes,omitempty"`
+	ValidForDays int      `json:"validForDays,omitempty"`
 }
 
 // FlexBool accepts both real booleans and "true"/"false" strings (the PS1

@@ -37,6 +37,9 @@ var (
 // to give the user immediate feedback in the web UI — the PS1 itself still
 // performs the authoritative checks at run-time.
 func Validate(c Config) ValidationErrors {
+	if c.Method() == MethodSeed {
+		return ValidateSeed(c)
+	}
 	var errs ValidationErrors
 	add := func(field, msg string) { errs = append(errs, ValidationError{field, msg}) }
 

@@ -80,8 +80,8 @@ func (s *Server) importJobConfig(id string) (config.Config, bool) {
 	if err != nil {
 		return config.Config{}, false
 	}
-	var c config.Config
-	if json.Unmarshal(raw, &c) != nil {
+	c, err := config.DecodeDetected(raw)
+	if err != nil {
 		return config.Config{}, false
 	}
 	return c, true
@@ -115,6 +115,14 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 		}
 		w.WriteHeader(http.StatusUnprocessableEntity)
 		s.render(w, r, "views/form.html", data)
+	}
+	// A seed build needs a script that has the seed method and the key lists this
+	// app was built for (D14). Legacy builds are never refused.
+	if cfg.Method() == config.MethodSeed {
+		if g := s.seedGate(); g.Refused() {
+			http.Error(w, g.Message(langFromRequest(r)), http.StatusConflict)
+			return
+		}
 	}
 	if errs := config.Validate(cfg); len(errs) > 0 {
 		rerender(map[string]any{"Errors": errs})
@@ -206,18 +214,33 @@ func (s *Server) handleListConfigs(w http.ResponseWriter, r *http.Request) {
 }
 
 type savePresetReq struct {
-	Name   string        `json:"name"`
-	Config config.Config `json:"config"`
+	Name   string
+	Config config.Config
 }
 
 func (s *Server) handleSaveConfig(w http.ResponseWriter, r *http.Request) {
 	ct := r.Header.Get("Content-Type")
-	// Decode onto Defaults() so a preset saved from JSON keeps LegacyISOPatch=true.
 	req := savePresetReq{Config: config.Defaults()}
 	if strings.HasPrefix(ct, "application/json") {
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		// The method of the posted config is detected from its raw JSON, so a
+		// seed preset is decoded onto SeedDefaults() and a legacy one onto
+		// Defaults() (which keeps LegacyISOPatch=true).
+		var in struct {
+			Name   string          `json:"name"`
+			Config json.RawMessage `json:"config"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 			http.Error(w, "bad JSON: "+err.Error(), http.StatusBadRequest)
 			return
+		}
+		req.Name = in.Name
+		if len(in.Config) > 0 {
+			cfg, err := config.DecodeDetected(in.Config)
+			if err != nil {
+				http.Error(w, "bad JSON: "+err.Error(), http.StatusBadRequest)
+				return
+			}
+			req.Config = cfg
 		}
 	} else {
 		// fetch() sends FormData as multipart/form-data. r.ParseForm() sets
@@ -1062,6 +1085,7 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, name string, dat
 		m["Commit"] = s.deps.Commit
 		m["BuildDate"] = s.deps.BuildDate
 		m["Lang"] = lang
+		s.addSeedGate(m, lang)
 		m["Path"] = r.URL.Path
 		m["PathRoot"] = "/" + strings.SplitN(strings.TrimPrefix(r.URL.Path, "/"), "/", 2)[0]
 		p := r.URL.Path

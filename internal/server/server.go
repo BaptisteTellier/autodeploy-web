@@ -39,6 +39,7 @@ type Server struct {
 	console   *consoleManager // in-memory VSA REST console sessions
 	auth      *authManager    // single-admin session auth
 	ksManual  *ksManual       // manually opened kickstart windows (lazily created)
+	seedCache seedGateCache   // start-up and key-list check of the script in use (D14)
 }
 
 // New builds the server. It fails when auth.json exists but cannot be parsed,
@@ -61,6 +62,7 @@ func New(d Deps) (*Server, error) {
 		ksManual:  &ksManual{},
 	}
 	s.console.startSweeper() // expire idle VSA console sessions
+	s.logSeedGate()
 	return s, nil
 }
 

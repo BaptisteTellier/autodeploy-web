@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/BaptisteTellier/autodeploy-web/internal/config"
 )
 
 func TestPS1RawURL(t *testing.T) {
@@ -43,14 +45,15 @@ func TestPS1RawURL(t *testing.T) {
 func ptr(s string) *string { return &s }
 
 // TestSaveConfigJSONKeepsLegacy: a preset posted as JSON without LegacyISOPatch
-// (the wizard's save) is decoded onto Defaults() and stored as legacy.
+// (SourceISO present, as every legacy config has it) is decoded onto Defaults()
+// and stored as legacy.
 func TestSaveConfigJSONKeepsLegacy(t *testing.T) {
 	s, h := newTestServer(t)
 	if err := s.auth.setPassword("password123"); err != nil {
 		t.Fatal(err)
 	}
 	ck := sessionCookieFor(s)
-	body := `{"name":"p1","config":{"Hostname":"h1"}}`
+	body := `{"name":"p1","config":{"SourceISO":"a.iso","Hostname":"h1"}}`
 	req, _ := http.NewRequest("POST", "/configs", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.AddCookie(ck)
@@ -84,5 +87,29 @@ func TestFormDecodeIsLegacy(t *testing.T) {
 	}
 	if !c.LegacyISOPatch {
 		t.Fatal("configFromForm must produce LegacyISOPatch=true")
+	}
+}
+
+// TestSaveConfigJSONSeedPreset: a posted config with neither SourceISO nor
+// OutputISO is a seed config. It is decoded onto SeedDefaults(), so the preset
+// keeps DHCP on and holds no legacy sample value.
+func TestSaveConfigJSONSeedPreset(t *testing.T) {
+	s, h := newTestServer(t)
+	if err := s.auth.setPassword("password123"); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"name":"seedp","config":{"Hostname":"h1","NtpStrict":false}}`
+	req, _ := http.NewRequest("POST", "/configs", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.AddCookie(sessionCookieFor(s))
+	if rec := doReqRaw(h, req); rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	}
+	c, err := s.deps.Store.Load("seedp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Method() != config.MethodSeed || !c.UseDHCP || c.StaticIP != "" || bool(c.NtpStrict) || c.Hostname != "h1" {
+		t.Fatalf("seed preset stored wrongly: %+v", c)
 	}
 }

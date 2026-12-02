@@ -133,7 +133,8 @@ func loadOutputConfig(dir string) (cfg config.Config, isoFile, cfgFile string, o
 	if err != nil {
 		return config.Config{}, "", "", false
 	}
-	if json.Unmarshal(raw, &cfg) != nil {
+	cfg, err = config.DecodeDetected(raw)
+	if err != nil {
 		return config.Config{}, "", "", false
 	}
 	entries, err := os.ReadDir(dir)

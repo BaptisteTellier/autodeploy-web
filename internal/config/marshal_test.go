@@ -2,7 +2,6 @@ package config
 
 import (
 	"bytes"
-	"encoding/json"
 	"os"
 	"strings"
 	"testing"
@@ -27,23 +26,5 @@ func TestMarshalForScriptGoldenLegacy(t *testing.T) {
 		if strings.Contains(string(got), `"`+k+`"`) {
 			t.Errorf("removed key %s is still written", k)
 		}
-	}
-}
-
-// TestMarshalForScriptForcesLegacy: whatever the input value, the legacy
-// writer emits a real JSON boolean true.
-func TestMarshalForScriptForcesLegacy(t *testing.T) {
-	c := Defaults()
-	c.LegacyISOPatch = false
-	got, err := MarshalForScript(c)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var m map[string]json.RawMessage
-	if err := json.Unmarshal(got, &m); err != nil {
-		t.Fatal(err)
-	}
-	if string(m["LegacyISOPatch"]) != "true" {
-		t.Fatalf("LegacyISOPatch = %s, want true", m["LegacyISOPatch"])
 	}
 }

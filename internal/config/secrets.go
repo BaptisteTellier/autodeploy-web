@@ -21,6 +21,17 @@ var SecretFields = []string{
 	"VeeamSoMfaSecretKey",
 	"VeeamSoRecoveryToken",
 	"VCSPPassword",
+	"DomainOneTimePassword",
+	"DomainKerberosTicketBase64",
+}
+
+// SecretNestedFields names the secrets inside Config.Users, as JSON paths. They
+// are collected by SecretValues but cannot be listed in SecretFields, which holds
+// top-level Go field names.
+var SecretNestedFields = []string{
+	"Users[].password",
+	"Users[].mfaSecretKey",
+	"Users[].apiKeys[].value",
 }
 
 // Secrets is a set of freshly generated credentials for a new build form.
@@ -61,13 +72,17 @@ func freshPassword() string {
 	}
 }
 
-func freshSeed() string {
-	b := make([]byte, 20) // 20 bytes = 32 base32 characters, no padding
+// freshSeedN returns n random bytes as Base32 (n=20 gives 32 characters, n=10
+// gives 16, neither padded).
+func freshSeedN(n int) string {
+	b := make([]byte, n)
 	if _, err := rand.Read(b); err != nil {
 		panic(fmt.Sprintf("config: crypto/rand failed: %v", err))
 	}
 	return base32.StdEncoding.EncodeToString(b)
 }
+
+func freshSeed() string { return freshSeedN(20) }
 
 func freshGUID() string {
 	b := make([]byte, 16)
@@ -86,6 +101,17 @@ func FreshSecrets() Secrets {
 	for s.SoPassword = freshPassword(); s.SoPassword == s.AdminPassword; s.SoPassword = freshPassword() {
 	}
 	for s.SoMfa = freshSeed(); s.SoMfa == s.AdminMfa; s.SoMfa = freshSeed() {
+	}
+	return s
+}
+
+// FreshSeedSecrets is FreshSecrets for the seed method: same passwords and
+// recovery token, but 16-character Base32 MFA keys (the length the script's
+// MFA check expects).
+func FreshSeedSecrets() Secrets {
+	s := FreshSecrets()
+	s.AdminMfa = freshSeedN(10)
+	for s.SoMfa = freshSeedN(10); s.SoMfa == s.AdminMfa; s.SoMfa = freshSeedN(10) {
 	}
 	return s
 }
@@ -116,6 +142,14 @@ var knownPublic = []string{
 	"VIAHRS0Officer!#Pass",
 	"ONSWG4TFOQQGS5DJ",
 	"16173f8b-54de-43c7-8364-da36a11ec8ab",
+	// autodeploy seed-*.json samples
+	"123q123Q123!123",
+	"123w123W123!123",
+	"JBSWY2DPEHPK2PXP",
+	"Ch@ng3M3-Us3r-Pw",
+	"MFRGGZDFMZTWQ2LK",
+	"vhmk_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+	"Ch@ng3M3-0ps-Pw-4",
 	// all-zero GUID
 	"00000000-0000-0000-0000-000000000000",
 }
@@ -177,6 +211,18 @@ func SecretValues(c Config) []string {
 		f := v.FieldByName(name)
 		if f.IsValid() && f.Kind() == reflect.String && f.String() != "" {
 			out = append(out, f.String())
+		}
+	}
+	for _, u := range c.Users {
+		for _, s := range []string{u.Password, u.MfaSecretKey} {
+			if s != "" {
+				out = append(out, s)
+			}
+		}
+		for _, k := range u.APIKeys {
+			if k.Value != "" {
+				out = append(out, k.Value)
+			}
 		}
 	}
 	return out

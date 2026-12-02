@@ -1,7 +1,6 @@
 package config
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -68,9 +67,9 @@ func (s *Store) List() ([]PresetInfo, error) {
 	return out, nil
 }
 
-// Load deserialises preset <name> into a Config. Defaults are applied first
-// so any key missing from the JSON keeps the built-in value (same behaviour
-// as the PS1 since v2.7).
+// Load deserialises preset <name> into a Config. The method is detected from
+// the raw JSON and the base of that method (Defaults or SeedDefaults) is
+// applied first, so any key missing from the JSON keeps the built-in value.
 func (s *Store) Load(name string) (Config, error) {
 	p, err := s.path(name)
 	if err != nil {
@@ -80,8 +79,8 @@ func (s *Store) Load(name string) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	cfg := Defaults()
-	if err := json.Unmarshal(b, &cfg); err != nil {
+	cfg, err := DecodeDetected(b)
+	if err != nil {
 		return Config{}, fmt.Errorf("parse %s: %w", name, err)
 	}
 	return cfg, nil
@@ -96,7 +95,7 @@ func (s *Store) Save(name string, c Config) error {
 	if err != nil {
 		return err
 	}
-	b, err := json.MarshalIndent(c, "", "  ")
+	b, err := MarshalPreset(c)
 	if err != nil {
 		return err
 	}

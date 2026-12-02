@@ -22,6 +22,14 @@ func addReskinKeys(lang string, m map[string]string) {
 }
 
 var reskinEN = map[string]string{
+	// seed-method script check banner (layout.html)
+	"seed.banner_title":      "Configuration-disk builds are disabled",
+	"seed.banner_old":        "The autodeploy.ps1 in use is version %s; the configuration-disk (seed) method needs version %s or later. Update the script in Settings. Customised-ISO builds are not affected.",
+	"seed.banner_unverified": "Cannot verify the key lists of the autodeploy.ps1 in use (its KeyClass block was not found). Seed builds are disabled until the script is updated. Customised-ISO builds are not affected.",
+	"seed.banner_mismatch":   "The autodeploy.ps1 in use does not match the keys this app expects: %s. Seed builds are disabled until the script or the app is updated. Customised-ISO builds are not affected.",
+	"seed.banner_note":       "Note: the script in use knows keys this app does not use: %s.",
+	"seed.banner_settings":   "Open Settings",
+	"seed.version_unknown":   "unknown",
 	// media / library pages
 	"common.rename":          "Rename",
 	"ws.card_title":          "Source ISOs",
@@ -136,6 +144,14 @@ var reskinEN = map[string]string{
 }
 
 var reskinFR = map[string]string{
+	// seed-method script check banner (layout.html)
+	"seed.banner_title":      "Les builds par disque de configuration sont désactivés",
+	"seed.banner_old":        "Le autodeploy.ps1 utilisé est en version %s ; la méthode disque de configuration (seed) demande la version %s ou plus récente. Mettez le script à jour dans Réglages. Les builds par ISO personnalisé ne sont pas concernés.",
+	"seed.banner_unverified": "Impossible de vérifier les listes de clés du autodeploy.ps1 utilisé (son bloc KeyClass est introuvable). Les builds seed sont désactivés tant que le script n'est pas mis à jour. Les builds par ISO personnalisé ne sont pas concernés.",
+	"seed.banner_mismatch":   "Le autodeploy.ps1 utilisé ne correspond pas aux clés attendues par cette application : %s. Les builds seed sont désactivés tant que le script ou l'application n'est pas mis à jour. Les builds par ISO personnalisé ne sont pas concernés.",
+	"seed.banner_note":       "Note : le script utilisé connaît des clés que cette application n'utilise pas : %s.",
+	"seed.banner_settings":   "Ouvrir les réglages",
+	"seed.version_unknown":   "inconnue",
 	// media / library pages
 	"common.rename":          "Renommer",
 	"ws.card_title":          "ISOs sources",
