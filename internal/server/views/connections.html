@@ -1,0 +1,63 @@
+{{define "views/connections.html"}}{{template "layout.html" .}}{{end}}
+
+{{define "content"}}
+<script>
+async function connAction(method, url, question) {
+  if (question && !(await adwConfirm(question, { danger: true }))) return;
+  const res = await fetch(url, { method: method });
+  if (res.ok) { location.reload(); }
+  else { adwAlert(adwMsg('saveFailed') + ' ' + (await res.text())); }
+}
+</script>
+
+<div class="ad-card">
+  <div class="ad-card-head">
+    <span class="ad-card-ico"><span class="mi">cable</span></span>
+    <span class="ad-card-title">{{t "conn.title"}}</span>
+    <span style="font-size:12px;color:var(--muted);background:var(--sunken);padding:2px 9px;border-radius:999px;">{{len .Connections}}</span>
+  </div>
+  <div class="ad-sunken" style="font-size:12px;color:var(--muted);">{{t "conn.intro"}}{{if not .CanSavePasswords}} {{t "conn.no_key"}}{{end}}</div>
+  {{if .Connections}}
+  <table class="ad-table sortable" id="connections-table">
+    <thead><tr>
+      <th>{{t "conn.th_name"}}</th>
+      <th>{{t "conn.th_type"}}</th>
+      <th>{{t "conn.th_host"}}</th>
+      <th>{{t "conn.th_user"}}</th>
+      <th>{{t "conn.th_password"}}</th>
+      <th>{{t "conn.th_last_test"}}</th>
+      <th data-nosort style="text-align:right;">{{t "th.actions"}}</th>
+    </tr></thead>
+    <tbody>
+    {{range .Connections}}
+    <tr x-data="{ busy:false, state:'', msg:'' }">
+      <td><a href="/deploy?connection={{.Name}}" class="ad-btn-link">{{.Name}}</a></td>
+      <td><span class="ad-tag">{{t (printf "conn.kind_%s" .Kind)}}</span> <span class="mono" style="font-size:11.5px;color:var(--muted);">{{.Provider}}</span></td>
+      <td class="mono" style="font-size:12px;">{{.Host}}</td>
+      <td class="mono" style="font-size:12px;">{{.User}}</td>
+      <td>{{if .Saved}}<span class="ad-tag" style="background:var(--vg-tint);color:var(--vg-deep);"><span class="mi" style="font-size:13px;vertical-align:-2px;">lock</span> {{t "conn.pw_saved"}}</span>{{else}}<span style="font-size:12px;color:var(--faint);">{{t "conn.pw_none"}}</span>{{end}}</td>
+      <td style="font-size:12px;">
+        <span x-show="!state">{{if .LastTest.IsZero}}<span style="color:var(--faint);">{{t "conn.never"}}</span>{{else}}{{if .LastTestOK}}<span style="color:var(--vg-deep);">&#10003;</span>{{else}}<span style="color:#8C2A1F;">&#10007;</span>{{end}} <span class="mono" style="font-size:11.5px;color:var(--muted);">{{shortTime .LastTest}}</span>{{end}}</span>
+        <span x-show="state==='ok'" x-cloak style="color:var(--vg-deep);">&#10003; <span x-text="msg"></span></span>
+        <span x-show="state==='err'" x-cloak :title="msg" style="color:#8C2A1F;display:inline-block;max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom;">&#10007; <span x-text="msg"></span></span>
+      </td>
+      <td style="text-align:right;white-space:nowrap;">
+        <button type="button" class="ad-btn ad-btn-secondary" style="height:28px;font-size:12px;" :disabled="busy"
+                @click="busy=true; state=''; fetch('/connections/{{.Name}}/test',{method:'POST'}).then(r=>r.json()).then(d=>{state=d.ok?'ok':'err'; msg=d.message||''}).catch(e=>{state='err'; msg=String(e)}).finally(()=>busy=false)">
+          <span x-text="busy ? {{tjs "conn.testing"}} : {{tjs "conn.test"}}"></span>
+        </button>
+        <a href="/deploy?connection={{.Name}}" class="ad-iconbtn" title="{{t "conn.open"}}" aria-label="{{t "conn.open"}}" style="display:inline-flex;color:var(--body);vertical-align:middle;"><span class="mi">rocket_launch</span></a>
+        {{if .Saved}}<button type="button" class="ad-iconbtn" title="{{t "conn.forget"}}" aria-label="{{t "conn.forget"}}" style="display:inline-flex;color:var(--body);vertical-align:middle;background:none;border:none;cursor:pointer;"
+                onclick="connAction('POST', '/connections/{{.Name}}/forget', {{t "conn.forget_q"}} + ' &quot;{{.Name}}&quot;?')"><span class="mi">key_off</span></button>{{end}}
+        <button type="button" class="ad-del" title="{{t "conn.delete"}}" aria-label="{{t "conn.delete"}}" style="display:inline-flex;vertical-align:middle;"
+                onclick="connAction('DELETE', '/connections/{{.Name}}', {{t "conn.delete_q"}} + ' &quot;{{.Name}}&quot;?')"><span class="mi">delete</span></button>
+      </td>
+    </tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{else}}
+  <div style="padding:22px 18px;font-size:13px;color:var(--faint);">{{t "conn.none_saved"}}</div>
+  {{end}}
+</div>
+{{end}}

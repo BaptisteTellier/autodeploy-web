@@ -2,117 +2,161 @@ package server
 
 import (
 	"io"
-	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/BaptisteTellier/autodeploy-web/internal/auth"
 )
 
-func TestRequireAuthAllowlistAndSession(t *testing.T) {
-	dir := t.TempDir()
-	mgr := newAuthManager(dir, false, "", "")
-	s := &Server{auth: mgr}
-	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })
-	h := s.requireAuth(next)
-
-	do := func(method, path string, ck *http.Cookie, origin, accept string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(method, path, nil) // Host defaults to example.com
-		if accept != "" {
-			req.Header.Set("Accept", accept)
-		}
-		if origin != "" {
-			req.Header.Set("Origin", origin)
-		}
-		if ck != nil {
-			req.AddCookie(ck)
-		}
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
-		return rec
-	}
-
-	// Public paths reach next even with no config/session.
-	if rec := do("GET", "/healthz", nil, "", ""); rec.Code != http.StatusTeapot {
-		t.Errorf("/healthz not public: %d", rec.Code)
-	}
-	if rec := do("GET", "/static/app.js", nil, "", ""); rec.Code != http.StatusTeapot {
-		t.Errorf("/static not public: %d", rec.Code)
-	}
-	// Not configured → HTML GET redirected to /setup.
-	if rec := do("GET", "/", nil, "", "text/html"); rec.Code != http.StatusFound || rec.Header().Get("Location") != "/setup" {
-		t.Errorf("unconfigured redirect = %d %q, want 302 /setup", rec.Code, rec.Header().Get("Location"))
-	}
-
-	if err := mgr.setPassword("password123"); err != nil {
+func mustAuth(t *testing.T, dir, envHash, envPw string) *authManager {
+	t.Helper()
+	m, err := newAuthManager(dir, envHash, envPw)
+	if err != nil {
 		t.Fatal(err)
 	}
+	return m
+}
 
-	// Configured, no session → HTML GET to /login, fetch to 401.
-	if rec := do("GET", "/", nil, "", "text/html"); rec.Code != http.StatusFound || rec.Header().Get("Location") != "/login" {
-		t.Errorf("no-session redirect = %d %q, want 302 /login", rec.Code, rec.Header().Get("Location"))
+func TestAuthPublicPattern(t *testing.T) {
+	for _, p := range []string{"GET /login", "POST /login", "GET /setup", "POST /setup",
+		"POST /logout", "GET /healthz", "GET /static/", "GET /lang/{code}", "GET /ks/{jobid}/{name}"} {
+		if !authPublicPattern(p) {
+			t.Errorf("%q should be public", p)
+		}
 	}
-	if rec := do("GET", "/search", nil, "", "application/json"); rec.Code != http.StatusUnauthorized {
-		t.Errorf("no-session fetch = %d, want 401", rec.Code)
-	}
-
-	ck := &http.Cookie{Name: sessionCookie, Value: auth.NewSession(mgr.sessionSecret(), time.Now())}
-
-	if rec := do("GET", "/", ck, "", "text/html"); rec.Code != http.StatusTeapot {
-		t.Errorf("valid-session GET = %d, want next", rec.Code)
-	}
-	// CSRF: cross-origin unsafe method blocked; same-origin (or no Origin) allowed.
-	if rec := do("POST", "/jobs", ck, "https://evil.example", ""); rec.Code != http.StatusForbidden {
-		t.Errorf("cross-origin POST = %d, want 403", rec.Code)
-	}
-	if rec := do("POST", "/jobs", ck, "http://example.com", ""); rec.Code != http.StatusTeapot {
-		t.Errorf("same-origin POST = %d, want next", rec.Code)
-	}
-	if rec := do("POST", "/jobs", ck, "", ""); rec.Code != http.StatusTeapot {
-		t.Errorf("no-Origin POST = %d, want next", rec.Code)
-	}
-	// A stale/garbage cookie is rejected.
-	if rec := do("GET", "/", &http.Cookie{Name: sessionCookie, Value: "garbage"}, "", "text/html"); rec.Code != http.StatusFound {
-		t.Errorf("garbage cookie = %d, want 302", rec.Code)
+	for _, p := range []string{"", "GET /{$}", "GET /logout", "GET /admin", "POST /jobs", "POST /ks/{jobid}/open"} {
+		if authPublicPattern(p) {
+			t.Errorf("%q must not be public", p)
+		}
 	}
 }
 
-func TestRequireAuthDisabled(t *testing.T) {
-	mgr := newAuthManager(t.TempDir(), true, "", "") // AUTH_DISABLED
-	s := &Server{auth: mgr}
-	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })
-	rec := httptest.NewRecorder()
-	s.requireAuth(next).ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
-	if rec.Code != http.StatusTeapot {
-		t.Errorf("auth disabled should pass through: %d", rec.Code)
+func TestSafeNext(t *testing.T) {
+	cases := map[string]string{
+		"/ok":           "/ok",
+		"/jobs?x=1":     "/jobs?x=1",
+		"//host":        "/",
+		"/\\host":       "/",
+		"/\t/host":      "/",
+		"https://x.org": "/",
+		"":              "/",
+		"jobs":          "/",
+	}
+	for in, want := range cases {
+		r := httptest.NewRequest("GET", "/login?next="+url.QueryEscape(in), nil)
+		if got := safeNext(r); got != want {
+			t.Errorf("safeNext(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 
 func TestAuthManagerLockout(t *testing.T) {
-	mgr := newAuthManager(t.TempDir(), false, "", "")
+	mgr := mustAuth(t, t.TempDir(), "", "")
 	if err := mgr.setPassword("password123"); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < lockThreshold; i++ {
-		if ok, _ := mgr.checkLogin("wrong"); ok {
+		if ok, _ := mgr.checkLogin("wrong", "198.51.100.7:1234"); ok {
 			t.Fatal("wrong password accepted")
 		}
 	}
 	// Now locked — even the correct password is refused with a retry hint.
-	if ok, wait := mgr.checkLogin("password123"); ok || wait <= 0 {
+	if ok, wait := mgr.checkLogin("password123", "198.51.100.7:1234"); ok || wait <= 0 {
 		t.Errorf("expected lockout (ok=%v wait=%v)", ok, wait)
+	}
+}
+
+// TestLoginSerialised checks that concurrent wrong logins cannot get more than
+// lockThreshold password evaluations per lockout window (NV-09).
+func TestLoginSerialised(t *testing.T) {
+	mgr := mustAuth(t, t.TempDir(), "", "")
+	if err := mgr.setPassword("password123"); err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	mgr.check = func(hash, pw string) bool {
+		calls.Add(1)
+		time.Sleep(5 * time.Millisecond)
+		return false
+	}
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			mgr.checkLogin("wrong", "203.0.113.1:1")
+		}()
+	}
+	close(start)
+	wg.Wait()
+	if n := calls.Load(); n > lockThreshold {
+		t.Errorf("password checked %d times, want at most %d", n, lockThreshold)
 	}
 }
 
 func TestEnvHashDisablesSetup(t *testing.T) {
 	h, _ := auth.HashPassword("frompass")
-	mgr := newAuthManager(t.TempDir(), false, h, "")
+	mgr := mustAuth(t, t.TempDir(), h, "")
 	if !mgr.isConfigured() {
 		t.Fatal("env hash should mark configured")
 	}
 	if !mgr.envHash {
 		t.Error("envHash flag not set")
+	}
+}
+
+// TestEnvCredentialChangeRevokesSessions: a session signed under credential A
+// is rejected after a restart with credential B, and kept with A again (NV-21).
+func TestEnvCredentialChangeRevokesSessions(t *testing.T) {
+	dir := t.TempDir()
+	hA, _ := auth.HashPassword("password-A")
+	hB, _ := auth.HashPassword("password-B")
+
+	a := mustAuth(t, dir, hA, "")
+	tok := auth.NewSession(a.sessionSecret(), time.Now())
+
+	if b := mustAuth(t, dir, hB, ""); auth.ValidSession(b.sessionSecret(), tok, time.Now()) {
+		t.Error("session must be invalid after the environment credential changed")
+	}
+	if a2 := mustAuth(t, dir, hA, ""); !auth.ValidSession(a2.sessionSecret(), tok, time.Now()) {
+		t.Error("session must stay valid when the credential is unchanged")
+	}
+	// The same applies to a plaintext ADMIN_PASSWORD.
+	p := mustAuth(t, dir, "", "plain-one")
+	tok2 := auth.NewSession(p.sessionSecret(), time.Now())
+	if p2 := mustAuth(t, dir, "", "plain-two"); auth.ValidSession(p2.sessionSecret(), tok2, time.Now()) {
+		t.Error("plaintext ADMIN_PASSWORD change must revoke sessions")
+	}
+}
+
+func TestCorruptAuthFileFailsClosed(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "auth.json"), []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newAuthManager(dir, "", ""); err == nil {
+		t.Fatal("a corrupt auth.json must make newAuthManager fail")
+	}
+}
+
+func TestValidateEnvPassword(t *testing.T) {
+	if err := ValidateEnvPassword(strings.Repeat("a", 72)); err != nil {
+		t.Errorf("72 bytes must be accepted: %v", err)
+	}
+	if err := ValidateEnvPassword(strings.Repeat("a", 73)); err == nil {
+		t.Error("73 bytes must be rejected")
+	}
+	if _, err := newAuthManager(t.TempDir(), "", strings.Repeat("b", 73)); err == nil {
+		t.Error("newAuthManager must reject a 73-byte ADMIN_PASSWORD")
 	}
 }
 

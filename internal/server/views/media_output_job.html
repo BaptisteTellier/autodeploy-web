@@ -23,20 +23,22 @@
        toggleAll() { this.sel = this.allChecked ? {} : Object.fromEntries(this.allNames.map(n=>[n,true])); },
        async deleteSel() {
          if(!this.count) return;
-         if(!confirm({{tjs "ws.confirm_delete_n"}}.replace('{n}', this.count))) return;
+         if (!(await adwConfirm({{tjs "ws.confirm_delete_n"}}.replace('{n}', this.count), { danger: true }))) return;
          const jobID={{jsonStr .JobID}};
          let failures=0;
          for(const n of Object.keys(this.sel)){
            const r=await fetch('/media/output/'+jobID+'/'+encodeURIComponent(n), {method:'DELETE'});
            if(!r.ok) failures++;
          }
-         if(failures) alert({{tjs "js.deletions_failed"}}.replace('{n}', failures));
+         if(failures) adwAlert({{tjs "js.deletions_failed"}}.replace('{n}', failures));
          location.reload();
        },
        linkModal:{open:false,url:'',name:''},
        copied:false,
        showLink(name){ this.linkModal.url=location.origin+'/ks/'+{{jsonStr .JobID}}+'/'+encodeURIComponent(name); this.linkModal.name=name; this.linkModal.open=true; this.copied=false; },
-       async copyLink(){ try{ await navigator.clipboard.writeText(this.linkModal.url); this.copied=true; setTimeout(()=>this.copied=false,1500);}catch(e){} },
+       async copyLink(){ try{ await window.adwCopyText(this.linkModal.url); this.copied=true; setTimeout(()=>this.copied=false,1500);}catch(e){} },
+       ksUntil:'',
+       async openKS(){ const r=await fetch('/ks/'+{{jsonStr .JobID}}+'/open',{method:'POST'}); if(!r.ok){ adwAlert(await r.text()); return; } const j=await r.json(); this.ksUntil=new Date(j.expires_at).toLocaleTimeString(); },
      }">
 
   <!-- page header + breadcrumb -->
@@ -55,9 +57,20 @@
               class="ad-btn ad-btn-red">
         <span class="mi">delete</span>{{t "common.delete"}} <span x-text="count"></span> {{t "common.selected"}}
       </button>
+      <a href="/deploy?output={{.JobID}}" class="ad-btn ad-btn-primary"><span class="mi">rocket_launch</span>{{t "journey.deploy_this"}}</a>
       <a href="/jobs/{{.JobID}}" class="ad-btn ad-btn-secondary"><span class="mi">search</span>{{t "outjob.view_job_label"}}</a>
     </div>
   </div>
+
+  {{if .Seed}}
+  <div class="ad-warn" style="margin-bottom:18px;">
+    <span class="mi">warning</span>
+    <div>
+      <strong><span class="ad-chip"><span class="mi" style="font-size:13px;">album</span> {{t "out.seed_badge"}}</span></strong>
+      {{t "out.seed_secrets_warning"}}
+    </div>
+  </div>
+  {{end}}
 
   <!-- File list -->
   <div class="ad-card">
@@ -85,7 +98,7 @@
       <tbody>
       {{range .Files}}
       <tr :class="sel[{{jsonStr .Name}}] ? 'on' : ''"
-          :style="sel[{{jsonStr .Name}}] ? 'background:var(--vg-tint)' : ''">
+          data-n="{{.Name}}" :style="sel[$el.dataset.n] ? 'background:var(--vg-tint)' : ''">
         <td>
           <input type="checkbox" class="ad-check"
                  :checked="!!sel[{{jsonStr .Name}}]"
@@ -111,7 +124,7 @@
                   @click="showLink({{jsonStr .Name}})"><span class="mi">link</span></button>
           {{end}}
           <button type="button" class="ad-del" style="display:inline-flex;vertical-align:middle;" title="{{t "common.delete"}}"
-                  @click="if(confirm({{tjs "js.delete_q_pre"}}+{{jsonStr .Name}}+{{tjs "js.delete_q_post"}})) fetch('/media/output/'+{{jsonStr $.JobID}}+'/'+encodeURIComponent({{jsonStr .Name}}),{method:'DELETE'}).then(()=>location.reload())">
+                  @click="adwConfirm({{tjs "js.delete_q_pre"}}+{{jsonStr .Name}}+{{tjs "js.delete_q_post"}}, {danger:true}).then(ok => { if (ok) fetch('/media/output/'+{{jsonStr $.JobID}}+'/'+encodeURIComponent({{jsonStr .Name}}),{method:'DELETE'}).then(()=>location.reload()) })">
             <span class="mi">delete</span>
           </button>
         </td>
@@ -124,7 +137,7 @@
 
   <!-- Viewer modal -->
   <div x-show="viewer.open" x-cloak
-       style="position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.6);"
+       class="adw-overlay" style="position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.6);"
        @click="viewer.open=false"
        @keydown.escape.window="viewer.open=false">
     <div class="ad-card" style="width:92%;max-width:1024px;height:84vh;display:flex;flex-direction:column;box-shadow:0 24px 60px rgba(0,0,0,.4);margin:auto;"
@@ -142,7 +155,7 @@
 
   <!-- Link modal -->
   <div x-show="linkModal.open" x-cloak
-       style="position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.6);"
+       class="adw-overlay" style="position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.6);"
        @click="linkModal.open=false"
        @keydown.escape.window="linkModal.open=false">
     <div class="ad-card" style="width:92%;max-width:640px;display:flex;flex-direction:column;box-shadow:0 24px 60px rgba(0,0,0,.4);margin:auto;" @click.stop>
@@ -158,6 +171,10 @@
           <button type="button" @click="copyLink()"
                   class="ad-btn ad-btn-indigo" style="white-space:nowrap;"
                   x-text="copied ? {{tjs "outjob.copied"}} : {{tjs "outjob.copy"}}"></button>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <button type="button" @click="openKS()" class="ad-btn ad-btn-secondary"><span class="mi">lock_open</span>{{t "media.ks_open"}}</button>
+          <span x-show="ksUntil" x-cloak style="font-size:12px;color:var(--muted);">{{t "media.ks_open_until"}} <span x-text="ksUntil"></span></span>
         </div>
       </div>
     </div>

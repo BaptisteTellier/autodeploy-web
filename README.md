@@ -1,10 +1,10 @@
 # autodeploy-web
 
-> 🐳 A containerised web UI for deploying Veeam — from customising a Software Appliance ISO, to provisioning a full multi-VM topology on a hypervisor, to generating the exact REST wiring script. Docker is the only dependency.
+> 🐳 A containerised web UI for deploying Veeam Software Appliances with the **cloud-init configuration disk** (Veeam 13.2+): build the configuration in a guided form, provision a full multi-VM topology on your hypervisor, and wire it over the Veeam REST API. Docker is the only dependency.
 
 [![CI](https://github.com/BaptisteTellier/autodeploy-web/actions/workflows/ci.yml/badge.svg)](https://github.com/BaptisteTellier/autodeploy-web/actions/workflows/ci.yml)
 [![GHCR](https://img.shields.io/badge/ghcr.io-autodeploy--web-blue?logo=docker)](https://github.com/BaptisteTellier/autodeploy-web/pkgs/container/autodeploy-web)
-[![Veeam](https://img.shields.io/badge/Veeam-v13.1-00B336.svg)](https://www.veeam.com/)
+[![Veeam](https://img.shields.io/badge/Veeam-13.2-00B336.svg)](https://www.veeam.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 ---
@@ -12,9 +12,9 @@
 > [!WARNING]
 > **Credential-bearing admin tool — protect access.**
 >
-> autodeploy-web now ships with a **built-in admin login** (single-password, bcrypt-hashed, signed session cookie + CSRF; see [Authentication](#authentication)). It is on by default: first launch sends you to `/setup` to set a password. Once in, an operator can create build jobs, download all output files (including generated kickstart/config files that may contain **passwords**), manage uploaded media, and trigger deployments with hypervisor + appliance credentials.
+> The login is mandatory (see [Security](#security)). Once in, an operator can create builds, download the configuration disks (which hold **secrets**), manage media, and trigger deployments with hypervisor and appliance credentials.
 >
-> **Still, do NOT expose this service directly to the internet.** Serve it behind a TLS-terminating reverse proxy (Caddy, Traefik, Nginx) and ideally a VPN — plain HTTP means the session cookie travels unencrypted. The remote-kickstart route `GET /ks/<output-id>/<file>.cfg` is unauthenticated **by design** (Anaconda/GRUB can't log in): it serves only `.cfg` files under an unguessable job UUID and refuses the credential-bearing config snapshot — but it means those kickstart files are readable by anyone who can reach the port and knows the UUID, so keep the service on a trusted network.
+> **Do NOT expose this service directly to the internet.** Serve it behind a TLS-terminating reverse proxy (Caddy, Traefik, Nginx) and ideally a VPN — plain HTTP means the session cookie travels unencrypted.
 
 ---
 
@@ -22,11 +22,13 @@
 
 autodeploy-web bundles three Veeam deployment workflows behind one web UI:
 
-1. **🛠️ Customise a Veeam ISO** — a browser front-end for the [BaptisteTellier/autodeploy](https://github.com/BaptisteTellier/autodeploy) PowerShell script. Fill a form (hostname, network, accounts, MFA, license, …) and generate a customised Veeam Software Appliance / VIA ISO with the kickstart and GRUB tweaks baked in — **no PowerShell or WSL on your host**, just Docker.
+1. **🛠️ Build a configuration disk** — a browser front-end for the [BaptisteTellier/autodeploy](https://github.com/BaptisteTellier/autodeploy) PowerShell script. A guided wizard collects the answers (appliance type, hostname, network, accounts, MFA, extra users with API keys, domain join, NTP, license) and builds a small cloud-init disk (`<hostname>_seed.iso`, a few KB, built in seconds). The VM boots the **stock** Veeam ISO with this disk attached next to it, and installs and configures itself without a prompt — **no PowerShell or WSL on your host**, just Docker.
 
-2. **🚀 Deploy a topology** — provision a whole multi-VM Veeam architecture (VSA + VIA proxies + hardened repositories, optionally HA) onto **Proxmox, Hyper-V, vSphere, Nutanix AHV or XCP-ng**, with optional **remote kickstart** and automatic **Veeam REST wiring** (proxies, repositories, S3, license, HA cluster) — no Terraform, no Packer.
+2. **🚀 Deploy a topology** — provision a whole multi-VM Veeam architecture (VSA + VIA proxies + hardened repositories, optionally HA) onto **Proxmox, Hyper-V, vSphere, VMware Workstation, Nutanix AHV or XCP-ng**, then **wire it over the Veeam REST API** (proxies, repositories, S3, license, syslog, node exporter, HA cluster) — no Terraform, no Packer.
 
 3. **🔌 Craft the REST API** — describe a topology in a form and get the exact, **runnable Veeam REST wiring sequence as PowerShell or curl**. Render-only: copy/paste and run it yourself against appliances you deployed by hand. Same call sequence the Deploy page uses.
+
+> **Veeam before 13.2?** The legacy **patched ISO** method (and its remote-kickstart boot) is still available: answer *before 13.2* to the first question of the wizard. See [docs/legacy.md](docs/legacy.md).
 
 ---
 
@@ -43,11 +45,25 @@ autodeploy-web bundles three Veeam deployment workflows behind one web UI:
 
 ## What's New
 
-**Deploy** — pre-flight warns when REST wiring would run unlicensed (Community Edition refuses it); MFA secrets are sanitised as typed (Base32 drops 0/1/8/9); vSphere gains a separate ISO datastore, free-space labels, and alphabetical dropdowns.
+**Cloud-init configuration disk (Veeam 13.2.0.193+)** — the new default install method, following [autodeploy v2.10](https://github.com/BaptisteTellier/autodeploy):
+- The first question of every build is the Veeam version. For 13.2 and later the app builds a **configuration disk** (`<hostname>_seed.iso`, volume `cidata`) instead of rewriting the 15–20 GB Veeam ISO: the build takes seconds and the same **stock** Veeam ISO serves every appliance.
+- A guided wizard (*Appliance → System → Network → Accounts → Options → Review*) with the options the cloud-init answer file adds: **install mode** (install, reinstall, configuration only for an OVA), **extra users** with roles, MFA and **API keys**, **domain join** (VSA, one-time password or Kerberos ticket), **temporary passwords**, strict NTP, license.
+- **Static IP** matched by MAC address, or (experimental) by interface name when the MAC is unknown.
+- **Passwords are hashed** (SHA-512 crypt) in the configuration disk; the app checks them against the Veeam password policy before building.
+- **Deploy on every back-end**: the VM gets the stock Veeam ISO and the configuration disk on two CD drives. The installer ISO can be picked from those already on the hypervisor storage, or uploaded once. When the appliance is installed, the deployment **detaches both drives and deletes the configuration disk** from the hypervisor storage.
+- The same build can be deployed several times (DHCP builds): the deploy form only warns when its configuration disk is still in use by another deployment.
+- Node exporter and syslog, which the answer file cannot set, are applied **after boot over the REST API** from the Deploy page.
 
-**Custom `/etc/hosts` entries** — a new `HostsEntries` key, mirroring [autodeploy v2.9](https://github.com/BaptisteTellier/autodeploy). Add one `<ip> <name> [alias...]` line per entry in the network section of *New job* or the *Guided wizard*; they are **appended** to the appliance's `/etc/hosts`, so the stock `localhost` / `::1` lines are kept. Comment lines (`# ...`) pass through. Leave it empty to change nothing. Import/Export JSON round-trips it as an array, and two inputs are rejected up front because they would corrupt the generated kickstart: an entry containing a line break, and an entry that is exactly `EOF`.
+**Guided journey** — the UI is organised around *Create → Deploy → Wire*:
+- The sidebar groups pages as **Create** (Build media, Deploy, Wiring script), **Inventory** (Deployments, Builds, Media) and **Library** (Licences, Templates). One name per concept: *build*, *built media*, *source ISOs*, *template*, *configuration disk*.
+- A first-run checklist on the dashboard, help bubbles on the terms (VSA, VIA, topology, kickstart, wiring), and a **Prepare the host** panel with the WinRM commands for Hyper-V and Workstation.
+- **Deploy this** on a finished build opens the deploy form with that build already placed in the right slot.
+- The deploy form has a **review panel**: the VMs it will create, the totals, the hypervisor connection test, and the problems that block the launch (wrong media for a slot, the same static IP twice).
+- The deployment page shows, per node, how long it has been in its current step, the age of the last log line, the wiring sub-steps live, and marks the browser tab with ✓ / ✗ when the run ends. Logs can be filtered, copied and downloaded.
+- A finished deployment shows a **result card**: the appliance address, the admin user and the password behind a **Show** button. A failed one shows a **possible cause** for the known errors (configuration-disk install timeout, refused appliance credentials, IP already in use).
+- Browser `alert` / `confirm` pop-ups are replaced by the app's dialogs; uploads show their progress.
 
-**Fix — the Deploy page's "Advanced options" toggle is now honoured.** Unticking it still applied node_exporter, syslog and the S3 repository: the fields it collapses are only hidden with CSS, so the browser kept submitting their last values, and the server never checked the toggle. It is now read server-side, and the REST preview no longer renders calls the deployment would discard.
+**Security** — the login is mandatory, passwords are hashed and saved secrets are encrypted: see the dedicated [Security](#security) section.
 
 ---
 
@@ -57,8 +73,8 @@ autodeploy-web bundles three Veeam deployment workflows behind one web UI:
 # 1. Download the compose file
 curl -O https://raw.githubusercontent.com/BaptisteTellier/autodeploy-web/main/docker-compose.yml
 
-# 2. Drop your Veeam source ISO into ./data/iso/
-#    (the app creates the other sub-folders on first start)
+# 2. (Optional) drop the stock Veeam ISO into ./data/iso/
+#    (or pick one already on the hypervisor storage when you deploy)
 mkdir -p ./data/iso && cp /path/to/VeeamSoftwareAppliance_*.iso ./data/iso/
 
 # 3. Start
@@ -67,116 +83,100 @@ docker compose up -d
 # 4. Open http://localhost:8080
 ```
 
-> **That's it.** Fill the form, click **Generate ISO**, watch the live log, download the result.
+> **That's it.** Set the admin password, run the **Build media** wizard, then **Deploy this** on the finished build.
 
 **Optional drop-in files:**
 
 | Folder | What to put there |
 |---|---|
-| `./data/license/` | Veeam `.lic` file — needed for *LicenseVBRTune* and for license install during Deploy / Craft API |
-| `./data/conf/` | `unattended.xml` + `veeam_addsoconfpw.sh` + `conftoresto.bco` — needed for the *RestoreConfig* feature |
+| `./data/license/` | Veeam `.lic` file — added to the configuration disk, or installed over REST during Deploy / Wiring script |
 
 Change the host port or build concurrency by copying `.env.example` → `.env`:
 
 | Variable | Default | Description |
 |---|---|---|
 | `PORT` | `8080` | Host port |
-| `WORKER_CONCURRENCY` | `1` | Parallel ISO builds — raise carefully (disk-bound) |
-| `AUTH_DISABLED` | `false` | Turn off the built-in admin login (only if bound to localhost or behind your own authenticating proxy) |
+| `WORKER_CONCURRENCY` | `1` | Parallel builds |
 | `ADMIN_PASSWORD_HASH` | — | Pre-provision the admin login with a bcrypt hash (skips the first-run setup screen) |
-| `ADMIN_PASSWORD` | — | Pre-provision with a plaintext password (hashed at startup; prefer `ADMIN_PASSWORD_HASH`) |
+| `ADMIN_PASSWORD` | — | Pre-provision with a plaintext password (hashed at startup, at most 72 bytes; prefer `ADMIN_PASSWORD_HASH`) |
 
-### Authentication
+To pull a new version later: `docker compose pull && docker compose up -d`.
 
-A single-admin session login is **on by default**. On first load you're taken to a
-one-time **setup** page (`/setup`) to create an admin password; after that you sign
-in at `/login` and log out from the top-bar menu. Sessions last **30 days with no
-idle timeout** (a signed cookie that survives restarts), so you rarely re-enter it.
+---
 
-**What it protects.** Without a login, anyone who can reach the web UI — or a
-malicious web page you visit while the app is reachable (a "drive-by" / CSRF) — can
-drive the tool: upload and run an arbitrary `autodeploy.ps1` (**remote code
-execution on the server**), start ISO builds and hypervisor deployments, and read
-the credentials baked into saved configs. The login plus a `SameSite=Strict`
-session cookie and a same-origin check on state-changing requests close that off.
+## Security
 
-**Where the credential lives.** A single file, `<data>/auth.json` (with the compose
-setup, `./data/auth.json` on the host — mode `0600`). It holds a **bcrypt** hash of
-the password and a random HMAC secret used to sign sessions. It is never in the
-image and never leaves the box.
+autodeploy-web is a **single-operator infrastructure tool**: by design it runs PowerShell, builds bootable media and drives hypervisors. Treat it like the credential-bearing admin console it is.
 
-**Headless / air-gapped provisioning.** Pre-set the password with
-`ADMIN_PASSWORD_HASH` (a bcrypt hash — generate with
+### Mandatory authentication
+
+- **The login is always on.** On first load you are taken to a one-time **setup** page (`/setup`) to create the admin password; after that you sign in at `/login`. `AUTH_DISABLED` was removed: if it is still set, the app logs a warning and keeps the login, and it refuses to start if it is set with no password configured (`/setup` would then be open to the first visitor).
+- **What it protects.** Without a login, anyone who can reach the web UI — or a malicious web page you visit while the app is reachable (a "drive-by" / CSRF) — could upload and run an arbitrary `autodeploy.ps1` (**remote code execution on the server**), start builds and deployments, and read the saved credentials.
+- **Sessions.** A signed cookie (`SameSite=Strict`, HMAC-signed with a random secret) that lasts **30 days** and survives restarts. State-changing requests are checked by Go's cross-origin protection, logout is POST-only, and login attempts are serialised with a body size limit.
+- **Access is decided from the route the server actually serves**: unknown paths return 404, so a crafted URL cannot reach a page without a session.
+- **Security headers** on every response: `X-Frame-Options: DENY`, `Content-Security-Policy: frame-ancestors 'none'`, `Referrer-Policy: same-origin`.
+- **Change password** from the profile menu (current password required; every other session is signed out).
+
+### How passwords and secrets are stored
+
+| What | Where | How |
+|---|---|---|
+| Admin password | `./data/auth.json` (`0600`) | **bcrypt** hash (cost 12) + the random session-signing secret. Never in the image, never leaves the box. |
+| Saved hypervisor / Veeam connection passwords | `./data/connections/` | Only if you tick **Save password**. Encrypted with **AES-256-GCM** using `./data/secrets.key` (created on first use), bound to the host and user: a value copied to another connection does not decrypt. Never sent back to the browser. **Forget password** removes it. |
+| Deployment passwords (hypervisor, wiring) | memory only | Never written to disk. After a restart, Remove / Retry / Re-wire ask for them again, or use the saved connection. |
+| Veeam account passwords in a configuration disk | `./data/output/<id>/<hostname>_seed.iso` | **SHA-512 crypt** hashes, checked against the Veeam password policy before the build. |
+| MFA keys, recovery token, API keys, domain one-time password, license | configuration disk and `./data/configs/*.json`, `./data/output/<id>/job-config.json` | Clear text, because the appliance needs the values themselves. Files `0600`, folders `0700` (tightened at start-up). The job-config snapshot is never listed nor downloadable. |
+
+- **The configuration disk is deleted from the hypervisor storage** once the appliance is installed. The copy under `./data/output/` stays downloadable after login: delete the build when the deployment is done.
+- **New build forms get random secrets** (Veeam passwords, MFA keys, recovery token) instead of public examples; building with a known example value needs an explicit confirmation. Secret fields are masked (eye button to show them).
+- **Keep `./data` on a protected volume**, and back up `secrets.key` together with `connections/`.
+
+### Network and threat model
+
+**What it is built for.** One admin, on a LAN. It defends against a host on that LAN that does not know the admin password and can only connect to ports. It does **not** defend against someone who can intercept traffic between other machines (ARP/DHCP spoofing, taking over an IP, sniffing): the web UI and WinRM travel over plain HTTP unless you add TLS. Restrict port 8080 to the admin workstation and the appliance subnet.
+
+- **The `autodeploy.ps1` override (Settings → upload/update) is remote code
+  execution by design** — an uploaded script runs on the server for every build.
+- **VMware Workstation VNC has no password.** Restrict the host firewall rule for
+  the VNC ports to the Docker host and the admin workstation (see below).
+- **Hypervisor / VBR TLS.** Connections verify TLS unless you tick *Skip TLS
+  verification* (default on for self-signed lab certs). Connections to a freshly
+  deployed VSA always skip verification. Hyper-V/Workstation WinRM over HTTP sends
+  the Windows password with Basic auth in clear.
+- **Web fonts are self-hosted** (`static/fonts/`, no external CDN), so the UI works
+  fully offline / air-gapped.
+
+### Signing everyone out
+
+Changing `ADMIN_PASSWORD` or `ADMIN_PASSWORD_HASH` and restarting invalidates every session. Without an environment password, clear the `"secret"` value in `auth.json` and restart: a new signing secret is generated.
+
+### Headless / air-gapped provisioning
+
+Pre-set the password with `ADMIN_PASSWORD_HASH` (a bcrypt hash — generate with
 `docker run --rm httpd:alpine htpasswd -nbBC 12 x 'yourpassword' | cut -d: -f2`) or,
 less securely, `ADMIN_PASSWORD` (plaintext, hashed at startup). Either skips the
 setup screen.
-
-**Turning it off.** Set `AUTH_DISABLED=true` **only** when the app is bound to
-`localhost` or sits behind your own authenticating reverse proxy. Never expose
-autodeploy-web to an untrusted network without authentication.
 
 ### Resetting a lost admin password
 
 There is no email recovery (it's a single-operator tool with no mail server) — you
 reset it from the host, which you control:
 
-1. **Delete the credential file and restart** — the app returns to first-run setup:
+1. **Provision a new password via the environment** and restart (preferred) — put
+   `ADMIN_PASSWORD=new-password` (or `ADMIN_PASSWORD_HASH=<bcrypt>`) in your `.env` /
+   compose `environment:` and `docker compose up -d`. The environment value takes
+   precedence over `auth.json`, and every existing session is signed out.
+2. **Or delete the credential file and restart** — the app returns to first-run
+   setup. **Only do this with port 8080 firewalled**: until you set the new password,
+   `/setup` is open to anyone who reaches the port.
    ```bash
    docker compose down
    rm ./data/auth.json        # the bcrypt hash + session secret
    docker compose up -d
    ```
-   Open the app and you'll be sent to `/setup` to create a new password. This also
-   rotates the session secret, so every existing session is invalidated.
-2. **Or provision a new password via the environment** and restart — put
-   `ADMIN_PASSWORD=new-password` (or `ADMIN_PASSWORD_HASH=<bcrypt>`) in your `.env` /
-   compose `environment:` and `docker compose up -d`. The environment value takes
-   precedence over `auth.json`.
 
 (If auth is running under a bare `docker run`, do the same against the host path you
 mounted at `/data`, e.g. `rm /srv/autodeploy/data/auth.json`.)
-
-To pull a new version later: `docker compose pull && docker compose up -d`.
-
----
-
-## Security considerations
-
-autodeploy-web is a **single-operator infrastructure tool**: by design it runs
-PowerShell, builds bootable ISOs, and drives hypervisors. Treat it like the
-credential-bearing admin console it is.
-
-- **Run it on a trusted network, authenticated.** The admin login (above) is the
-  primary control. Only disable it (`AUTH_DISABLED=true`) behind `localhost` or your
-  own authenticating proxy.
-- **Prefer HTTPS.** Serve it behind a TLS-terminating reverse proxy (or set
-  `X-Forwarded-Proto: https`); the session cookie is then flagged `Secure`
-  automatically. Over plain HTTP on a LAN the cookie stays usable but unencrypted.
-- **Secrets are stored in cleartext under `/data`** because the build must bake them
-  into the appliance: Veeam admin/SO passwords, MFA secrets, recovery token, VCSP
-  and S3 keys live in `./data/configs/*.json`, in each job's
-  `./data/output/<id>/job-config.json`, and (transiently) in the build config. Keep
-  `./data` on a protected volume, restrict its filesystem permissions, and don't back
-  it up to untrusted storage. (The job-config snapshot is not downloadable through
-  the UI, but it is on disk.) Saved **deploy/Craft templates never contain secrets.**
-- **The `autodeploy.ps1` override (Settings → upload/update) is remote code
-  execution by design** — an uploaded script runs on the server for every build. Only
-  trusted operators should have access (hence the login).
-- **The VSA REST API console** proxies arbitrary calls to a deployed appliance using
-  a server-side session — a deliberate power tool, scoped to that deployment.
-- **Remote-kickstart `.cfg` is served unauthenticated** at `/ks/<output-id>/<file>.cfg`
-  — a netbooting appliance (anaconda `inst.ks=`) cannot sign in. Access control is the
-  unguessable output UUID in the URL, and only `.cfg` files are served (never the
-  config snapshot or any other artefact). Because a `.cfg` contains the credentials it
-  bakes into the appliance, treat the deployment network as trusted during boot. This
-  is the single route exempt from the login.
-- **Hypervisor / VBR TLS.** Connections to Proxmox, vSphere, Hyper-V, Workstation,
-  Nutanix, XCP-ng and a target VBR verify TLS unless you tick that connection's
-  *Skip TLS verification* box (default on for typical self-signed lab certs).
-  Connections to a freshly-deployed VSA always skip verification because its
-  self-signed certificate cannot be known in advance.
-- **Web fonts are self-hosted** (`static/fonts/`, no external CDN), so the UI works
-  fully offline / air-gapped.
 
 ---
 
@@ -200,7 +200,7 @@ The container packages the Go web server **and** the unmodified `autodeploy.ps1`
 └──────────────────────────────────────────────────────────────┘
 ```
 
-- **ISO customisation** is delegated to **[`autodeploy`](https://github.com/BaptisteTellier/autodeploy)** — the PowerShell script is the authoritative source of all build logic (kickstart, GRUB, MFA, VCSP, license). The Go server just renders the form, writes the JSON config, and spawns `pwsh autodeploy.ps1`, streaming its output to the browser over SSE. A tiny `/usr/local/bin/wsl` shim forwards the script's `wsl xorriso …` calls to the native `xorriso`. The PS1 is **never modified**, and the form's JSON export is **100 % compatible** with running the script directly on Windows.
+- **Configuration disk build** is delegated to **[`autodeploy`](https://github.com/BaptisteTellier/autodeploy)** — the PowerShell script is the authoritative source of all build logic (answer files, validation, password hashing). The Go server just renders the form, writes the JSON config, and spawns `pwsh autodeploy.ps1`, streaming its output to the browser over SSE. A tiny `/usr/local/bin/wsl` shim forwards the script's `wsl xorriso …` calls to the native `xorriso`. The PS1 is **never modified**, and the form's JSON export is **100 % compatible** with running the script directly on Windows.
 - **Deploy & Craft API** are pure-Go: the hypervisor drivers (`internal/hypervisor`) and the Veeam REST client (`internal/veeam`) + wiring orchestration (`internal/wiring`) talk directly to your infrastructure — no PowerShell involved.
 - **Auto-updated** — a daily workflow watches for new releases of `autodeploy.ps1` and opens a bump PR, which rebuilds the image automatically.
 
@@ -210,117 +210,113 @@ Everything lives under a single `./data:/data` mount, so all state survives a co
 
 | Path under `./data/` | Purpose |
 |---|---|
-| `iso/` | **Source ISOs** — drop your Veeam ISO here (15–20 GB each) |
-| `output/` | **Generated ISOs** + per-job config/kickstart files, downloadable from the UI |
+| `iso/` | **Source ISOs** — the stock Veeam ISO (15–20 GB), uploaded to the hypervisor when it is not there yet |
+| `output/` | **Built media**: configuration disks (`<hostname>_seed.iso`) and per-build files, downloadable after login |
 | `license/` | Veeam `.lic` files |
-| `conf/` | Restore-config files (`unattended.xml`, `.bco`, …) |
 | `configs/` | Saved ISO-build JSON presets (drop PS1-compatible JSONs here too) |
 | `deploy-presets/` | Saved Deploy / Craft templates |
+| `connections/` | Saved hypervisor and Veeam connections (passwords only if you tick *Save password*, encrypted) |
+| `secrets.key` | Key that encrypts the saved passwords (created on first use; back it up with `connections/`) |
 | `jobs.db` | SQLite **ISO-job history** (survives restarts) |
 | `deployments.db` | SQLite **deployment history** (survives restarts) |
 | `settings.json` | App settings (history limit) |
+
 
 ---
 
 ## Pages
 
-The top navigation exposes everything the app does. Each page is detailed below.
+The sidebar groups the pages by step:
 
-### ✨ New job (`/`)
+| Group | Pages |
+|---|---|
+| — | **Dashboard** (`/`): first-run checklist, recent builds and deployments, launch cards |
+| **Create** | **Build media** (guided wizard `/wizard`, or all fields `/new`), **Deploy** (`/deploy`), **Wiring script** (`/craft-api`) |
+| **Inventory** | **Deployments** (`/deployments`), **Builds** (`/builds`), **Media** (source ISOs `/media/workspace`, built media `/media/output`) |
+| **Library** | **Licences** (`/media/license`), **Templates** (`/library/templates`), **Connections** (`/library/connections`) |
+| — | **Settings** (`/admin`) |
 
-The main **ISO-build form** (expert mode) — every `autodeploy.ps1` configuration field on one page:
+Each page is detailed below.
 
-- Appliance type (VSA / VIA-Proxy / VIA-HR / …), hostname, network (DHCP or static IP / subnet / gateway / DNS), **extra `/etc/hosts` entries**, NTP, timezone.
-- Veeam accounts (admin / SO) with **password generators** and complexity validation, **MFA**, GUID generator.
-- License baking (*LicenseVBRTune*), config restore (*RestoreConfig*), High-Availability, single-disk, GRUB timeout, and the rest of the PS1 options.
-- **Preset save/load**, **⬆️ Import / ⬇️ Export JSON** (round-trips with the PowerShell script), and live field validation.
-- Choose **full custom ISO** or **config-only** (just the `.cfg`/kickstart, no ISO rebuild). Click **Generate** → watch the **live build log** (SSE, `xorriso` line-by-line) → download from Output.
+### 🧙 Build media — guided wizard (`/wizard`)
 
-### 🧙 Wizard (`/wizard`)
+A **guided, step-by-step** form with inline help on every field. The first question is the Veeam version: 13.2 and later builds a configuration disk.
 
-A **guided, step-by-step** version of the same configuration, with inline help tips on every field. Produces the identical job as *New job* — friendlier for first-time users; switch to *New job* for the dense all-in-one form.
+- **Appliance** — type (VSA, VIA proxy, VIA iSCSI, hardened repository) and install mode (install, reinstall, configuration only).
+- **System** — hostname and, for a VSA, domain join.
+- **Network** — DHCP, or a static IP matched by MAC address (or interface name).
+- **Accounts** — veeamadmin and veeamso with **password generators**, policy validation, **MFA** keys, recovery token, temporary passwords.
+- **Options** — NTP, license, High Availability, single disk, and **additional users** (roles, MFA, API keys).
+- **Review** — saves the answers as a template (optional) and starts the build.
 
-### 📁 Workspace (`/media/workspace`)
+**All fields** (`/new`, *Expert*) shows the same configuration on one page, with **Import / Export JSON** that round-trips with the PowerShell script.
 
-Manage the files the app works with: **upload source ISOs**, license files, and restore-config files into `./data`, and see what's present. Saves copying files onto the host by hand.
+### 📁 Source ISOs (`/media/workspace`)
 
-### 📦 Output (`/media/output`)
+**Upload the stock Veeam ISO** into `./data/iso` (with a progress percentage) and see what is present. For a 15–20 GB ISO, copying it into `./data/iso` on the host is faster than a browser upload. You can also skip it and pick an ISO already on the hypervisor storage when you deploy.
 
-Browse and **download** every job's results — the generated ISO and all per-job config/kickstart files. Browsing and downloads go through the authenticated `/media/output/<jobid>/<filename>/content` route (requires a session).
+### 📦 Built media (`/media/output`)
 
-It also doubles as a **live kickstart server** (a lightweight Packer alternative). Every `.cfg` file gets a **🔗 Link** button exposing the dedicated **unauthenticated** kickstart URL — a netbooting appliance can't sign in, so this route is deliberately on the auth allow-list (it serves only `.cfg` files under the unguessable job UUID and refuses the credential-bearing config snapshot):
-
-```
-http://<server>/ks/<jobid>/<filename>.cfg
-```
-
-…which you append to an Anaconda boot to install over the network:
-
-```
-# Modern Anaconda (RHEL 8+):  inst.ks=http://<server>/ks/<jobid>/vbr-ks.cfg
-# Older Anaconda:             ks=http://<server>/ks/<jobid>/vbr-ks.cfg
-```
-
-**Worked example — from the ISO's GRUB shell (UEFI):** boot the appliance ISO, press **`c`**, type three lines (Enter after each):
-
-```
-linuxefi /images/pxeboot/vmlinuz inst.stage2=hd:LABEL=VeeamJeOS inst.ks=http://192.168.1.10:8080/ks/<jobid>/proxy-ks.cfg ip=dhcp quiet inst.assumeyes
-initrdefi /images/pxeboot/initrd.img
-boot
-```
-
-- **`boot` (line 3) is mandatory** — the first two lines only load kernel + initrd; nothing starts until `boot`.
-- **`ip=dhcp`** brings networking up so Anaconda can fetch the HTTP kickstart. For a static address use `ip=<ip>::<gw>:<mask>:<host>::none`. (The **Deploy** page generates this automatically for fixed-IP nodes.)
-- `linuxefi`/`initrdefi` are UEFI; on legacy BIOS use `linux`/`initrd`.
-- This endpoint (`/ks/<output-id>/<file>.cfg`) is unauthenticated by design (so Anaconda can read it during boot, before any login is possible) — it serves only `.cfg` files under an unguessable job UUID and refuses the credential-bearing config snapshot. Still, keep autodeploy-web on a trusted LAN.
+One folder per build, listed with its appliance type, hostname and network, and a **Deploy this** button. Download the configuration disk and the build files through the authenticated `/media/output/<jobid>/<filename>/content` route.
 
 ### 🔑 Licenses (`/media/license`)
 
-Upload and manage Veeam `.lic` files. They're used when *LicenseVBRTune* bakes a license into an ISO, and picked from a dropdown for **license install over REST** during Deploy and Craft API.
+Upload and manage Veeam `.lic` files. They're added to a configuration disk at build time, or picked from a dropdown for **license install over REST** during Deploy and Craft API.
 
-### 📋 Jobs (`/jobs`)
+### 🗂 Templates (`/library/templates`)
 
-Two histories, both persisted in SQLite and survive restarts:
+The saved build templates (`./data/configs`) and deploy templates (`./data/deploy-presets`), with their type, ready to load in the forms.
 
-- **ISO-creation jobs** — every build with state, timestamps, and a per-row delete.
-- **Deployments** — every Auto-Deploy run, with **Created** / **Finished** date-time columns, a **↻ retry of …** link when a run is a retry of another, and per-row actions: **retry** (re-run end-to-end), **re-wire** (re-run only the REST wiring against existing VMs — the wiring is **idempotent** (find-before-add), so it effectively *resumes*: already-registered hosts, repositories and proxies are detected and skipped, and only the failed/remaining steps are redone), and **🗑 delete** (removes the *record* only — does not touch the VMs). A run interrupted by a restart is reloaded as *failed ("interrupted by a restart")*. Opening a deployment shows its **live log** and a **node table with each machine's IP** (static IPs immediately; DHCP IPs stream in as they resolve).
+### 🔗 Connections (`/library/connections`)
+
+The hypervisor and Veeam connections saved from the Deploy page (**Save as connection**, under Destination or Target VBR), with their host, user, whether a password is saved, and the last **Test** result. A password is saved only when you tick **Save password**: it is encrypted with `./data/secrets.key`, never sent back to the browser, and used only for the same host and user. **Forget password** keeps the connection without it.
+
+### 📋 Builds (`/builds`) and Deployments (`/deployments`)
+
+Two histories, both persisted in SQLite and survive restarts (the former `/jobs` page redirects to Deployments):
+
+- **Builds** — every build with state, timestamps, duration, and a per-row delete. The *Exit* column (exit code of `autodeploy.ps1`) shows only when a build failed with a non-zero code.
+- **Deployments** — every deploy run, with **Created** / **Finished** / **Duration** columns, a **↻ retry of …** link when a run is a retry of another, and per-row actions: **retry** (re-run end-to-end), **re-wire** (re-run only the REST wiring against existing VMs — the wiring is **idempotent** (find-before-add), so it effectively *resumes*: already-registered hosts, repositories and proxies are detected and skipped, and only the failed/remaining steps are redone), and **Remove from history** (removes the *record* only — does not touch the VMs). A run interrupted by a restart is reloaded as *failed ("interrupted by a restart")*. Passwords are never written to disk, so after a restart **Remove**, **Retry** and **Re-wire** ask for the hypervisor password (and the wiring secrets) in a dialog, or use the password of the saved connection when the host and user are unchanged, then reconnect and act on the recorded VMs.
+
+Opening a deployment shows its **live log** (filter, copy, download), a **node table with each machine's IP** (static IPs immediately; DHCP IPs stream in as they resolve) and the time spent in the current step, the wiring sub-steps, and once it is done, the **result card** (address, admin user, password behind **Show**, Swagger link).
 
 ### 🚀 Deploy (`/deploy`)
 
 Provision and wire a complete topology in one shot.
 
-**Hypervisor support** (a dropdown selects the back-end):
+**Hypervisor support** (a dropdown selects the back-end; the configuration disk works on all of them):
 
-| Back-end | Status | Remote kickstart |
-|---|---|---|
-| **Proxmox VE** | ✅ validated | ✅ QEMU `sendkey` |
-| **Microsoft Hyper-V** (WinRM) | ✅ validated | ✅ `Msvm_Keyboard` |
-| **VMware vSphere / vCenter** | ✅ validated| ✅ USB scan codes |
-| **Nutanix AHV** | 🧪 experimental | ❌ no key-injection API |
-| **XCP-ng** | 🧪 experimental | ❌ no key-injection API |
-| **VMware Workstation** (WinRM + vmrun) | ✅ validated | ✅ VNC |
+| Back-end | Status |
+|---|---|
+| **Proxmox VE** | ✅ validated |
+| **Microsoft Hyper-V** (WinRM) | ✅ validated |
+| **VMware vSphere / vCenter** | ✅ validated |
+| **VMware Workstation** (WinRM + vmrun) | ✅ validated |
+| **Nutanix AHV** | 🧪 experimental |
+| **XCP-ng** | 🧪 experimental |
 
-> The experimental back-ends implement the full lifecycle but haven't been validated on real infrastructure. On AHV / XCP-ng (no console key-injection) you must deploy a **pre-customised ISO** rather than remote kickstart.
+> The experimental back-ends implement the full lifecycle but haven't been validated on real infrastructure.
 
 **Flow:**
 1. **Pick a topology** — VSA · VSA+Proxy · VSA+HR · VSA+Proxy+HR · VSA-HA+HR · VSA-HA+Proxy+HR. Click **＋** on any VIA slot to add more proxy/HR nodes.
-2. **Connection** — hypervisor host/credentials, entered in the form (nothing stored). VMs are created UEFI/OVMF (Secure Boot off for the unsigned ISO), with role-derived disks (VSA 2×256 GiB, VIA 2×128 GiB; single-disk 1×128 GiB) and editable CPU/RAM.
-3. **Per-node output** — choose which build output each VM uses; a summary card verifies the plan. Each node needs a distinct fixed IP (or DHCP) — the form blocks launch on duplicate IPs.
-4. **Boot mode** — *Customised ISO* (most robust; embedded kickstart self-runs) or *Remote kickstart* (boots an original ISO and injects the role-aware GRUB command over the console; fixed-IP nodes get a static `ip=` arg automatically).
-5. **Post-boot wiring (Veeam REST)** — registers every proxy & hardened repo, installs the license, and builds the HA cluster, waiting for each node to answer; bounded by a configurable timeout. VSA credentials come from the chosen output.
+2. **Connection** — hypervisor host/credentials, typed in the form or picked from a **saved connection** (nothing is stored unless you save one). **Connect** checks them and fills the dropdowns (nodes, datastores, networks, switches, ISO storage) on Proxmox, vSphere, Hyper-V and Workstation. VMs are created UEFI/OVMF (Secure Boot off for the unsigned ISO), with role-derived disks (VSA 2×256 GiB, VIA 2×128 GiB; single-disk 1×128 GiB) and editable CPU/RAM.
+3. **Per-node build** — choose which build each VM uses; a summary card verifies the plan. Each node needs a distinct fixed IP (or DHCP) — the form blocks launch on duplicate IPs.
+4. **Installer ISO** — pick the stock Veeam ISO already on the hypervisor storage, or let the app upload it once. Each VM gets it plus its configuration disk on two CD drives, boots, installs and configures itself. When it is done, the drives are detached and the configuration disk is deleted.
+5. **Post-boot wiring (Veeam REST)** — registers every proxy & hardened repo, installs the license, and builds the HA cluster, waiting for each node to answer; bounded by a configurable timeout. VSA credentials come from the chosen build.
 
-**Pre-flight checks** warn before launch when config and options don't match (e.g. GRUB timeout ≤ boot-wait under remote kickstart; a VSA output not built with HA on an HA topology).
+The **review panel** next to the form lists the VMs to create, the totals, the connection status and the problems found. Blocking problems (media of the wrong type for a slot, a static IP used twice, no media chosen) disable **Launch**; the others are warnings.
+
+**Pre-flight checks** warn before launch when the build and options don't match (e.g. a VSA build without HA on an HA topology, wiring that would run unlicensed, a configuration disk still in use by another deployment).
 
 **Advanced options & behaviour:**
 
 | Feature | Behaviour |
 |---|---|
-| **Customised-ISO boot** | Per-VM ISO attached & booted; embedded kickstart self-runs; no keystrokes. Most robust. |
-| **Remote kickstart** | Injects a role-aware GRUB command over the console to fetch the kickstart over HTTP. `c` halts the GRUB countdown; a boot-wait (default 10 s) lets slow OVMF reach GRUB. Not on AHV/XCP-ng. |
-| **Static IP vs DHCP** | Fixed-IP → static `ip=<ip>::<gw>:<mask>:<host>::none` auto-generated (works without DHCP). DHCP → IP resolved from the guest agent before wiring. |
+| **Configuration disk** | Stock Veeam ISO + `<hostname>_seed.iso` on two CD drives; detached and deleted from the hypervisor storage once the appliance is installed. |
+| **Static IP vs DHCP** | Fixed IP from the build. DHCP → IP resolved from the guest agent before wiring. |
 | **Post-boot wiring** | Registers proxies & hardened repos over REST (`:9419`), waits per node, bounded timeout, re-auths on token expiry, parallelised across nodes. |
-| **"Advanced options" toggle** | node_exporter, syslog and the S3 repository are applied **only** while the toggle is ticked — the state is read server-side, not inferred from the collapsed fields. They are also skipped entirely on add-to-existing deploys, since they are global VBR settings. |
-| **License install (REST)** | Installs a `/data/license/*.lic` after boot (needed under remote kickstart, which boots unlicensed); warns if a license was baked into the output. |
+| **"Customize & Wire" options** | Syslog, node_exporter and the S3 repository are applied **only** when ticked — the state is read server-side. They are skipped on add-to-existing deploys, since they are global VBR settings. |
+| **License install (REST)** | Installs a `/data/license/*.lic` after boot; warns if a license is already in the build. |
 | **HA cluster** | HA topologies only — needs a DNS name + a free VIP. Config backup is redirected to the first hardened repo, the Default repo removed, then the 2-node cluster is formed. |
 | **node_exporter** | Enables the Prometheus metrics endpoint (optional TLS + basic auth). |
 | **Syslog** | Forwards VBR events to a syslog target (host / port / UDP·TCP·TLS). |
@@ -366,27 +362,25 @@ Use a **local administrator** in the Deploy form.
 
 #### VMware Workstation — prerequisites & gotchas
 
-The VMware Workstation back-end drives a **Windows host** over **WinRM** (same transport as Hyper-V — see the WinRM setup steps above). The container authors a `.vmx`, calls `vmrun.exe` and `vmware-vdiskmanager.exe` to create and start VMs, then injects the remote-kickstart GRUB command over **VNC** (`RemoteDisplay.vnc`). Status: 🧪 experimental.
+The VMware Workstation back-end drives a **Windows host** over **WinRM** (same transport as Hyper-V — see the WinRM setup steps above). The container authors a `.vmx`, calls `vmrun.exe` and `vmware-vdiskmanager.exe` to create and start VMs. The VM console is exposed over **VNC** (`RemoteDisplay.vnc`).
 
 **Prerequisites on the Windows host:**
 
 - **VMware Workstation 17 / "26H1"** installed. Default path: `C:\Program Files\VMware\VMware Workstation` (older installs may be under `C:\Program Files (x86)\...`). The form's **Install directory** field drives both `vmrun.exe` and `vmware-vdiskmanager.exe` — adjust it if your install is non-standard.
 - **WinRM enabled** — follow the same elevated-PowerShell steps as the Hyper-V section.
-- A **bridged** virtual network (e.g. `VMnet0`). On hosts with multiple NICs (Wi-Fi, Ethernet, other VMware/Hyper-V virtual adapters) **do not** leave VMnet0 on *Automatic* bridging — open **Virtual Network Editor** and pin VMnet0 to the physical NIC on your deploy LAN. Auto-bridging frequently picks the wrong adapter, which shows up as the installer failing to reach the kickstart server with `curl: (7) … No route to host`.
+- A **bridged** virtual network (e.g. `VMnet0`). On hosts with multiple NICs (Wi-Fi, Ethernet, other VMware/Hyper-V virtual adapters) **do not** leave VMnet0 on *Automatic* bridging — open **Virtual Network Editor** and pin VMnet0 to the physical NIC on your deploy LAN. Auto-bridging frequently picks the wrong adapter.
 
 **Deploy-form fields** (the `ws_*` panel, shown when *Provider = VMware Workstation*): WinRM host / port / user / password, HTTPS + skip-TLS toggles, install directory, VM base directory, ISO directory, virtual network (vmnet), VNC host, VNC base port.
 
 **Two settings that matter most:**
 
-- **VNC host** — must be the host's **LAN IP** (reachable from outside Docker), *not* `localhost` / `127.0.0.1`. The container connects to VMware's VNC listener from a different network namespace. Open the host firewall for the VNC port range (base port **5910**, +1 per VM).
-- **Kickstart base URL** (`ks_base_url`) — must be reachable **from the bridged VM** (i.e. the Docker host's LAN IP + the web UI port). Allow inbound on that port in the host firewall.
+- **VNC host** — must be the host's **LAN IP** (reachable from outside Docker), *not* `localhost` / `127.0.0.1`. The container connects to VMware's VNC listener from a different network namespace. Open the host firewall for the VNC port range (base port **5910**, +1 per VM) **only from the Docker host and your admin workstation** — the console has no password: `New-NetFirewallRule -DisplayName "Workstation VNC" -Direction Inbound -Protocol TCP -LocalPort 5910-5930 -RemoteAddress 192.168.1.50,192.168.1.20 -Action Allow` (Docker host, admin workstation).
 
 **Black screen in the Workstation GUI (expected behaviour):** VMs are started headless via WMI so they survive the WinRM session — they run in Windows **session 0**, which has no interactive desktop. If you open the VM through *"Open all background virtual machines"* in the Workstation tray, the console window renders **black**. This does not mean the install failed. To watch the real console, point a VNC viewer at `<host-LAN-IP>:5910` (base 5910 + VM index).
 
 <img width="296" height="181" alt="image" src="https://github.com/user-attachments/assets/dfe6ed8c-8f73-4af5-8af3-ef7d875034d0" />
 
 <img width="1498" height="921" alt="image" src="https://github.com/user-attachments/assets/10094904-650a-4aec-9589-b63d73e4ee04" />
-
 
 #### REST API console — talk to a deployed VSA
 
@@ -397,9 +391,9 @@ On a deployment's **detail page** (`/deploy/{id}`), the header button **Open RES
 - **Persistent** — the request/response history is kept in `localStorage` and the session survives closing the modal, reloading the page, and a container restart (it silently re-authenticates).
 - **Self-cleaning** — sessions live in memory, expire after 30 min idle, and are dropped automatically when the deployment is removed or deleted.
 
-> ⚠️ This is a power/debug tool: it issues **authenticated** calls against the **live** VSA with **all** HTTP methods (including `DELETE`). Consistent with the app's LAN-only, no-auth model — use with care.
+> ⚠️ This is a power/debug tool: it issues **authenticated** calls against the **live** VSA with **all** HTTP methods (including `DELETE`). Use with care.
 
-### 🔌 Craft API (`/craft-api`)
+### 🔌 Wiring script (`/craft-api`)
 
 The same wiring as the Deploy page, but **render-only** — for appliances you deployed by hand. Fill a Deploy-style form (pick a topology, ＋ add proxy/HR nodes, enter each node's IP/hostname/pairing code, connection, and the advanced options), click **Generate**, and get the **exact REST call sequence as a runnable PowerShell or curl script** (toggle, copy, download `wire.ps1` / `wire.sh`).
 
@@ -411,16 +405,18 @@ The generated script is genuinely runnable: OAuth token capture, wait-for-sessio
 
 App-wide settings: the **history limit** (max finished ISO jobs *and* deployments kept, default **20**, auto-pruned), updating the bundled `autodeploy.ps1` from GitHub, and language (EN / FR).
 
----
-
 ## Limitations
 
-- 🔐 **Single admin login** — one shared password, no multi-user accounts or roles. Serve it over HTTPS (reverse proxy) for any exposure beyond localhost; the remote-kickstart `/ks/…` route stays unauthenticated by design.
-- 🧪 **Deploy:** only **Proxmox VE** and **Hyper-V** are production-validated. vSphere / Nutanix AHV / XCP-ng are implemented but untested on live infrastructure; AHV/XCP-ng can't do remote kickstart (use a pre-customised ISO).
-- ⚠️ **Hyper-V/Workstation Pro ISO upload over WinRM is slow** (base64) — pre-stage the ISO so `FindISO` skips the upload.
-- ⚠️ **Remote-kickstart keystroke injection is best-effort** — no console feedback over the hypervisor API; the customised-ISO boot mode is the most reliable.
+- 🔐 **Single admin login** — one shared password, no multi-user accounts or roles. Serve it over HTTPS (reverse proxy) for any exposure beyond localhost.
+- 🧪 **Deploy:** Nutanix AHV and XCP-ng are implemented but untested on live infrastructure.
+- ⚠️ **Hyper-V / Workstation ISO upload over WinRM is slow** (base64) — pre-stage the ISO so `FindISO` skips the upload.
 - 🔌 **Craft API scripts are one-shot** — they don't include the live wiring's find-before-add idempotency, so run them against fresh appliances.
-- The PS1's hard-coded behaviours (e.g. NTP failure aborts the build) apply unchanged.
+- The configuration disk needs **Veeam 13.2.0.193 or later**; for older builds use the [legacy patched ISO](docs/legacy.md).
+- The PS1's hard-coded behaviours (e.g. NTP failure aborts the configuration when strict NTP is on) apply unchanged.
+
+## Legacy mode (Veeam before 13.2)
+
+The patched ISO method, the remote-kickstart boot and the kickstart server (`/ks/…`) are still available for older Veeam builds: see **[docs/legacy.md](docs/legacy.md)**.
 
 ## Migrating from autodeploy (PS1)
 
@@ -449,7 +445,7 @@ binary, PowerShell 7, `xorriso`/`rsync`, the `wsl`/`cmd` shims and
 
 ## Acknowledgements
 
-All ISO customisation logic (kickstart, GRUB, MFA, VCSP, license) is done by **[BaptisteTellier/autodeploy](https://github.com/BaptisteTellier/autodeploy)**. This project provides the Docker packaging, web UI, and the Deploy / Craft API layers.
+All configuration-disk and ISO build logic is done by **[BaptisteTellier/autodeploy](https://github.com/BaptisteTellier/autodeploy)**. This project provides the Docker packaging, web UI, and the Deploy / Wiring script layers.
 
 ## License
 

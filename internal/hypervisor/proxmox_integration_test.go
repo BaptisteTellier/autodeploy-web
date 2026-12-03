@@ -83,7 +83,7 @@ func skipIfUnreachable(t *testing.T, err error) {
 		"context deadline exceeded", "TLS handshake timeout", "network is unreachable",
 	} {
 		if strings.Contains(s, m) {
-			t.Skipf("proxmox host unreachable (%v) — skipping integration test", err)
+			t.Skipf("host unreachable (%v) — skipping integration test", err)
 		}
 	}
 }
@@ -185,4 +185,95 @@ func TestProxmoxCreateAndAttachISO(t *testing.T) {
 		t.Errorf("VM state = %q, want %q (test must not boot the VM)", state, PowerOff)
 	}
 	t.Logf("OK: VM %s created with ISO %s attached, left powered off", vm.ID, isoRef)
+}
+
+// TestProxmoxSeedSlotsLab is the opt-in lab check of the seed-deploy driver
+// calls (design S3.9, open questions 4 and 12). It is skipped unless
+// PVE_SEED_TEST=1 is set in the process environment, on top of the usual PVE_*
+// credentials, so a plain `go test ./...` never reaches a hypervisor for it.
+//
+// It uploads two placeholder ISOs, creates a q35/OVMF VM with a fixed MAC,
+// attaches both CD slots, detaches both, and deletes the "seed" through the API
+// token. It never powers the VM on. Questions it answers in the lab:
+//   - Q12: does attaching slot 1 (ide3) succeed on this q35 VM? If not, change
+//     proxmoxSeedCDKey to "sata1".
+//   - Q4: can the configured token delete ISO content? A 403 here means the
+//     deployment would end in delete-failed.
+//
+// Question 13 (the first adapter name of a 13.2 VSA on q35) cannot be read
+// from here: boot a real VSA with a seed and read the name on its console.
+func TestProxmoxSeedSlotsLab(t *testing.T) {
+	if os.Getenv("PVE_SEED_TEST") == "" {
+		t.Skip("opt-in lab test: set PVE_SEED_TEST=1 and the PVE_* credentials to run it")
+	}
+	env := loadPVEEnv(t)
+	if env["PVE_URL"] == "" {
+		t.Skip("no PVE_URL")
+	}
+	cfg := ProxmoxConfig{
+		BaseURL: env["PVE_URL"], Node: env["PVE_NODE"], Storage: env["PVE_STORAGE"], ISOStorage: env["PVE_ISO_STORAGE"],
+		Username: env["PVE_USER"], Password: env["PVE_PASSWORD"], TokenID: env["PVE_TOKEN_ID"], TokenSecret: env["PVE_TOKEN_SECRET"],
+		Insecure: env["PVE_INSECURE"] != "false",
+	}
+	bridge := env["PVE_BRIDGE"]
+	if bridge == "" {
+		bridge = "vmbr0"
+	}
+	hv, err := NewProxmox(cfg)
+	if err != nil {
+		t.Fatalf("NewProxmox: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+
+	upload := func(name string) string {
+		p := filepath.Join(t.TempDir(), name)
+		if err := os.WriteFile(p, []byte("autodeploy-web seed lab test placeholder\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ref, err := hv.UploadISO(ctx, p, nil)
+		if err != nil {
+			skipIfUnreachable(t, err)
+			t.Fatalf("UploadISO %s: %v", name, err)
+		}
+		return ref
+	}
+	installer := upload("adw-lab-installer.iso")
+	t.Cleanup(func() { _ = hv.DeleteISO(context.Background(), installer) })
+	seed := upload("adw-lab-seed.iso")
+	seedGone := false
+	t.Cleanup(func() {
+		if !seedGone {
+			_ = hv.DeleteISO(context.Background(), seed)
+		}
+	})
+
+	vm, err := hv.CreateVM(ctx, VMSpec{Name: "autodeploy-seed-itest", CPUs: 1, MemoryMiB: 1024, Disks: []int{1}, Bridge: bridge, UEFI: true, MAC: "02:00:00:ad:00:01"})
+	if err != nil {
+		t.Fatalf("CreateVM with MAC: %v", err)
+	}
+	t.Cleanup(func() { _ = hv.Destroy(context.Background(), vm) })
+
+	if err := hv.AttachISOToSlot(ctx, vm, SlotInstaller, installer); err != nil {
+		t.Fatalf("attach slot 0: %v", err)
+	}
+	if err := hv.AttachISOToSlot(ctx, vm, SlotSeed, seed); err != nil {
+		t.Fatalf("attach slot 1 (%s): %v: if this is a q35 limit, change proxmoxSeedCDKey to sata1", proxmoxSeedCDKey, err)
+	}
+	if err := hv.SetBootDiskThenCD(ctx, vm); err != nil {
+		t.Fatalf("SetBootDiskThenCD: %v", err)
+	}
+	for _, slot := range []int{SlotSeed, SlotInstaller} {
+		if err := hv.DetachISOFromSlot(ctx, vm, slot); err != nil {
+			t.Fatalf("detach slot %d: %v", slot, err)
+		}
+	}
+	if err := hv.DeleteISO(ctx, seed); err != nil {
+		t.Fatalf("DeleteISO %s: %v: the token cannot delete ISO content (delete-failed in a real deployment)", seed, err)
+	}
+	seedGone = true
+	if st, err := hv.Status(ctx, vm); err != nil || st != PowerOff {
+		t.Errorf("VM state %q err %v, want off", st, err)
+	}
+	t.Logf("OK: both CD slots attach and detach, the seed %s was deleted", seed)
 }

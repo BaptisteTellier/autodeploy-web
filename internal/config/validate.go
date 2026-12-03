@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"net"
+	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -36,6 +37,9 @@ var (
 // to give the user immediate feedback in the web UI — the PS1 itself still
 // performs the authoritative checks at run-time.
 func Validate(c Config) ValidationErrors {
+	if c.Method() == MethodSeed {
+		return ValidateSeed(c)
+	}
 	var errs ValidationErrors
 	add := func(field, msg string) { errs = append(errs, ValidationError{field, msg}) }
 
@@ -45,6 +49,14 @@ func Validate(c Config) ValidationErrors {
 	}
 	if c.SourceISO == "" {
 		add("SourceISO", "required")
+	}
+	// OutputISO must be a bare *.iso file name: a path or another extension
+	// could make the download route serve job-config.json (secrets).
+	if c.OutputISO != "" {
+		if c.OutputISO != filepath.Base(c.OutputISO) || strings.ContainsAny(c.OutputISO, `/\`) ||
+			!strings.HasSuffix(strings.ToLower(c.OutputISO), ".iso") {
+			add("OutputISO", "must be a bare file name ending in .iso")
+		}
 	}
 	if c.GrubTimeout < 0 || c.GrubTimeout > 300 {
 		add("GrubTimeout", "must be between 0 and 300 seconds")
@@ -172,11 +184,6 @@ func Validate(c Config) ValidationErrors {
 	// Licence
 	if c.LicenseVBRTune && c.LicenseFile == "" {
 		add("LicenseFile", "required when LicenseVBRTune=true")
-	}
-
-	// Restore
-	if c.RestoreConfig && c.ConfigPasswordSo == "" {
-		add("ConfigPasswordSo", "required when RestoreConfig=true")
 	}
 
 	return errs

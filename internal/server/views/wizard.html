@@ -4,19 +4,32 @@
 <style>[x-cloak]{display:none}</style>
 <div x-data="wizardApp([{{range .SourceISOs}}{{jsonStr .}},{{end}}], {
        saveError: {{tjs "wiz.save_error"}},
-       stepLabels: [{{tjs "wiz.steplabel.1"}},{{tjs "wiz.steplabel.2"}},{{tjs "wiz.steplabel.3"}},{{tjs "wiz.steplabel.4"}},{{tjs "wiz.steplabel.5"}},{{tjs "wiz.steplabel.6"}}],
-       stepOf: {{tjs "wiz.step_of6"}},
+       buildError: {{tjs "wiz.build_error"}},
+       nameRequired: {{tjs "wiz.name_required"}},
+       nameInvalid: {{tjs "wiz.name_invalid"}},
+       method: '{{if .Seed}}seed{{else}}legacy{{end}}',
+       stepLabel0: {{tjs "wiz.steplabel.0"}},
+       {{if .Seed}}stepLabels: [{{tjs "wiz.steplabel.seed.1"}},{{tjs "wiz.steplabel.seed.2"}},{{tjs "wiz.steplabel.seed.3"}},{{tjs "wiz.steplabel.seed.4"}},{{tjs "wiz.steplabel.seed.5"}},{{tjs "wiz.steplabel.seed.6"}}],
+       init: {ApplianceType: {{jsonStr .Config.ApplianceType}}, InstallMode: {{jsonStr .Config.InstallMode}}, UseDHCP: {{if .Config.UseDHCP}}true{{else}}false{{end}}, VeeamAdminIsMfaEnabled: {{if .Config.VeeamAdminIsMfaEnabled}}true{{else}}false{{end}}, VeeamSoIsEnabled: {{if .Config.VeeamSoIsEnabled}}true{{else}}false{{end}}, VeeamSoIsMfaEnabled: {{if .Config.VeeamSoIsMfaEnabled}}true{{else}}false{{end}}, NtpStrict: {{if .Config.NtpStrict}}true{{else}}false{{end}}},
+       {{else}}stepLabels: [{{tjs "wiz.steplabel.1"}},{{tjs "wiz.steplabel.2"}},{{tjs "wiz.steplabel.3"}},{{tjs "wiz.steplabel.4"}},{{tjs "wiz.steplabel.5"}},{{tjs "wiz.steplabel.6"}}],
+       {{end}}stepOf: {{tjs "wiz.step_of"}},
        stepConfigSuffix: {{tjs "wiz.step5_configure"}},
        advConfigHint: {{tjs "wiz.step5.config_hint"}},
        adv: {
-         ntp:     {icon:'schedule',           label:{{tjs "wiz.adv.ntp.label"}},     desc:{{tjs "wiz.adv.ntp.desc"}}},
+         ntp:     {icon:'schedule',           {{if .Seed}}label:{{tjs "wiz.adv.ntp.label_seed"}},     desc:{{tjs "wiz.adv.ntp.desc_seed"}}{{else}}label:{{tjs "wiz.adv.ntp.label"}},     desc:{{tjs "wiz.adv.ntp.desc"}}{{end}}},
          ha:      {icon:'hub',                label:{{tjs "wiz.adv.ha.label"}},      desc:{{tjs "wiz.adv.ha.desc"}}},
          mon:     {icon:'monitoring',         label:{{tjs "wiz.adv.mon.label"}},     desc:{{tjs "wiz.adv.mon.desc"}}},
-         lic:     {icon:'workspace_premium',  label:{{tjs "wiz.adv.lic.label"}},     desc:{{tjs "wiz.adv.lic.desc"}}},
+         lic:     {icon:'workspace_premium',  {{if .Seed}}label:{{tjs "wiz.adv.lic.label_seed"}},     desc:{{tjs "wiz.adv.lic.desc_seed"}}{{else}}label:{{tjs "wiz.adv.lic.label"}},     desc:{{tjs "wiz.adv.lic.desc"}}{{end}}},
          vcsp:    {icon:'cloud',              label:{{tjs "wiz.adv.vcsp.label"}},    desc:{{tjs "wiz.adv.vcsp.desc"}}},
-         restore: {icon:'restore',            label:{{tjs "wiz.adv.restore.label"}}, desc:{{tjs "wiz.adv.restore.desc"}}}
+         users:   {icon:'group',              label:{{tjs "wiz.adv.users.label"}},   desc:{{tjs "wiz.adv.users.desc"}}}
        }
      })" x-cloak style="max-width:780px;margin:0 auto;">
+
+  {{template "journey_strip" (journey "configure" "")}}
+{{if .ExampleRequired}}
+<div id="example-banner" class="ad-warn" style="margin-bottom:14px;"><span class="mi">lightbulb</span>{{t "example.banner"}}</div>
+<script>window.ADW_EXAMPLE_REQUIRED = {{.ExampleRequired}};</script>
+{{end}}
 
   <!-- header -->
   <div style="text-align:center;margin-bottom:8px;">
@@ -32,12 +45,12 @@
       <div style="display:flex;align-items:flex-start;flex:1;">
         <div x-show="i > 0" style="flex:1;height:2px;margin:14px 5px 0;border-radius:2px;"
              :style="'background:'+(st.n <= step ? 'var(--vg)' : '#DFE3E6')+';'"></div>
-        <div style="display:flex;flex-direction:column;align-items:center;width:56px;flex-shrink:0;"
-             :style="canJump(st.n) ? 'cursor:pointer;' : 'cursor:not-allowed;'"
+        <div
+             :style="'display:flex;flex-direction:column;align-items:center;width:56px;flex-shrink:0;' + (canJump(st.n) ? 'cursor:pointer;' : 'cursor:not-allowed;')"
              @click="goTo(st.n)">
           <div :style="bubbleStyle(st.n)">
             <span x-show="st.n < step" style="font-family:var(--mi);font-size:17px;">check</span>
-            <span x-show="st.n >= step" x-text="st.n"></span>
+            <span x-show="st.n >= step" x-text="st.n+1"></span>
           </div>
           <div :style="labelStyle(st.n)" x-text="st.label"></div>
         </div>
@@ -51,13 +64,51 @@
     <!-- step card -->
     <div style="background:var(--card);border:1px solid var(--bd);border-radius:12px;box-shadow:0 2px 10px rgba(28,32,41,.06);padding:24px;min-height:300px;">
 
+      <!-- install_method is read by configFromForm and formToConfigJSON. The cards
+           below are links: switching method reloads the wizard with the defaults
+           of that method (the method is fixed for the rest of the page). -->
+      <input type="hidden" name="install_method" value="{{if .Seed}}seed{{else}}legacy{{end}}">
+
+      <!-- ===== STEP 0: Install method ===== -->
+      <div x-show="step===0"
+           x-transition:enter="transition ease-out duration-200"
+           x-transition:enter-start="opacity-0 translate-x-4"
+           x-transition:enter-end="opacity-100 translate-x-0">
+        <div class="ad-h1" style="font-size:20px;">{{t "wiz.step0.title"}}</div>
+        <div class="ad-subt" style="margin-bottom:18px;">{{t "wiz.step0.subtitle"}}</div>
+        <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;">
+          <a href="/wizard?method=seed" data-method="seed" aria-current="{{if .Seed}}true{{else}}false{{end}}"
+             style="display:block;text-decoration:none;color:inherit;border:2px solid {{if .Seed}}var(--vg-deep){{else}}var(--line){{end}};border-radius:9px;padding:13px 15px;{{if .Seed}}background:var(--vg-tint);{{end}}">
+            <div style="font-weight:700;color:var(--ink);display:flex;align-items:center;gap:8px;"><span class="mi" style="font-size:19px;">{{if .Seed}}radio_button_checked{{else}}radio_button_unchecked{{end}}</span>{{t "form.method_seed"}}</div>
+            <div style="font-size:12.5px;color:var(--muted);margin-top:6px;line-height:1.5;">{{t "wiz.step0.seed_why"}}</div>
+          </a>
+          <a href="/wizard?method=legacy" data-method="legacy" aria-current="{{if .Seed}}false{{else}}true{{end}}"
+             style="display:block;text-decoration:none;color:inherit;border:2px solid {{if .Seed}}var(--line){{else}}var(--vg-deep){{end}};border-radius:9px;padding:13px 15px;{{if not .Seed}}background:var(--vg-tint);{{end}}">
+            <div style="font-weight:700;color:var(--ink);display:flex;align-items:center;gap:8px;"><span class="mi" style="font-size:19px;">{{if .Seed}}radio_button_unchecked{{else}}radio_button_checked{{end}}</span>{{t "form.method_legacy"}}</div>
+            <div style="font-size:12.5px;color:var(--muted);margin-top:6px;line-height:1.5;">{{t "wiz.step0.legacy_why"}}</div>
+          </a>
+        </div>
+        {{template "method_diff" .}}
+        <div style="font-size:11.5px;color:var(--faint);margin-top:10px;">{{t "form.method_switch_note"}}</div>
+        <label style="display:flex;flex-direction:column;gap:5px;margin-top:16px;max-width:380px;">
+          <span class="ad-grouplabel">{{t "wiz.start_from"}}</span>
+          <select id="wizard-start-from" class="ad-select" data-method="{{.Method}}"
+                  onchange="location.href = this.value ? '/wizard?preset=' + encodeURIComponent(this.value) : '/wizard?method=' + this.dataset.method">
+            <option value="">{{t "wiz.start_blank"}}</option>
+            {{if .Examples}}<optgroup label="{{t "tpl.examples"}}">{{range .Examples}}<option value="{{.Name}}" {{if eq .Name $.PresetName}}selected{{end}}>{{.Name}}</option>{{end}}</optgroup>{{end}}
+            {{if .Presets}}<optgroup label="{{t "tpl.title"}}">{{range .Presets}}<option value="{{.Name}}" {{if eq .Name $.PresetName}}selected{{end}}>{{.Name}}</option>{{end}}</optgroup>{{end}}
+          </select>
+        </label>
+      </div>
+
       <!-- ===== STEP 1: Source ISO & appliance ===== -->
       <div x-show="step===1"
            x-transition:enter="transition ease-out duration-200"
            x-transition:enter-start="opacity-0 translate-x-4"
            x-transition:enter-end="opacity-100 translate-x-0">
-        <div class="ad-h1" style="font-size:20px;">{{t "wiz.step.1.title"}}</div>
-        <div class="ad-subt" style="margin-bottom:20px;">{{t "wiz.step.1.subtitle"}}</div>
+        {{if .Seed}}<div class="ad-h1" style="font-size:20px;">{{t "wiz.seed.step1.title"}}</div>
+        <div class="ad-subt" style="margin-bottom:20px;">{{t "wiz.seed.step1.subtitle"}}</div>{{else}}<div class="ad-h1" style="font-size:20px;">{{t "wiz.step.1.title"}}</div>
+        <div class="ad-subt" style="margin-bottom:20px;">{{t "wiz.step.1.subtitle"}}</div>{{end}}
 
         <!-- ApplianceType -->
         <div style="margin-bottom:18px;">
@@ -67,6 +118,22 @@
           </select>
         </div>
 
+{{if .Seed}}
+        <!-- Install mode and, for a VIA, the single-disk option -->
+        <div style="margin-bottom:18px;">
+          <span class="ad-flabel" style="display:flex;align-items:center;gap:6px;">{{t "form.install_mode"}}</span>
+          <select name="InstallMode" x-model="cfg.InstallMode" class="ad-select">
+            {{range .InstallModes}}<option value="{{.}}">{{if eq . "none"}}{{t "form.install_mode_none"}}{{else}}{{t "form.install_mode_install"}}{{end}}</option>{{end}}
+          </select>
+          <div x-show="cfg.InstallMode==='none'" class="ad-info" style="margin-top:10px;"><span class="mi">info</span><div>{{t "wiz.seed.install_none_note"}}</div></div>
+        </div>
+        <label x-show="cfg.ApplianceType!=='VSA'" class="ad-checkrow">
+          <input type="checkbox" name="VIASingleDisk" class="ad-check">
+          <span>{{t "form.single_disk"}}</span>
+          {{helpTip "wiz.help.VIASingleDisk"}}
+        </label>
+        <div class="ad-info" style="margin-top:16px;"><span class="mi">info</span><div>{{t "form.seed_output_note"}}</div></div>
+{{else}}
         <!-- Source ISO -->
         <div>
           <span class="ad-flabel" style="display:flex;align-items:center;gap:6px;">{{t "form.source_iso"}} {{helpTip "wiz.help.SourceISO"}}</span>
@@ -108,12 +175,13 @@
                 <span x-text="isoProgress+'%'"></span>
               </div>
               <div style="width:100%;background:#E9EDF0;border-radius:999px;height:8px;overflow:hidden;">
-                <div style="background:var(--vg);height:8px;border-radius:999px;transition:width 300ms;" :style="'width:'+isoProgress+'%'"></div>
+                <div :style="'background:var(--vg);height:8px;border-radius:999px;transition:width 300ms;' + ('width:'+isoProgress+'%')"></div>
               </div>
             </div>
             <div x-show="isoStatus==='error'" class="ad-warn" style="margin:0;" x-text="{{tjs "wiz.iso_error"}} + isoError"></div>
           </div>
         </div>
+{{end}}
       </div>
 
       <!-- ===== STEP 2: System & locale ===== -->
@@ -121,10 +189,12 @@
            x-transition:enter="transition ease-out duration-200"
            x-transition:enter-start="opacity-0 translate-x-4"
            x-transition:enter-end="opacity-100 translate-x-0">
-        <div class="ad-h1" style="font-size:20px;">{{t "wiz.step2.title"}}</div>
-        <div class="ad-subt" style="margin-bottom:20px;">{{t "wiz.step2.subtitle"}}</div>
+        {{if .Seed}}<div class="ad-h1" style="font-size:20px;">{{t "wiz.seed.step2.title"}}</div>
+        <div class="ad-subt" style="margin-bottom:20px;">{{t "wiz.seed.step2.subtitle"}}</div>{{else}}<div class="ad-h1" style="font-size:20px;">{{t "wiz.step2.title"}}</div>
+        <div class="ad-subt" style="margin-bottom:20px;">{{t "wiz.step2.subtitle"}}</div>{{end}}
         <div style="display:flex;flex-direction:column;gap:16px;">
 
+{{if not .Seed}}
           <!-- Keyboard Layout -->
           <div x-data="(()=>{const v={{jsonStr .Config.KeyboardLayout}};const opts=new Set([{{range .KeyboardLayouts}}{{if ne .Value "custom"}}{{jsonStr .Value}},{{end}}{{end}}]);return{kbd:opts.has(v)?v:'custom',kbdTxt:opts.has(v)?'':v}})()">
             <span class="ad-flabel" style="display:flex;align-items:center;gap:6px;">{{t "form.keyboard_layout"}} {{helpTip "wiz.help.KeyboardLayout"}}</span>
@@ -145,12 +215,44 @@
                    placeholder="e.g. America/New_York" class="ad-input mono" style="margin-top:8px;">
           </div>
 
+{{end}}
           <!-- Hostname -->
           <div>
             <span class="ad-flabel" style="display:flex;align-items:center;gap:6px;">{{t "form.hostname"}} {{helpTip "wiz.help.Hostname"}}</span>
-            <input type="text" name="Hostname" value="{{.Config.Hostname}}" maxlength="15" required
+            <input type="text" name="Hostname" value="{{.Config.Hostname}}" maxlength="{{if .Seed}}63{{else}}15{{end}}" required
                    class="ad-input mono" placeholder="veeam-server">
           </div>
+{{if .Seed}}
+          <!-- Domain join (VSA only). Exactly one credential is sent: the other
+               field is disabled, so it never reaches the form data. -->
+          <div x-show="cfg.ApplianceType==='VSA'" style="border:1px solid var(--line);border-radius:9px;padding:15px;">
+            <div class="ad-grouplabel" style="margin-bottom:6px;">{{t "form.domain_join"}}</div>
+            <div style="font-size:11.5px;color:var(--faint);margin-bottom:12px;">{{t "form.domain_hint"}}</div>
+            <div style="display:flex;flex-direction:column;gap:12px;">
+              <div>
+                <span class="ad-flabel">{{t "form.domain_address"}}</span>
+                <input type="text" name="DomainAddress" x-model="cfg.DomainAddress" :disabled="cfg.ApplianceType!=='VSA'" value="{{.Config.DomainAddress}}" placeholder="corp.example.com" class="ad-input mono">
+              </div>
+              <div x-show="cfg.DomainAddress">
+                <span class="ad-flabel">{{t "form.domain_cred"}}</span>
+                <div style="display:flex;flex-wrap:wrap;gap:8px 28px;margin:4px 0 12px;">
+                  <label class="ad-checkrow"><input type="radio" name="domain_cred" value="otp" x-model="cfg.domain_cred"> {{t "form.domain_otp"}}</label>
+                  <label class="ad-checkrow"><input type="radio" name="domain_cred" value="krb" x-model="cfg.domain_cred"> {{t "form.domain_krb"}}</label>
+                </div>
+                <div x-show="cfg.domain_cred==='otp'">
+                  <input type="password" data-secret autocomplete="new-password" spellcheck="false" name="DomainOneTimePassword" :disabled="cfg.ApplianceType!=='VSA' || cfg.domain_cred!=='otp'" value="{{.Config.DomainOneTimePassword}}" class="ad-input mono">
+                </div>
+                <div x-show="cfg.domain_cred==='krb'">
+                  <textarea name="DomainKerberosTicketBase64" rows="3" spellcheck="false" :disabled="cfg.ApplianceType!=='VSA' || cfg.domain_cred!=='krb'" class="ad-input mono" style="height:auto;padding:8px 11px;line-height:1.5;">{{.Config.DomainKerberosTicketBase64}}</textarea>
+                </div>
+                <div style="margin-top:12px;">
+                  <span class="ad-flabel">{{t "form.domain_ou"}}</span>
+                  <input type="text" name="DomainComputerOU" :disabled="cfg.ApplianceType!=='VSA'" value="{{.Config.DomainComputerOU}}" placeholder="OU=Servers,DC=corp,DC=example,DC=com" class="ad-input mono">
+                </div>
+              </div>
+            </div>
+          </div>
+{{end}}
         </div>
       </div>
 
@@ -190,6 +292,28 @@
 {{end}}</textarea>
           </div>
         </div>
+{{if .Seed}}
+        <!-- How the static address is matched to the adapter -->
+        <div x-show="!cfg.UseDHCP" style="margin-top:16px;padding-top:16px;border-top:1px dashed var(--line);">
+          <span class="ad-flabel">{{t "form.static_adapter"}}</span>
+          <div style="display:flex;flex-wrap:wrap;gap:8px 28px;margin:4px 0 12px;">
+            <label class="ad-checkrow"><input type="radio" name="static_adapter" value="mac" x-model="cfg.static_adapter" :disabled="cfg.UseDHCP"> {{t "form.static_adapter_mac"}}</label>
+            <label class="ad-checkrow"><input type="radio" name="static_adapter" value="name" x-model="cfg.static_adapter" :disabled="cfg.UseDHCP"> {{t "form.static_adapter_name"}}</label>
+          </div>
+          <div x-show="cfg.static_adapter==='mac'" style="max-width:24rem;">
+            <span class="ad-flabel">{{t "form.mac_address"}}</span>
+            <input type="text" name="MacAddress" value="{{.Config.MacAddress}}" placeholder="{{t "form.mac_ph"}}" :disabled="cfg.UseDHCP || cfg.static_adapter!=='mac'" class="ad-input mono">
+            <small style="color:var(--faint);font-size:11px;">{{t "form.mac_hint"}}</small>
+          </div>
+          <div x-show="cfg.static_adapter==='name'">
+            <div style="max-width:24rem;">
+              <span class="ad-flabel">{{t "form.interface_name"}}</span>
+              <input type="text" name="InterfaceName" value="{{.Config.InterfaceName}}" maxlength="15" placeholder="ens192" :disabled="cfg.UseDHCP || cfg.static_adapter!=='name'" class="ad-input mono">
+            </div>
+            {{template "interface_names" .}}
+          </div>
+        </div>
+{{else}}
         <!-- Extra /etc/hosts entries: outside the static-IP grid, since they apply
              in DHCP mode too. -->
         <div style="margin-top:14px;">
@@ -198,6 +322,7 @@
                     class="ad-input mono" style="height:auto;padding:8px 11px;line-height:1.5;">{{range .Config.HostsEntries}}{{.}}
 {{end}}</textarea>
         </div>
+{{end}}
       </div>
 
       <!-- ===== STEP 4: Accounts & security ===== -->
@@ -213,22 +338,31 @@
           <div>
             <span class="ad-flabel" style="display:flex;align-items:center;gap:6px;">{{t "form.password_mixed15"}} {{helpTip "wiz.help.VeeamAdminPassword"}}</span>
             <div style="display:flex;gap:8px;">
-              <input type="text" name="VeeamAdminPassword" value="{{.Config.VeeamAdminPassword}}" class="ad-input mono" style="flex:1;">
+              <input type="password" data-secret autocomplete="new-password" spellcheck="false" name="VeeamAdminPassword" value="{{.Config.VeeamAdminPassword}}" class="ad-input mono" style="flex:1;">
               <button type="button" @click="fillPassword('VeeamAdminPassword')" class="ad-gen" title="Generate"><span class="mi">casino</span></button>
             </div>
           </div>
 
+{{if .Seed}}
+          <!-- Admin temporary password: the appliance forces a change at first login, and no MFA key is allowed with it -->
+          <label class="ad-checkrow">
+            <input type="checkbox" name="VeeamAdminIsTempPassword" x-model="cfg.VeeamAdminIsTempPassword" @change="if(cfg.VeeamAdminIsTempPassword) cfg.VeeamAdminIsMfaEnabled=false" class="ad-check">
+            <span>{{t "form.temp_password"}}</span>
+            {{helpTip "form.temp_password_hint"}}
+          </label>
+          <div x-show="cfg.VeeamAdminIsTempPassword" class="ad-info" style="margin-top:-6px;"><span class="mi">info</span><div>{{t "form.temp_password_note"}}</div></div>
+{{end}}
           <!-- Admin MFA -->
           <label class="ad-checkrow">
             <input type="checkbox" name="VeeamAdminIsMfaEnabled" id="wiz-admin-mfa"
-                   x-model="cfg.VeeamAdminIsMfaEnabled" {{if .Config.VeeamAdminIsMfaEnabled}}checked{{end}} class="ad-check">
+                   x-model="cfg.VeeamAdminIsMfaEnabled" {{if .Seed}}:disabled="cfg.VeeamAdminIsTempPassword"{{end}} {{if .Config.VeeamAdminIsMfaEnabled}}checked{{end}} class="ad-check">
             <span>{{t "form.mfa_enabled"}}</span>
             {{helpTip "wiz.help.VeeamAdminIsMfaEnabled"}}
           </label>
           <div x-show="cfg.VeeamAdminIsMfaEnabled" style="padding-left:23px;">
             <span class="ad-flabel" style="display:flex;align-items:center;gap:6px;">{{t "form.mfa_secret_b32"}} {{helpTip "wiz.help.VeeamAdminMfaSecretKey"}}</span>
             <div style="display:flex;gap:8px;">
-              <input type="text" name="VeeamAdminMfaSecretKey" data-base32 data-base32-msg="{{t "form.mfa_invalid_chars"}}" maxlength="32" autocapitalize="characters" autocomplete="off" spellcheck="false" value="{{.Config.VeeamAdminMfaSecretKey}}" class="ad-input mono" style="flex:1;text-transform:uppercase;">
+              <input type="password" data-secret autocomplete="new-password" spellcheck="false" name="VeeamAdminMfaSecretKey" {{if .Seed}}:disabled="!cfg.VeeamAdminIsMfaEnabled || cfg.VeeamAdminIsTempPassword"{{end}} data-base32 data-base32-msg="{{t "form.mfa_invalid_chars"}}" maxlength="32" autocapitalize="characters" value="{{.Config.VeeamAdminMfaSecretKey}}" class="ad-input mono" style="flex:1;text-transform:uppercase;">
               <button type="button" @click="fillBase32('VeeamAdminMfaSecretKey')" class="ad-gen" title="Generate"><span class="mi">casino</span></button>
             </div>
           </div>
@@ -242,11 +376,19 @@
 
           <div x-show="cfg.VeeamSoIsEnabled" style="display:flex;flex-direction:column;gap:14px;">
             <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;">
+{{if .Seed}}
+              <!-- Security Officer temporary password -->
+              <label class="ad-checkrow" style="grid-column:span 2;">
+                <input type="checkbox" name="VeeamSoIsTempPassword" x-model="cfg.VeeamSoIsTempPassword" @change="if(cfg.VeeamSoIsTempPassword) cfg.VeeamSoIsMfaEnabled=false" class="ad-check">
+                <span>{{t "form.temp_password"}}</span>
+                {{helpTip "form.temp_password_hint"}}
+              </label>
+{{end}}
               <!-- SO Password -->
               <div>
                 <span class="ad-flabel" style="display:flex;align-items:center;gap:6px;">{{t "form.password_so"}} {{helpTip "wiz.help.VeeamSoPassword"}}</span>
                 <div style="display:flex;gap:8px;">
-                  <input type="text" name="VeeamSoPassword" value="{{.Config.VeeamSoPassword}}" class="ad-input mono" style="flex:1;">
+                  <input type="password" data-secret autocomplete="new-password" spellcheck="false" name="VeeamSoPassword" value="{{.Config.VeeamSoPassword}}" class="ad-input mono" style="flex:1;">
                   <button type="button" @click="fillPassword('VeeamSoPassword')" class="ad-gen" title="Generate"><span class="mi">casino</span></button>
                 </div>
               </div>
@@ -254,7 +396,7 @@
               <!-- SO MFA toggle -->
               <label class="ad-checkrow" style="grid-column:span 2;">
                 <input type="checkbox" name="VeeamSoIsMfaEnabled" id="wiz-so-mfa"
-                       x-model="cfg.VeeamSoIsMfaEnabled" {{if .Config.VeeamSoIsMfaEnabled}}checked{{end}} class="ad-check">
+                       x-model="cfg.VeeamSoIsMfaEnabled" {{if .Seed}}:disabled="cfg.VeeamSoIsTempPassword"{{end}} {{if .Config.VeeamSoIsMfaEnabled}}checked{{end}} class="ad-check">
                 <span>{{t "form.mfa_enabled"}}</span>
                 {{helpTip "wiz.help.VeeamSoIsMfaEnabled"}}
               </label>
@@ -263,7 +405,7 @@
               <div x-show="cfg.VeeamSoIsMfaEnabled" style="grid-column:span 2;">
                 <span class="ad-flabel" style="display:flex;align-items:center;gap:6px;">{{t "form.mfa_secret_b32"}} {{helpTip "wiz.help.VeeamSoMfaSecretKey"}}</span>
                 <div style="display:flex;gap:8px;">
-                  <input type="text" name="VeeamSoMfaSecretKey" data-base32 data-base32-msg="{{t "form.mfa_invalid_chars"}}" maxlength="32" autocapitalize="characters" autocomplete="off" spellcheck="false" value="{{.Config.VeeamSoMfaSecretKey}}" class="ad-input mono" style="flex:1;text-transform:uppercase;">
+                  <input type="password" data-secret autocomplete="new-password" spellcheck="false" name="VeeamSoMfaSecretKey" {{if .Seed}}:disabled="!cfg.VeeamSoIsMfaEnabled || cfg.VeeamSoIsTempPassword"{{end}} data-base32 data-base32-msg="{{t "form.mfa_invalid_chars"}}" maxlength="32" autocapitalize="characters" value="{{.Config.VeeamSoMfaSecretKey}}" class="ad-input mono" style="flex:1;text-transform:uppercase;">
                   <button type="button" @click="fillBase32('VeeamSoMfaSecretKey')" class="ad-gen" title="Generate"><span class="mi">casino</span></button>
                 </div>
               </div>
@@ -272,7 +414,7 @@
               <div x-show="cfg.VeeamSoIsMfaEnabled" style="grid-column:span 2;">
                 <span class="ad-flabel" style="display:flex;align-items:center;gap:6px;">{{t "form.recovery_token"}} {{helpTip "wiz.help.VeeamSoRecoveryToken"}}</span>
                 <div style="display:flex;gap:8px;">
-                  <input type="text" name="VeeamSoRecoveryToken" value="{{.Config.VeeamSoRecoveryToken}}" class="ad-input mono" style="flex:1;">
+                  <input type="password" data-secret autocomplete="new-password" spellcheck="false" name="VeeamSoRecoveryToken" {{if .Seed}}:disabled="!cfg.VeeamSoIsMfaEnabled"{{end}} value="{{.Config.VeeamSoRecoveryToken}}" class="ad-input mono" style="flex:1;">
                   <button type="button" @click="fillGUID('VeeamSoRecoveryToken')" class="ad-gen" title="Generate"><span class="mi">casino</span></button>
                 </div>
               </div>
@@ -342,9 +484,15 @@
                 </div>
                 <label class="ad-checkrow">
                   <input type="checkbox" name="NtpRunSync" id="wiz-ntp-sync" {{if .Config.NtpRunSync}}checked{{end}} class="ad-check">
-                  <span>{{t "form.ntp_sync"}}</span>
+                  <span>{{if .Seed}}{{t "form.ntp_sync_seed"}}{{else}}{{t "form.ntp_sync"}}{{end}}</span>
                   {{helpTip "wiz.help.NtpRunSync"}}
                 </label>
+{{if .Seed}}
+                <label class="ad-checkrow">
+                  <input type="checkbox" name="NtpStrict" x-model="cfg.NtpStrict" class="ad-check">
+                  <span>{{t "form.ntp_strict"}}</span>
+                </label>
+{{end}}
               </div>
             </div>
 
@@ -377,6 +525,7 @@
               </div>
             </div>
 
+{{if not .Seed}}
             <!-- node_exporter -->
             <div x-show="advSel.mon" style="border:1px solid var(--vg-100);border-radius:10px;overflow:hidden;">
               <div style="display:flex;align-items:center;gap:11px;padding:11px 14px;background:var(--vg-50);border-bottom:1px solid var(--vg-100);">
@@ -394,6 +543,7 @@
               </div>
             </div>
 
+{{end}}
             <!-- LicenseVBRTune -->
             <div x-show="advSel.lic" style="border:1px solid var(--vg-100);border-radius:10px;overflow:hidden;">
               <div style="display:flex;align-items:center;gap:11px;padding:11px 14px;background:var(--vg-50);border-bottom:1px solid var(--vg-100);">
@@ -404,19 +554,22 @@
               <div style="padding:14px;display:flex;flex-direction:column;gap:12px;">
                 <input type="hidden" name="LicenseVBRTune" :value="advSel.lic ? 'on' : ''">
                 <div>
-                  <span class="ad-flabel" style="display:flex;align-items:center;gap:6px;">{{t "form.license_file"}} {{helpTip "wiz.help.LicenseFile"}}</span>
+                  <span class="ad-flabel" style="display:flex;align-items:center;gap:6px;">{{t "form.license_file"}} {{if .Seed}}{{helpTip "wiz.help.LicenseFile_seed"}}{{else}}{{helpTip "wiz.help.LicenseFile"}}{{end}}</span>
                   <select name="LicenseFile" class="ad-select">
                     <option value="">{{t "form.none_dash"}}</option>
                     {{range .LicenseFiles}}<option value="{{.}}">{{.}}</option>{{end}}
                   </select>
                 </div>
+{{if not .Seed}}
                 <div>
                   <span class="ad-flabel" style="display:flex;align-items:center;gap:6px;">{{t "form.syslog_server"}} {{helpTip "wiz.help.SyslogServer"}}</span>
                   <input type="text" name="SyslogServer" value="{{.Config.SyslogServer}}" placeholder="192.168.1.100" class="ad-input mono">
                 </div>
+{{end}}
               </div>
             </div>
 
+{{if not .Seed}}
             <!-- VCSP -->
             <div x-show="advSel.vcsp" style="border:1px solid var(--vg-100);border-radius:10px;overflow:hidden;">
               <div style="display:flex;align-items:center;gap:11px;padding:11px 14px;background:var(--vg-50);border-bottom:1px solid var(--vg-100);">
@@ -436,34 +589,29 @@
                 </div>
                 <div>
                   <span class="ad-flabel">{{t "form.vcsp_password"}}</span>
-                  <input type="text" name="VCSPPassword" value="{{.Config.VCSPPassword}}" class="ad-input mono">
+                  <input type="password" data-secret autocomplete="new-password" spellcheck="false" name="VCSPPassword" value="{{.Config.VCSPPassword}}" class="ad-input mono">
                 </div>
               </div>
             </div>
 
-            <!-- Restore config -->
-            <div x-show="advSel.restore" style="border:1px solid var(--vg-100);border-radius:10px;overflow:hidden;">
+{{end}}
+{{if .Seed}}
+            <!-- Users and API keys -->
+            <div x-show="advSel.users" style="border:1px solid var(--vg-100);border-radius:10px;overflow:hidden;">
               <div style="display:flex;align-items:center;gap:11px;padding:11px 14px;background:var(--vg-50);border-bottom:1px solid var(--vg-100);">
-                <span style="width:30px;height:30px;border-radius:8px;background:#fff;color:var(--vg-deep);display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;"><span class="mi" style="font-size:17px;">restore</span></span>
-                <span style="flex:1;"><span style="font-size:13.5px;font-weight:700;color:var(--ink);display:block;" x-text="(msgsAdv('restore')).label"></span><span style="font-size:11.5px;color:var(--vg-deep);" x-text="(msgsAdv('restore')).desc"></span></span>
-                <button type="button" class="ad-del" :title="{{tjs "wiz.disable_option"}}" @click="toggleAdv('restore')"><span class="mi">close</span></button>
+                <span style="width:30px;height:30px;border-radius:8px;background:#fff;color:var(--vg-deep);display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;"><span class="mi" style="font-size:17px;">group</span></span>
+                <span style="flex:1;"><span style="font-size:13.5px;font-weight:700;color:var(--ink);display:block;" x-text="(msgsAdv('users')).label"></span><span style="font-size:11.5px;color:var(--vg-deep);" x-text="(msgsAdv('users')).desc"></span></span>
+                <button type="button" class="ad-del" :title="{{tjs "wiz.disable_option"}}" @click="toggleAdv('users')"><span class="mi">close</span></button>
               </div>
-              <div style="padding:14px;display:flex;flex-direction:column;gap:12px;">
-                <label class="ad-checkrow" style="height:38px;padding:0 12px;border:1px solid var(--bd2);border-radius:7px;justify-content:space-between;">
-                  <span>{{t "form.restore_enable"}}</span>
-                  <input type="checkbox" name="RestoreConfig" id="wiz-restore" class="ad-check">
-                  {{helpTip "wiz.help.RestoreConfig"}}
-                </label>
-                <div>
-                  <span class="ad-flabel">{{t "form.so_config_password"}}</span>
-                  <input type="text" name="ConfigPasswordSo" value="{{.Config.ConfigPasswordSo}}" class="ad-input mono">
-                </div>
+              <div style="padding:14px;">
+                {{template "users_editor" .}}
               </div>
             </div>
-
+{{end}}
           </div>
         </div>
 
+{{if not .Seed}}
         <!-- Build & output options — always present so their values submit (kept off the toggle list) -->
         <div x-show="advPhase==='select'" style="margin-top:16px;">
           <div class="ad-divider"><span class="ad-grouplabel">{{t "wiz.build_options"}}</span><span class="rule"></span></div>
@@ -509,6 +657,7 @@
             </label>
           </div>
         </div>
+{{end}}
       </div>
 
       <!-- ===== STEP 6: Review & generate ===== -->
@@ -520,6 +669,32 @@
         <div class="ad-h1" style="font-size:20px;">{{t "wiz.step6.title"}}</div>
         <div class="ad-subt" style="margin-bottom:18px;">{{t "wiz.step6.subtitle"}}</div>
 
+{{if .Seed}}
+        <!-- Clear-text warning: the disk holds secrets -->
+        <div class="ad-warn" style="margin-bottom:16px;"><span class="mi">warning</span><div>{{t "wiz.seed.clear_text"}}</div></div>
+
+        <!-- Summary grid -->
+        <div style="background:var(--sunken);border:1px solid var(--line);border-radius:10px;padding:16px 18px;margin-bottom:16px;">
+          <div style="display:grid;grid-template-columns:auto 1fr auto 1fr;gap:10px 16px;font-size:12.5px;align-items:center;">
+            <span style="color:var(--muted);">Appliance</span><span style="font-family:var(--font-mono);font-weight:600;" x-text="cfg.ApplianceType"></span>
+            <span style="color:var(--muted);">{{t "form.install_mode"}}</span><span style="font-family:var(--font-mono);" x-text="summary.installMode || '—'"></span>
+            <span style="color:var(--muted);">{{t "form.hostname"}}</span><span style="font-family:var(--font-mono);" x-text="summary.hostname || '—'"></span>
+            <span style="color:var(--muted);">{{t "form.network"}}</span><span style="font-family:var(--font-mono);" x-text="cfg.UseDHCP ? 'DHCP' : (summary.ip || 'Static')"></span>
+            <span style="color:var(--muted);">MFA Admin</span><span :style="cfg.VeeamAdminIsMfaEnabled?'color:var(--vg-deep);font-weight:600;':'color:var(--faint);'" x-text="cfg.VeeamAdminIsMfaEnabled ? '✓ enabled' : '✗ disabled'"></span>
+            <span style="color:var(--muted);">Security Officer</span><span :style="cfg.VeeamSoIsEnabled?'color:var(--vg-deep);font-weight:600;':'color:var(--faint);'" x-text="cfg.VeeamSoIsEnabled ? ('✓' + (cfg.VeeamSoIsMfaEnabled ? ' + MFA' : '')) : '✗ disabled'"></span>
+            <span style="color:var(--muted);">{{t "form.ntp"}}</span><span style="font-family:var(--font-mono);" x-text="(summary.ntp || '—') + (summary.ntpStrict ? ' (strict)' : '')"></span>
+            <span style="color:var(--muted);">{{t "form.domain_join"}}</span><span style="font-family:var(--font-mono);" x-text="summary.domain || '—'"></span>
+            <span style="color:var(--muted);">{{t "ue.title"}}</span><span style="font-family:var(--font-mono);" x-text="summary.userCount"></span>
+            <template x-if="cfg.VeeamAdminIsTempPassword || cfg.VeeamSoIsTempPassword"><span style="color:var(--muted);">{{t "form.temp_password"}}</span></template>
+            <template x-if="cfg.VeeamAdminIsTempPassword || cfg.VeeamSoIsTempPassword"><span style="color:#8A5A00;font-weight:600;" x-text="(cfg.VeeamAdminIsTempPassword ? 'admin ' : '') + ((cfg.VeeamSoIsEnabled && cfg.VeeamSoIsTempPassword) ? 'SO' : '')"></span></template>
+            <template x-if="cfg.ApplianceType==='VSA' && summary.licenseVbr"><span style="color:var(--muted);">{{t "form.license_vbr_tune_seed"}}</span></template>
+            <template x-if="cfg.ApplianceType==='VSA' && summary.licenseVbr"><span style="color:var(--vg-deep);font-weight:600;">✓</span></template>
+            <template x-if="cfg.ApplianceType==='VSA' && summary.ha"><span style="color:var(--muted);">HA</span></template>
+            <template x-if="cfg.ApplianceType==='VSA' && summary.ha"><span style="color:var(--vg-deep);font-weight:600;">✓</span></template>
+          </div>
+        </div>
+
+{{else}}
         <!-- Summary grid -->
         <div style="background:var(--sunken);border:1px solid var(--line);border-radius:10px;padding:16px 18px;margin-bottom:16px;">
           <div style="display:grid;grid-template-columns:auto 1fr auto 1fr;gap:10px 16px;font-size:12.5px;align-items:center;">
@@ -552,11 +727,19 @@
           </div>
         </div>
 
-        <!-- Preset name -->
+{{end}}
+        <!-- Save as template (optional), then Build -->
         <div>
-          <span class="ad-flabel">{{t "wiz.preset_name_label"}}</span>
-          <input type="text" id="preset_name" name="preset_name" placeholder="{{t "wiz.preset_name_ph"}}" maxlength="64" class="ad-input mono">
-          <p style="font-size:11.5px;color:var(--faint);margin-top:5px;">{{t "form.preset_name_ph"}}</p>
+          <label style="display:flex;gap:8px;align-items:center;font-size:13px;font-weight:600;">
+            <input type="checkbox" id="save_template" checked> {{t "wiz.save_template"}}
+          </label>
+          <input type="text" id="preset_name" name="preset_name" placeholder="{{t "wiz.preset_name_ph"}}" maxlength="64" class="ad-input mono" style="margin-top:6px;">
+          <p style="font-size:11.5px;color:var(--faint);margin-top:5px;">{{t "wiz.save_template_hint"}}</p>
+        </div>
+        <div x-show="publicFields.length > 0" x-cloak class="ad-card" style="border:1px solid #E5A100;background:#FFF8E5;padding:12px 14px;">
+          <div style="font-weight:700;margin-bottom:6px;">{{t "form.public_warning"}}</div>
+          <div class="mono" style="font-size:12px;margin-bottom:8px;" x-text="publicFields.join(', ')"></div>
+          <label style="display:flex;gap:8px;align-items:center;font-size:13px;"><input type="checkbox" x-model="publicConfirmed"> {{t "form.confirm_public"}}</label>
         </div>
       </div>
 
@@ -579,7 +762,7 @@
       <button type="button" class="ad-btn ad-btn-primary" @click="next()" x-show="step !== 6 && !saving">
         {{t "wiz.next_label"}}<span class="mi">arrow_forward</span>
       </button>
-      <button type="button" class="ad-btn ad-btn-primary ad-btn-hero" @click="finish()" x-show="step === 6" :disabled="saving">
+      <button type="button" class="ad-btn ad-btn-primary ad-btn-hero" @click="finish()" x-show="step === 6" :disabled="saving || (publicFields.length > 0 && !publicConfirmed)">
         <span class="mi">build</span>
         <span x-show="!saving">{{t "wiz.finish"}}</span>
         <span x-show="saving" x-cloak>{{t "wiz.saving"}}</span>

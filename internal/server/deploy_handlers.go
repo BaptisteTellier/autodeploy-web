@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -69,10 +71,15 @@ func catalogViews(lang string) []kindView {
 
 // outputSummary describes a built output folder for the picker + summary card.
 type outputSummary struct {
-	JobID       string `json:"job_id"`
-	Name        string `json:"name"`
-	ISOFile     string `json:"iso_file"`
-	CfgFile     string `json:"cfg_file"`
+	JobID    string `json:"job_id"`
+	Name     string `json:"name"`
+	ISOFile  string `json:"iso_file"`
+	CfgFile  string `json:"cfg_file"`
+	Seed     bool   `json:"seed"`      // configuration disk output (cloud-init seed)
+	SeedFile string `json:"seed_file"` // <Hostname>_seed.iso
+	// LiveIn is the short id of a deployment where this seed output is still live
+	// ("" = none). The form warns about it; it does not block the launch.
+	LiveIn      string `json:"live_in,omitempty"`
 	Appliance   string `json:"appliance"`
 	Hostname    string `json:"hostname"`
 	Network     string `json:"network"`
@@ -128,17 +135,38 @@ func disksLabel(d []int) string {
 
 // loadOutputConfig reads an output folder's job-config.json and locates its
 // ISO and kickstart .cfg files (either may be absent depending on the job mode).
+// For a seed output isoFile is empty: its only ISO is the configuration disk,
+// see loadOutputMeta.
 func loadOutputConfig(dir string) (cfg config.Config, isoFile, cfgFile string, ok bool) {
+	cfg, _, isoFile, cfgFile, _, ok = loadOutputMeta(dir)
+	return cfg, isoFile, cfgFile, ok
+}
+
+// loadOutputMeta is loadOutputConfig plus the install method and the seed file.
+// A seed output returns isoFile = "" and seedFile = cfg.SeedISO (reduced to a
+// bare name), and is never given to the classic or kickstart deploy path.
+func loadOutputMeta(dir string) (cfg config.Config, m config.Method, isoFile, cfgFile, seedFile string, ok bool) {
 	raw, err := os.ReadFile(filepath.Join(dir, jobConfigName))
 	if err != nil {
-		return config.Config{}, "", "", false
+		return config.Config{}, 0, "", "", "", false
 	}
-	if json.Unmarshal(raw, &cfg) != nil {
-		return config.Config{}, "", "", false
+	cfg, err = config.DecodeDetected(raw)
+	if err != nil {
+		return config.Config{}, 0, "", "", "", false
 	}
+	m = cfg.Method()
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return config.Config{}, "", "", false
+		return config.Config{}, 0, "", "", "", false
+	}
+	if m == config.MethodSeed {
+		seedFile = filepath.Base(cfg.SeedISO)
+		if seedFile == "." || strings.ToLower(filepath.Ext(seedFile)) != ".iso" {
+			seedFile = ""
+		} else if _, err := os.Stat(filepath.Join(dir, seedFile)); err != nil {
+			seedFile = "" // the file was deleted from the output page
+		}
+		return cfg, m, "", "", seedFile, true
 	}
 	// VSA kickstart is always vbr-ks.cfg; all VIA variants (VIA/VIAHR/VIAiscsi) use proxy-ks.cfg.
 	wantCfg := map[string]string{
@@ -167,10 +195,11 @@ func loadOutputConfig(dir string) (cfg config.Config, isoFile, cfgFile string, o
 			}
 		}
 	}
-	return cfg, isoFile, cfgFile, true
+	return cfg, m, isoFile, cfgFile, "", true
 }
 
-// listOutputs returns every output folder that has both a config and an ISO.
+// listOutputs returns every output folder that has a config and an ISO, a
+// kickstart .cfg or a seed file.
 func (s *Server) listOutputs() []outputSummary {
 	base := filepath.Join(s.deps.DataDir, "output")
 	entries, _ := os.ReadDir(base)
@@ -180,9 +209,9 @@ func (s *Server) listOutputs() []outputSummary {
 			continue
 		}
 		dir := filepath.Join(base, e.Name())
-		c, iso, cfgFile, ok := loadOutputConfig(dir)
-		if !ok || (iso == "" && cfgFile == "") {
-			continue // needs at least an ISO (classic) or a .cfg (kickstart)
+		c, m, iso, cfgFile, seedFile, ok := loadOutputMeta(dir)
+		if !ok || (iso == "" && cfgFile == "" && seedFile == "") {
+			continue // needs an ISO (classic), a .cfg (kickstart) or a seed disk
 		}
 		net := "DHCP"
 		var gw, mask string
@@ -196,6 +225,8 @@ func (s *Server) listOutputs() []outputSummary {
 			Name:         friendlyJobName(dir, e.Name()),
 			ISOFile:      iso,
 			CfgFile:      cfgFile,
+			Seed:         m == config.MethodSeed,
+			SeedFile:     seedFile,
 			Appliance:    c.ApplianceType,
 			Hostname:     c.Hostname,
 			Network:      net,
@@ -223,6 +254,14 @@ func (s *Server) handleDeployPage(w http.ResponseWriter, r *http.Request) {
 		deployments = s.deps.DeployManager.List()
 	}
 	outputs := s.listOutputs()
+	if s.deps.DeployManager != nil {
+		users := s.deps.DeployManager.SeedOutputUsers()
+		for i := range outputs {
+			if id := users[outputs[i].JobID]; id != "" {
+				outputs[i].LiveIn = id[:min(8, len(id))]
+			}
+		}
+	}
 	// A nil slice marshals to `null`, and the form does OUTPUTS.map(...) without a
 	// guard — so on a fresh install with no ISO built yet, the whole Alpine
 	// component threw on load and the Deploy page rendered dead: no dropdowns, no
@@ -252,24 +291,157 @@ func (s *Server) handleDeployPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// ?output=<build id> ("Deploy this"): preselect the smallest topology that
+	// holds this appliance and put the output on that role's first slot.
+	outputID := strings.TrimSpace(r.URL.Query().Get("output"))
+	outputBanner := ""
+	outputLabel := outputDisplayLabel(outputs, outputID)
+	if outputID != "" && prefillJSON == "null" {
+		if snap, ok := outputPrefill(outputs, outputID); ok {
+			if b, err := json.Marshal(snap); err == nil {
+				prefillJSON = template.JS(b) //nolint:gosec — JSON of our own struct, rendered in a <script> JSON context
+			}
+		} else {
+			outputBanner = "unknown"
+		}
+	}
+
 	var presets []deploy.PresetInfo
 	if s.deps.DeployPresets != nil {
 		presets, _ = s.deps.DeployPresets.List()
 	}
 
+	// "Start from": the five most recent deployments and built media.
+	recentDeps := deployments
+	if len(recentDeps) > 5 {
+		recentDeps = recentDeps[:5]
+	}
+
+	connsB, _ := json.Marshal(s.listConnections())
+	connsJSON := template.JS(connsB) //nolint:gosec — JSON of our own structs (no passwords), rendered in a <script> JSON context
+	specsJSON, _ := json.Marshal(connSpecsJS())
+
 	lang := langFromRequest(r)
 	s.render(w, r, "views/deploy.html", map[string]any{
-		"Kinds":         catalogViews(lang),
-		"Outputs":       outputs,
-		"OutputsJSON":   template.JS(outputsJSON), //nolint:gosec — JSON of our own structs, rendered in a <script> JSON context
-		"Deployments":   deployments,
-		"WorkspaceISOs": originalISOs(filepath.Join(s.deps.DataDir, "iso")),
-		"LicenseFiles":  listDir(filepath.Join(s.deps.DataDir, "license"), []string{".lic"}),
-		"KSBaseURL":     "http://" + r.Host,
-		"PrefillJSON":   prefillJSON,
-		"DeployPresets": presets,
-		"PresetName":    presetName,
+		"OutputID":         outputID,
+		"OutputBanner":     outputBanner,
+		"OutputLabel":      outputLabel,
+		"RecentDeps":       recentDeps,
+		"RecentOutputs":    s.recentOutputs(outputs, 5),
+		"Kinds":            catalogViews(lang),
+		"Outputs":          outputs,
+		"OutputsJSON":      template.JS(outputsJSON), //nolint:gosec — JSON of our own structs, rendered in a <script> JSON context
+		"Deployments":      deployments,
+		"WorkspaceISOs":    originalISOs(filepath.Join(s.deps.DataDir, "iso")),
+		"LicenseFiles":     listDir(filepath.Join(s.deps.DataDir, "license"), []string{".lic"}),
+		"KSBaseURL":        "http://" + r.Host,
+		"PrefillJSON":      prefillJSON,
+		"DeployPresets":    presets,
+		"PresetName":       presetName,
+		"SeedProviders":    seedProvidersJS(),
+		"Connections":      connsJSON,
+		"ConnSpecs":        template.JS(specsJSON), //nolint:gosec — JSON of our own structs, rendered in a <script> JSON context
+		"ConnSelect":       strings.TrimSpace(r.URL.Query().Get("connection")),
+		"CanSavePasswords": s.deps.Connections.CanSavePasswords(),
 	})
+}
+
+// outputPrefill builds the deploy-form prefill for "Deploy this": the kind is
+// vsa, vsa+proxy or vsa+hr from the output's appliance type (never a standalone
+// kind, which needs a target VBR), and the output goes on the first slot of its
+// role. ok is false for an unknown or unfinished build (listOutputs only lists
+// finished ones).
+func outputPrefill(outputs []outputSummary, id string) (deploy.FormSnapshot, bool) {
+	for _, o := range outputs {
+		if o.JobID != id {
+			continue
+		}
+		kind, role := topology.KindVSA, topology.RoleVSA
+		switch o.Appliance {
+		case "VIA", "VIAiscsi":
+			kind, role = topology.KindVSAProxy, topology.RoleVIAProxy
+		case "VIAHR":
+			kind, role = topology.KindVSAHR, topology.RoleVIAHR
+		}
+		specs := topology.Catalog(kind)
+		nodes := make([]string, len(specs))
+		for i, sp := range specs {
+			if sp.Role == role {
+				nodes[i] = id
+				break
+			}
+		}
+		return deploy.FormSnapshot{
+			Kind:        string(kind),
+			NodeOutputs: nodes,
+			Text:        map[string]string{},
+			Checks:      map[string]bool{},
+		}, true
+	}
+	return deploy.FormSnapshot{}, false
+}
+
+// outputDisplayLabel names a build the way users recognise it:
+// "<appliance> - <hostname> - <ip or DHCP>", skipping empty parts.
+// Falls back to the short build id when the output is unknown.
+func outputDisplayLabel(outputs []outputSummary, id string) string {
+	for _, o := range outputs {
+		if o.JobID != id {
+			continue
+		}
+		var parts []string
+		for _, p := range []string{o.Appliance, o.Hostname, o.Network} {
+			if p = strings.TrimSpace(p); p != "" {
+				parts = append(parts, p)
+			}
+		}
+		if len(parts) > 0 {
+			return strings.Join(parts, " - ")
+		}
+	}
+	if len(id) > 8 {
+		return id[:8]
+	}
+	return id
+}
+
+// recentOutputs returns up to n built media, most recent first (by the
+// modification time of the build folder).
+func (s *Server) recentOutputs(outputs []outputSummary, n int) []outputSummary {
+	type dated struct {
+		o outputSummary
+		t time.Time
+	}
+	list := make([]dated, 0, len(outputs))
+	for _, o := range outputs {
+		var t time.Time
+		if fi, err := os.Stat(filepath.Join(s.deps.DataDir, "output", o.JobID)); err == nil {
+			t = fi.ModTime()
+		}
+		list = append(list, dated{o, t})
+	}
+	sort.SliceStable(list, func(i, j int) bool { return list[i].t.After(list[j].t) })
+	out := make([]outputSummary, 0, n)
+	for i := 0; i < len(list) && i < n; i++ {
+		out = append(out, list[i].o)
+	}
+	return out
+}
+
+// seedProvidersJS lists the providers that can deploy configuration disks, as a
+// JS array literal for the deploy form (the JS twin of hypervisor.SupportsSeed).
+func seedProvidersJS() template.JS {
+	list := []string{}
+	for _, p := range []hypervisor.Provider{
+		hypervisor.ProviderProxmox, hypervisor.ProviderVSphere, hypervisor.ProviderHyperV,
+		hypervisor.ProviderNutanix, hypervisor.ProviderXCPng, hypervisor.ProviderWorkstation,
+	} {
+		if hypervisor.SupportsSeed(p) {
+			list = append(list, string(p))
+		}
+	}
+	b, _ := json.Marshal(list)
+	return template.JS(b) //nolint:gosec — JSON of constant provider names
 }
 
 // handleListDeployPresets returns the saved deploy templates as JSON.
@@ -346,10 +518,27 @@ func (s *Server) handleDeployDetail(w http.ResponseWriter, r *http.Request) {
 	}
 	view := d.View()
 	s.render(w, r, "views/deploy_detail.html", map[string]any{
-		"Deployment": view,
-		"Lines":      d.Snapshot(),
-		"SwaggerURL": deploySwaggerURL(view),
+		"Deployment":   view,
+		"TabState":     fmt.Sprint(view.State),
+		"TabTitle":     view.Kind,
+		"StageLabels":  stageLabels(langFromRequest(r)),
+		"Lines":        d.Snapshot(),
+		"SwaggerURL":   deploySwaggerURL(view),
+		"ApplianceURL": deployApplianceURL(view),
+		"Wiring":       view.HasWirer && view.HasHV, // stage chips: live runs only
+		"Reconnect":    s.reconnectFor(r, view),
 	})
+}
+
+// deployApplianceURL returns the web console URL of the deployment's first VSA
+// node, or "" when no VSA node IP is known.
+func deployApplianceURL(v deploy.View) string {
+	for _, n := range v.Nodes {
+		if strings.HasPrefix(n.Role, "VSA") && n.IP != "" {
+			return "https://" + n.IP + "/"
+		}
+	}
+	return ""
 }
 
 // deploySwaggerURL returns the VBR REST Swagger-UI URL for a deployment's VSA
@@ -381,7 +570,7 @@ func (s *Server) handleDeployStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("X-Accel-Buffering", "no")
 
@@ -430,6 +619,11 @@ func writeDeployLine(w http.ResponseWriter, line string) {
 		writeSSE(w, "progress", fmt.Sprintf("%d:%d", node, pct))
 		return
 	}
+	if name, ok := deploy.ParseStageLine(line); ok {
+		b, _ := json.Marshal(map[string]string{"name": name})
+		writeSSE(w, "stage", string(b))
+		return
+	}
 	writeSSE(w, "log", line)
 }
 
@@ -450,9 +644,12 @@ type ksParams struct {
 func (s *Server) resolveOutputNode(jobid, role string, diskSizes []int, ks ksParams, bootCmd string) (deploy.NodeDeploy, config.Config, error) {
 	jobid = filepath.Base(jobid)
 	dir := filepath.Join(s.deps.DataDir, "output", jobid)
-	c, iso, cfgFile, ok := loadOutputConfig(dir)
+	c, m, iso, cfgFile, seedFile, ok := loadOutputMeta(dir)
 	if !ok {
 		return deploy.NodeDeploy{}, config.Config{}, fmt.Errorf("output %q: missing config", jobid)
+	}
+	if m == config.MethodSeed {
+		return s.resolveSeedNode(jobid, dir, role, diskSizes, ks, c, seedFile)
 	}
 	name := c.Hostname
 	if name == "" {
@@ -476,6 +673,7 @@ func (s *Server) resolveOutputNode(jobid, role string, diskSizes []int, ks ksPar
 		Gateway:     gw,
 		Netmask:     netmask,
 		PairingCode: wiring.DefaultPairingCode,
+		DHCP:        c.UseDHCP,
 	}
 
 	if ks.enabled {
@@ -501,6 +699,55 @@ func (s *Server) resolveOutputNode(jobid, role string, diskSizes []int, ks ksPar
 	}
 	node.ISOPath = filepath.Join(dir, iso)
 	return node, c, nil
+}
+
+// resolveSeedNode builds the deploy node of a configuration-disk (seed) output.
+// The installer is the original Veeam ISO picked in the form (vsa_base_iso /
+// via_base_iso, used whether or not remote kickstart is ticked) and the seed is
+// the output's <Hostname>_seed.iso. Deploying offers "install" only (D7).
+func (s *Server) resolveSeedNode(jobid, dir, role string, diskSizes []int, ks ksParams, c config.Config, seedFile string) (deploy.NodeDeploy, config.Config, error) {
+	if c.InstallMode != "install" {
+		return deploy.NodeDeploy{}, config.Config{}, fmt.Errorf("output %q: only configuration disks built with the install mode can be deployed (this one is %q)", jobid, c.InstallMode)
+	}
+	if seedFile == "" {
+		return deploy.NodeDeploy{}, config.Config{}, fmt.Errorf("output %q: the configuration disk file is missing", jobid)
+	}
+	baseISO := ks.viaISO
+	if strings.HasPrefix(role, "VSA") {
+		baseISO = ks.vsaISO
+	}
+	if baseISO == "" {
+		return deploy.NodeDeploy{}, config.Config{}, fmt.Errorf("no base ISO selected for role %s", role)
+	}
+	name := c.Hostname
+	if name == "" {
+		name = jobid[:min(8, len(jobid))]
+	}
+	// As for the other methods: DHCP nodes get their address from the hypervisor.
+	ip := ""
+	var gw, netmask string
+	if !c.UseDHCP {
+		ip = c.StaticIP
+		gw = c.Gateway
+		netmask = c.Subnet
+	}
+	return deploy.NodeDeploy{
+		Name:        name,
+		Role:        role,
+		Disks:       buildNodeDisks(c, diskSizes),
+		IP:          ip,
+		Gateway:     gw,
+		Netmask:     netmask,
+		PairingCode: wiring.DefaultPairingCode,
+		DHCP:        c.UseDHCP,
+		Seed:        true,
+		SeedPath:    filepath.Join(dir, seedFile),
+		BaseISOPath: filepath.Join(s.deps.DataDir, "iso", filepath.Base(baseISO)),
+		MAC:         c.MacAddress,
+		IfName:      c.InterfaceName,
+		OutputID:    jobid,
+		SingleDisk:  c.VIASingleDisk,
+	}, c, nil
 }
 
 // originalISOs lists the ORIGINAL Veeam ISOs in dir, excluding customised builds
@@ -626,6 +873,15 @@ func (s *Server) handleDeployRemove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
+	// Reloaded after a restart: reconnect with the typed or saved password so
+	// the VMs are destroyed. Without one, the record is only marked removed.
+	if d, ok := s.deps.DeployManager.Get(id); ok {
+		if v := d.View(); !v.HasHV && v.State != deploy.StateRemoved {
+			if handled, _ := s.reconnectHV(w, r, v); handled {
+				return
+			}
+		}
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
 	defer cancel()
 	if _, err := s.deps.DeployManager.Remove(ctx, id); err != nil {
@@ -637,6 +893,25 @@ func (s *Server) handleDeployRemove(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/deploy/"+id, http.StatusSeeOther)
 }
 
+// handleDeploySeedCleared records that the user deleted a leftover seed by hand
+// ("I deleted it" on the deployment page).
+func (s *Server) handleDeploySeedCleared(w http.ResponseWriter, r *http.Request) {
+	if s.deps.DeployManager == nil {
+		http.NotFound(w, r)
+		return
+	}
+	id := r.PathValue("id")
+	if _, ok := s.deps.DeployManager.Get(id); !ok {
+		http.NotFound(w, r)
+		return
+	}
+	if err := s.deps.DeployManager.MarkSeedCleared(id); err != nil {
+		http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+		return
+	}
+	http.Redirect(w, r, "/deploy/"+id, http.StatusSeeOther)
+}
+
 // handleDeployRetry re-launches a finished/removed deployment with the same spec.
 func (s *Server) handleDeployRetry(w http.ResponseWriter, r *http.Request) {
 	lang := langFromRequest(r)
@@ -644,7 +919,22 @@ func (s *Server) handleDeployRetry(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	d, err := s.deps.DeployManager.Retry(r.PathValue("id"))
+	id := r.PathValue("id")
+	// A deployment reloaded after a restart has no hypervisor connection and no
+	// stored secrets: rebuild its spec from the snapshot and the typed or saved
+	// passwords. With no password at all, send the user to the deploy form,
+	// prefilled from the record, as before.
+	if dd, ok := s.deps.DeployManager.Get(id); ok && !dd.View().HasHV {
+		v := dd.View()
+		if sub, err := s.reconnectRequest(r, v); err != nil || !hasHVSecret(sub, v) {
+			http.Redirect(w, r, "/deploy?copy="+url.QueryEscape(id), http.StatusSeeOther)
+			return
+		}
+		if !s.reconnectSpec(w, r, v, false) {
+			return
+		}
+	}
+	d, err := s.deps.DeployManager.Retry(id)
 	if err != nil {
 		http.Error(w, translate(lang, "deploy.err_retry")+err.Error(), http.StatusUnprocessableEntity)
 		return
@@ -664,7 +954,17 @@ func (s *Server) handleDeployRewire(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	wireTimeout := time.Duration(atoiMin(r.FormValue("wire_timeout"), 45, 5)) * time.Minute
+	// Reloaded after a restart: rebuild the spec, keeping the recorded VM ids.
+	if dd, ok := s.deps.DeployManager.Get(r.PathValue("id")); ok {
+		if v := dd.View(); !v.HasHV && v.State != deploy.StateRemoved && !s.reconnectSpec(w, r, v, true) {
+			return
+		}
+	}
 	d, err := s.deps.DeployManager.RetryWire(r.PathValue("id"), wireTimeout)
+	if errors.Is(err, deploy.ErrRemoved) {
+		http.Error(w, translate(lang, "deploy.err_removed"), http.StatusConflict)
+		return
+	}
 	if err != nil {
 		http.Error(w, translate(lang, "deploy.err_rewire")+err.Error(), http.StatusUnprocessableEntity)
 		return
@@ -691,6 +991,8 @@ func deployFormSnapshot(r *http.Request, n int) deploy.FormSnapshot {
 		"vm_bridge", "vm_vlan",
 		// wiring
 		"wire_timeout", "cluster_dns", "cluster_endpoint", "wire_license",
+		// saved connections (names only; their passwords stay on the server)
+		"connection", "target_connection",
 		// target VBR (standalone kinds) — target_password deliberately excluded
 		"target_deploy_id", "target_address", "target_port", "target_user",
 		// advanced wiring (secrets — keys/passwords — deliberately excluded)
@@ -726,6 +1028,7 @@ func deployFormSnapshot(r *http.Request, n int) deploy.FormSnapshot {
 		"wire_s3_compatible":     r.FormValue("wire_s3_compatible") != "",
 		"wire_s3_overwrite":      r.FormValue("wire_s3_overwrite") != "",
 		"target_insecure":        r.FormValue("target_insecure") != "",
+		"skip_ip_check":          r.FormValue("skip_ip_check") != "",
 	}
 
 	nodeOutputs := make([]string, n)
@@ -789,18 +1092,44 @@ func (s *Server) handleDeployStart(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad form: "+err.Error(), http.StatusBadRequest)
 		return
 	}
+	s.fillSavedSecrets(r)
+
+	spec, code, msg := s.buildDeploySpec(r)
+	if code != 0 {
+		http.Error(w, msg, code)
+		return
+	}
+	d, err := s.deps.DeployManager.Start(spec)
+	var inUse *deploy.SeedInUseError
+	if errors.As(err, &inUse) { // D16: this seed output is live in another deployment
+		// The form shows this text inline and links the header's deployment.
+		w.Header().Set("X-Deploy-Conflict", inUse.DeploymentID)
+		http.Error(w, strings.ReplaceAll(translate(lang, "deploy.err_seed_in_use"), "{id}", inUse.DeploymentID[:min(8, len(inUse.DeploymentID))]), http.StatusConflict)
+		return
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	http.Redirect(w, r, "/deploy/"+d.ID, http.StatusSeeOther)
+}
+
+// buildDeploySpec turns a deploy-form request into a deployment spec. On a
+// problem it returns the HTTP status and the (translated) message; code is 0
+// on success. The reconnect path after a restart (reconnectRequest) feeds it a
+// request rebuilt from the recorded form snapshot.
+func (s *Server) buildDeploySpec(r *http.Request) (deploy.Spec, int, string) {
+	lang := langFromRequest(r)
 
 	kind := topology.Kind(r.FormValue("kind"))
 	specs := topology.Catalog(kind)
 	if specs == nil {
-		http.Error(w, translate(lang, "deploy.err_kind"), http.StatusBadRequest)
-		return
+		return deploy.Spec{}, http.StatusBadRequest, translate(lang, "deploy.err_kind")
 	}
 
 	provider := hypervisor.Provider(strDefault(strings.TrimSpace(r.FormValue("provider")), string(hypervisor.ProviderProxmox)))
 	if !hypervisor.KnownProvider(provider) {
-		http.Error(w, translate(lang, "deploy.err_provider"), http.StatusBadRequest)
-		return
+		return deploy.Spec{}, http.StatusBadRequest, translate(lang, "deploy.err_provider")
 	}
 
 	ks := ksParams{
@@ -812,8 +1141,7 @@ func (s *Server) handleDeployStart(w http.ResponseWriter, r *http.Request) {
 	// Remote kickstart types the GRUB command at the console; reject it up front
 	// for providers with no keystroke-injection API (Nutanix AHV, XCP-ng).
 	if ks.enabled && !hypervisor.SupportsKickstart(provider) {
-		http.Error(w, translate(lang, "deploy.err_ks_unsupported"), http.StatusUnprocessableEntity)
-		return
+		return deploy.Spec{}, http.StatusUnprocessableEntity, translate(lang, "deploy.err_ks_unsupported")
 	}
 
 	// Base roles come from the catalog; the form may APPEND extra VIA nodes
@@ -830,20 +1158,20 @@ func (s *Server) handleDeployStart(w http.ResponseWriter, r *http.Request) {
 
 	standalone := kind.IsStandalone()
 	nodes := make([]deploy.NodeDeploy, nodeCount)
-	var primaryCfg config.Config // first VSA's config — wiring creds come from it (non-standalone)
+	seedCfgs := map[string]config.Config{} // seed outputs by job id, for the readiness hook
+	var primaryCfg config.Config           // first VSA's config — wiring creds come from it (non-standalone)
+	seenIP := map[string]bool{}
 	for i := 0; i < nodeCount; i++ {
 		jobid := strings.TrimSpace(r.FormValue(fmt.Sprintf("node_%d_output", i)))
 		if jobid == "" {
-			http.Error(w, translate(lang, "deploy.err_output_missing"), http.StatusUnprocessableEntity)
-			return
+			return deploy.Spec{}, http.StatusUnprocessableEntity, translate(lang, "deploy.err_output_missing")
 		}
 		role := strings.TrimSpace(r.FormValue(fmt.Sprintf("node_%d_role", i)))
 		if role == "" {
 			if i < len(baseRoles) {
 				role = baseRoles[i]
 			} else {
-				http.Error(w, translate(lang, "deploy.err_output_missing"), http.StatusUnprocessableEntity)
-				return
+				return deploy.Spec{}, http.StatusUnprocessableEntity, translate(lang, "deploy.err_output_missing")
 			}
 		}
 		bootCmd := r.FormValue(fmt.Sprintf("node_%d_bootcmd", i))
@@ -860,11 +1188,25 @@ func (s *Server) handleDeployStart(w http.ResponseWriter, r *http.Request) {
 
 		n, c, err := s.resolveOutputNode(jobid, role, diskSizes, ks, bootCmd)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
-			return
+			return deploy.Spec{}, http.StatusUnprocessableEntity, err.Error()
+		}
+		// Blocking review-panel checks, re-done here so a direct POST cannot
+		// bypass them: the media must match the node role, and two nodes cannot
+		// share a static IP.
+		if strings.HasPrefix(role, "VSA") != (c.ApplianceType == "VSA") {
+			return deploy.Spec{}, http.StatusUnprocessableEntity, translate(lang, "deploy.role_mismatch") + " (" + role + ")"
+		}
+		if !c.UseDHCP && c.StaticIP != "" {
+			if seenIP[c.StaticIP] {
+				return deploy.Spec{}, http.StatusUnprocessableEntity, translate(lang, "deploy.ip_conflict") + " " + c.StaticIP
+			}
+			seenIP[c.StaticIP] = true
 		}
 		n.CPUs = atoiDefault(r.FormValue(fmt.Sprintf("node_%d_cpus", i)), 4)
 		n.MemoryMiB = atoiDefault(r.FormValue(fmt.Sprintf("node_%d_memory", i)), 8192)
+		if n.Seed {
+			seedCfgs[n.OutputID] = c
+		}
 		// For non-standalone topologies the first node is the primary VSA — its
 		// config carries the wiring credentials.
 		if i == 0 && !standalone {
@@ -873,10 +1215,22 @@ func (s *Server) handleDeployStart(w http.ResponseWriter, r *http.Request) {
 		nodes[i] = n
 	}
 
+	// Configuration disks (seed): one method per deployment, a provider whose
+	// driver can attach two CDs, and no remote kickstart.
+	if len(seedCfgs) > 0 {
+		switch {
+		case len(seedCfgs) != len(nodes):
+			return deploy.Spec{}, http.StatusUnprocessableEntity, translate(lang, "deploy.err_seed_mixed")
+		case ks.enabled:
+			return deploy.Spec{}, http.StatusUnprocessableEntity, translate(lang, "deploy.err_seed_ks")
+		case !hypervisor.SupportsSeed(provider):
+			return deploy.Spec{}, http.StatusUnprocessableEntity, translate(lang, "deploy.err_seed_unsupported")
+		}
+	}
+
 	hv, err := buildHypervisor(provider, r)
 	if err != nil {
-		http.Error(w, translate(lang, "deploy.err_destination")+err.Error(), http.StatusBadRequest)
-		return
+		return deploy.Spec{}, http.StatusBadRequest, translate(lang, "deploy.err_destination") + err.Error()
 	}
 
 	// Bridge and VLAN are shared across all nodes on the same host.
@@ -887,7 +1241,8 @@ func (s *Server) handleDeployStart(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Remote kickstart and wiring both require the VM to boot; force power-on.
-	powerOn := r.FormValue("power_on") != "" || ks.enabled
+	// A seed node is always powered on too (the seed must be removed after the install).
+	powerOn := r.FormValue("power_on") != "" || ks.enabled || len(seedCfgs) > 0
 
 	// Optional post-boot wiring (register VIA/HA into the VSA via Veeam REST).
 	// Wiring needs the VMs powered on; enabling it implies power-on.
@@ -906,16 +1261,21 @@ func (s *Server) handleDeployStart(w http.ResponseWriter, r *http.Request) {
 
 		if standalone {
 			tv, errKey := s.resolveTargetVBR(r)
+			if errKey == "deploy.err_target_removed" {
+				return deploy.Spec{}, http.StatusConflict, translate(lang, errKey)
+			}
 			if errKey != "" {
-				http.Error(w, translate(lang, errKey), http.StatusUnprocessableEntity)
-				return
+				return deploy.Spec{}, http.StatusUnprocessableEntity, translate(lang, errKey)
 			}
 			wireCfg.TargetVBR = tv
 		} else {
 			// Normal (VSA-present) topology: creds come from the primary VSA output.
 			if primaryCfg.VeeamAdminPassword == "" {
-				http.Error(w, translate(lang, "deploy.err_no_admin_pw"), http.StatusUnprocessableEntity)
-				return
+				return deploy.Spec{}, http.StatusUnprocessableEntity, translate(lang, "deploy.err_no_admin_pw")
+			}
+			// D8: wiring must log in, which a temporary password refuses.
+			if bool(primaryCfg.VeeamAdminIsTempPassword) {
+				return deploy.Spec{}, http.StatusUnprocessableEntity, translate(lang, "deploy.err_wire_temp_pw")
 			}
 			// Optional license install over REST: a remote-kickstarted VSA cannot
 			// carry the .lic inside the ISO, so it boots unlicensed. When a license
@@ -932,7 +1292,7 @@ func (s *Server) handleDeployStart(w http.ResponseWriter, r *http.Request) {
 	}
 
 	snap := deployFormSnapshot(r, nodeCount)
-	d, err := s.deps.DeployManager.Start(deploy.Spec{
+	return deploy.Spec{
 		Label:       string(kind),
 		Nodes:       nodes,
 		HV:          hv,
@@ -942,12 +1302,9 @@ func (s *Server) handleDeployStart(w http.ResponseWriter, r *http.Request) {
 		WireTimeout: time.Duration(atoiMin(r.FormValue("wire_timeout"), 45, 5)) * time.Minute,
 		BootWait:    time.Duration(atoiMin(r.FormValue("boot_wait"), 10, 3)) * time.Second,
 		Form:        snap,
-	})
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	http.Redirect(w, r, "/deploy/"+d.ID, http.StatusSeeOther)
+		SkipIPCheck: r.FormValue("skip_ip_check") != "",
+		Ready:       seedReadyHook(seedCfgs),
+	}, 0, ""
 }
 
 // applyAdvancedWiring copies the "Advanced" wiring options (node_exporter, syslog,
@@ -1028,6 +1385,7 @@ func strDefault(s, def string) string {
 // first VSA node IP → loadOutputConfig → VeeamAdminPassword) or manual
 // target_address / target_port / target_user / target_password / target_insecure.
 func (s *Server) resolveTargetVBR(r *http.Request) (wiring.TargetVBR, string) {
+	s.fillSavedSecrets(r)
 	targetDeployID := strings.TrimSpace(r.FormValue("target_deploy_id"))
 	if targetDeployID != "" && s.deps.DeployManager != nil {
 		// Resolve VSA IP + password from the referenced past deployment.
@@ -1036,28 +1394,26 @@ func (s *Server) resolveTargetVBR(r *http.Request) (wiring.TargetVBR, string) {
 			return wiring.TargetVBR{}, "deploy.err_target_deploy_not_found"
 		}
 		pastView := pastDep.View()
-		vsaIdx := -1
-		for i, n := range pastView.Nodes {
-			if strings.HasPrefix(n.Role, "VSA") {
-				vsaIdx = i
-				break
-			}
+		if pastView.State == deploy.StateRemoved {
+			// Its VMs were destroyed; the recorded IP may now belong to anything.
+			return wiring.TargetVBR{}, "deploy.err_target_removed"
 		}
-		if vsaIdx < 0 {
-			return wiring.TargetVBR{}, "deploy.err_target_no_vsa"
+		pastCfg, vsaIdx, errKey := s.vsaOutputConfig(pastView)
+		if errKey == "deploy.err_target_no_vsa" {
+			return wiring.TargetVBR{}, errKey
 		}
 		vsaIP := pastView.Nodes[vsaIdx].IP
 		if vsaIP == "" {
 			return wiring.TargetVBR{}, "deploy.err_target_no_ip"
 		}
-		if vsaIdx >= len(pastView.Form.NodeOutputs) {
-			return wiring.TargetVBR{}, "deploy.err_target_no_output"
+		if errKey == "deploy.err_target_no_output" {
+			return wiring.TargetVBR{}, errKey
 		}
-		jobID := filepath.Base(pastView.Form.NodeOutputs[vsaIdx])
-		dir := filepath.Join(s.deps.DataDir, "output", jobID)
-		pastCfg, _, _, cfgOK := loadOutputConfig(dir)
-		if !cfgOK || pastCfg.VeeamAdminPassword == "" {
+		if errKey != "" || pastCfg.VeeamAdminPassword == "" {
 			return wiring.TargetVBR{}, "deploy.err_no_admin_pw"
+		}
+		if bool(pastCfg.VeeamAdminIsTempPassword) {
+			return wiring.TargetVBR{}, "deploy.err_wire_temp_pw" // D8
 		}
 		return wiring.TargetVBR{
 			Address:  vsaIP,
@@ -1086,6 +1442,7 @@ func (s *Server) resolveTargetVBR(r *http.Request) (wiring.TargetVBR, string) {
 // implemented. Always responds HTTP 200 with a JSON object {ok, message}.
 func (s *Server) handleTestConnection(w http.ResponseWriter, r *http.Request) {
 	_ = r.ParseMultipartForm(8 << 20) // multipart FormData from fetch; ParseForm alone would leave fields empty
+	s.fillSavedSecrets(r)
 	lang := langFromRequest(r)
 	kind := r.FormValue("kind")
 	if kind == "" {
@@ -1125,8 +1482,16 @@ func (s *Server) handleTestConnection(w http.ResponseWriter, r *http.Request) {
 		defer logoutCancel()
 		client.Logout(logoutCtx)
 		writeJSONStatus(w, http.StatusOK, result{OK: true, Message: translate(lang, "deploy.test_ok")})
+	case "hypervisor":
+		// The discovery call authenticates and lists resources: it is the
+		// connection test. Nutanix and XCP-ng have no discovery.
+		switch strings.TrimSpace(r.FormValue("provider")) {
+		case "nutanix", "xcpng":
+			writeJSONStatus(w, http.StatusOK, result{OK: false, Message: translate(lang, "deploy.test_unavailable")})
+			return
+		}
+		s.handleHypervisorDiscover(w, r)
 	default:
-		// TODO: kind=="hypervisor" → buildHypervisor + Hypervisor.Ping(ctx)
 		writeJSONStatus(w, http.StatusOK, result{OK: false, Message: "unsupported test kind: " + kind})
 	}
 }
@@ -1139,6 +1504,7 @@ func (s *Server) handleTestConnection(w http.ResponseWriter, r *http.Request) {
 // Response: HTTP 200, JSON { "ok": bool, "message": string, "resources": { "<field>": [{"value":"…","label":"…"}] } }
 func (s *Server) handleHypervisorDiscover(w http.ResponseWriter, r *http.Request) {
 	_ = r.ParseMultipartForm(8 << 20) // multipart FormData from fetch; ParseForm alone would leave fields empty
+	s.fillSavedSecrets(r)
 	lang := langFromRequest(r)
 	provider := strings.TrimSpace(r.FormValue("provider"))
 	if provider == "" {
@@ -1254,4 +1620,81 @@ func (s *Server) handleHypervisorDiscover(w http.ResponseWriter, r *http.Request
 			Resources: emptyResources,
 		})
 	}
+}
+
+// stageLabels maps each wiring stage to its label, for the page script that
+// adds the stage chips live.
+func stageLabels(lang string) map[string]string {
+	m := map[string]string{}
+	for _, st := range []string{wiring.StageConnect, wiring.StageLicence, wiring.StageAppliances,
+		wiring.StageHA, wiring.StageNodeExporter, wiring.StageSyslog, wiring.StageS3} {
+		m[st] = translate(lang, "stage."+st)
+	}
+	return m
+}
+
+// vsaOutputConfig loads the build output configuration of a deployment's first
+// VSA node. errKey is deploy.err_target_no_vsa (no VSA node),
+// deploy.err_target_no_output (no output recorded for it) or
+// deploy.reveal_gone (the output folder is gone); vsaIdx is valid unless
+// errKey is deploy.err_target_no_vsa.
+func (s *Server) vsaOutputConfig(v deploy.View) (cfg config.Config, vsaIdx int, errKey string) {
+	vsaIdx = -1
+	for i, n := range v.Nodes {
+		if strings.HasPrefix(n.Role, "VSA") {
+			vsaIdx = i
+			break
+		}
+	}
+	if vsaIdx < 0 {
+		return cfg, -1, "deploy.err_target_no_vsa"
+	}
+	out := v.Nodes[vsaIdx].OutputID
+	if out == "" && vsaIdx < len(v.Form.NodeOutputs) {
+		out = v.Form.NodeOutputs[vsaIdx]
+	}
+	if out == "" {
+		return cfg, vsaIdx, "deploy.err_target_no_output"
+	}
+	cfg, _, _, ok := loadOutputConfig(filepath.Join(s.deps.DataDir, "output", filepath.Base(out)))
+	if !ok {
+		return cfg, vsaIdx, "deploy.reveal_gone"
+	}
+	return cfg, vsaIdx, ""
+}
+
+// handleDeployReveal answers the VSA admin credentials of a finished
+// deployment, read from its build output, for the result card. The answer is
+// never cached and the request is not logged (single-admin tool).
+func (s *Server) handleDeployReveal(w http.ResponseWriter, r *http.Request) {
+	lang := langFromRequest(r)
+	if s.deps.DeployManager == nil {
+		http.NotFound(w, r)
+		return
+	}
+	d, ok := s.deps.DeployManager.Get(r.PathValue("id"))
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	v := d.View()
+	w.Header().Set("Cache-Control", "no-store")
+	if v.State != deploy.StateDone {
+		writeJSONError(w, http.StatusConflict, translate(lang, "deploy.reveal_not_done"))
+		return
+	}
+	cfg, _, errKey := s.vsaOutputConfig(v)
+	if errKey == "" && cfg.VeeamAdminPassword == "" {
+		errKey = "deploy.reveal_gone"
+	}
+	if errKey != "" {
+		writeJSONError(w, http.StatusNotFound, translate(lang, errKey))
+		return
+	}
+	writeJSON(w, map[string]any{
+		"user":      "veeamadmin",
+		"password":  cfg.VeeamAdminPassword,
+		"temporary": bool(cfg.VeeamAdminIsTempPassword),
+		"mfa":       bool(cfg.VeeamAdminIsMfaEnabled),
+	})
 }

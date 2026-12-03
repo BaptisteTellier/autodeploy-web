@@ -13,3 +13,12 @@ samples/
 .idea
 implementation_plan.md
 task.md
+
+# EGM contracts and security-review artefacts: never ship in the image
+# (internal/server/static/EGM.md would otherwise be embedded and served).
+**/EGM.md
+*_DRIFT_REPORT.md
+concepts_brief.md
+design_draft.md
+docs/designs/
+run-*/

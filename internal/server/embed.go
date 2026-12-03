@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/BaptisteTellier/autodeploy-web/internal/deploy"
 )
 
 //go:embed views/*.html
@@ -16,6 +18,25 @@ var viewsFS embed.FS
 
 //go:embed all:static
 var staticFS embed.FS
+
+// noMarkdownNoDirFS hides Markdown files (such as the local EGM.md contract)
+// and directory listings from the public /static/ file server.
+type noMarkdownNoDirFS struct{ fsys fs.FS }
+
+func (f noMarkdownNoDirFS) Open(name string) (fs.File, error) {
+	if strings.HasSuffix(strings.ToLower(name), ".md") {
+		return nil, fs.ErrNotExist
+	}
+	file, err := f.fsys.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	if st, serr := file.Stat(); serr == nil && st.IsDir() {
+		_ = file.Close()
+		return nil, fs.ErrNotExist
+	}
+	return file, nil
+}
 
 // baseFuncMap holds the language-independent template helpers. Per-language
 // translation funcs (t, tjs) are layered on top by funcMapForLang.
@@ -29,9 +50,9 @@ var baseFuncMap = template.FuncMap{
 		switch fmt.Sprintf("%v", state) {
 		case "done", "ready", "success":
 			return "ad-chip-done"
-		case "running", "installing", "uploading", "wiring", "booting", "creating":
+		case "running", "installing", "configuring", "cleaning", "uploading", "wiring", "booting", "creating":
 			return "ad-chip-running"
-		case "failed", "error":
+		case "failed", "error", "vm-kept":
 			return "ad-chip-failed"
 		default:
 			return "ad-chip-pending"
@@ -43,6 +64,20 @@ var baseFuncMap = template.FuncMap{
 		}
 		return v
 	},
+	// journey builds the argument of the journey_strip partial: the current
+	// step (configure, build, deploy, wire) and the URL of the next one ("" when
+	// it is not known yet).
+	"journey": func(current, nextURL string) map[string]string {
+		return map[string]string{"Current": current, "NextURL": nextURL}
+	},
+	// journeyURL is where a step of the journey strip leads.
+	"journeyURL": func(step string) string {
+		return map[string]string{"configure": "/wizard", "build": "/builds", "deploy": "/deploy"}[step]
+	},
+	"split": func(s string) []string { return strings.Fields(s) },
+	"list":  func(items ...string) []string { return items },
+	// split3 splits "a:b:c" in three (a URL path holds no colon here).
+	"split3": func(s string) []string { return strings.SplitN(s, ":", 3) },
 	"join": func(sep string, items []string) string {
 		out := ""
 		for i, s := range items {
@@ -76,6 +111,20 @@ var baseFuncMap = template.FuncMap{
 			return s[:8]
 		}
 		return s
+	},
+	// hint maps a deployment error text to {key, action} (deploy.Hint);
+	// key is "" when no rule matches.
+	"hint": func(errText string) map[string]string {
+		k, a := deploy.Hint(errText)
+		return map[string]string{"key": k, "action": a}
+	},
+	// durSecs is the number of seconds between two instants, 0 if either is
+	// zero (sort key of the duration columns).
+	"durSecs": func(from, to time.Time) int64 {
+		if from.IsZero() || to.IsZero() {
+			return 0
+		}
+		return int64(to.Sub(from).Seconds())
 	},
 	// fmtDur formats the elapsed time between two instants (e.g. "5m30s"); returns "" if either is zero.
 	"fmtDur": func(from, to time.Time) string {
@@ -151,6 +200,8 @@ func funcMapForLang(lang string) template.FuncMap {
 	}
 
 	fm["t"] = func(key string) string { return translate(lang, key) }
+	// tf "key" args... → translated format string filled with args (fmt verbs).
+	fm["tf"] = func(key string, args ...any) string { return fmt.Sprintf(translate(lang, key), args...) }
 	fm["tjs"] = func(key string) template.JS {
 		b, _ := json.Marshal(translate(lang, key))
 		return template.JS(b) //nolint:gosec
@@ -164,11 +215,26 @@ func funcMapForLang(lang string) template.FuncMap {
 			`<button type="button" @click="h=!h; if(h){const r=$el.getBoundingClientRect(); hx=r.left; hy=r.bottom+6;}" ` +
 			`style="width:18px;height:18px;border-radius:999px;background:#E6E9EB;color:var(--muted);font-size:11px;font-weight:700;line-height:1;border:none;cursor:pointer;">?</button>` +
 			`<span x-show="h" x-cloak @click.outside="h=false" @keydown.escape.window="h=false" ` +
-			`:style="'left:'+hx+'px;top:'+hy+'px'" ` +
+			// Object syntax: Alpine merges it into the static style below. A string
+			// would replace the whole style attribute and drop position:fixed, so
+			// the bubble rendered inline instead of as a popup.
+			`:style="{left: hx+'px', top: hy+'px'}" ` +
 			`style="position:fixed;z-index:200;width:18rem;background:var(--ink);color:#fff;font-size:12px;line-height:1.5;border-radius:8px;padding:10px 12px;box-shadow:0 10px 28px rgba(0,0,0,.28);">` +
 			txt + `</span></span>`) //nolint:gosec — txt is HTML-escaped above; the rest is a fixed literal
 	}
 	return fm
+}
+
+// partialViews are template fragments shared by several pages (the users editor
+// and the interface-name table). They define named templates and are never
+// rendered as pages: parseTemplates parses them into every page set instead.
+var partialViews = map[string]bool{
+	"views/users_editor.html":    true,
+	"views/interface_names.html": true,
+	"views/media_tabs.html":      true,
+	"views/journey_strip.html":   true,
+	"views/log_tools.html":       true,
+	"views/method_diff.html":     true,
 }
 
 // parseTemplates returns lang → (page-name → parsed template). Each page is
@@ -188,8 +254,18 @@ func parseTemplates() map[string]map[string]*template.Template {
 	for _, lang := range supportedLangs {
 		fm := funcMapForLang(lang)
 		set := make(map[string]*template.Template)
+		var partials []string
 		for _, m := range matches {
-			if m == "views/layout.html" {
+			if partialViews[m] {
+				body, err := viewsFS.ReadFile(m)
+				if err != nil {
+					panic(err)
+				}
+				partials = append(partials, string(body))
+			}
+		}
+		for _, m := range matches {
+			if m == "views/layout.html" || partialViews[m] {
 				continue
 			}
 			body, err := viewsFS.ReadFile(m)
@@ -200,6 +276,11 @@ func parseTemplates() map[string]map[string]*template.Template {
 			t, err = t.Parse(string(layout))
 			if err != nil {
 				panic(err)
+			}
+			for _, p := range partials {
+				if t, err = t.Parse(p); err != nil {
+					panic(err)
+				}
 			}
 			t, err = t.Parse(string(body))
 			if err != nil {

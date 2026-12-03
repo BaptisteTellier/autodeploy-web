@@ -111,9 +111,31 @@ func New(cfg Config) *Wirer {
 }
 
 // isVSA / isHR / isProxy classify a node by its role label.
+// Wiring stages, sent to the deployment page as stage markers
+// (deploy.StageLine) at the start of each part of Wire.
+const (
+	StageConnect      = "connect"
+	StageLicence      = "licence"
+	StageAppliances   = "appliances"
+	StageHA           = "ha"
+	StageNodeExporter = "node_exporter"
+	StageSyslog       = "syslog"
+	StageS3           = "s3"
+)
+
 func isVSA(role string) bool   { return strings.HasPrefix(role, "VSA") }
 func isHR(role string) bool    { return strings.Contains(role, "HR") }
 func isProxy(role string) bool { return strings.Contains(role, "Proxy") }
+
+// hasHR reports whether a hardened repository is among nodes.
+func hasHR(nodes []deploy.NodeDeploy) bool {
+	for _, n := range nodes {
+		if isHR(n.Role) {
+			return true
+		}
+	}
+	return false
+}
 
 func pairing(n deploy.NodeDeploy) string {
 	if n.PairingCode != "" {
@@ -156,13 +178,15 @@ func (w *Wirer) Wire(ctx context.Context, nodes []deploy.NodeDeploy, log func(st
 			Password: w.cfg.TargetVBR.Password,
 			Insecure: w.cfg.TargetVBR.Insecure,
 		})
+		log(deploy.StageLine(StageConnect))
 		log(fmt.Sprintf("connecting to target VBR REST at %s …", endpoint))
 		if err := w.waitReady(ctx, client, log); err != nil {
 			return err
 		}
 		log("target VBR REST is up — authenticated.")
 		defer client.Logout(context.Background())
-		msID := w.resolveMountServer(ctx, client, log, w.cfg.TargetVBR.Address)
+		msID := w.resolveMountServer(ctx, client, log, vias, w.cfg.TargetVBR.Address)
+		log(deploy.StageLine(StageAppliances))
 		if _, err := w.wireVIANodes(ctx, client, vias, msID, log); err != nil {
 			return err
 		}
@@ -178,7 +202,10 @@ func (w *Wirer) Wire(ctx context.Context, nodes []deploy.NodeDeploy, log func(st
 		return fmt.Errorf("VSA node %q has no IP", primary.Name)
 	}
 
-	endpoint := fmt.Sprintf("https://%s:9419", primary.IP)
+	if net.ParseIP(primary.IP) == nil {
+		return fmt.Errorf("VSA node %q has an invalid IP %q", primary.Name, primary.IP)
+	}
+	endpoint := "https://" + net.JoinHostPort(primary.IP, "9419")
 	client := veeam.New(veeam.Config{
 		BaseURL:  endpoint,
 		Username: w.cfg.Username,
@@ -186,6 +213,7 @@ func (w *Wirer) Wire(ctx context.Context, nodes []deploy.NodeDeploy, log func(st
 		Insecure: w.cfg.Insecure,
 	})
 
+	log(deploy.StageLine(StageConnect))
 	log(fmt.Sprintf("waiting for VSA REST at %s …", endpoint))
 	if err := w.waitReady(ctx, client, log); err != nil {
 		return err
@@ -197,6 +225,7 @@ func (w *Wirer) Wire(ctx context.Context, nodes []deploy.NodeDeploy, log func(st
 	// inside the ISO, so it boots unlicensed. Pushing it over REST (NoLicense
 	// role) before registering infrastructure makes the cluster fully licensed.
 	if w.cfg.LicensePath != "" {
+		log(deploy.StageLine(StageLicence))
 		if err := w.installLicense(ctx, client, log); err != nil {
 			return fmt.Errorf("install license: %w", err)
 		}
@@ -205,7 +234,10 @@ func (w *Wirer) Wire(ctx context.Context, nodes []deploy.NodeDeploy, log func(st
 	// Register VIA nodes and handle HA (normal VSA-present path).
 	// The VBR server IS the primary VSA (we're connected to it): pin it as the
 	// hardened-repo Linux mount server. Try its IP first, then its hostname.
-	msID := w.resolveMountServer(ctx, client, log, primary.IP, primary.Name)
+	msID := w.resolveMountServer(ctx, client, log, vias, primary.IP, primary.Name)
+	if len(vias) > 0 {
+		log(deploy.StageLine(StageAppliances))
+	}
 	hardenedRepoID, err := w.wireVIANodes(ctx, client, vias, msID, log)
 	if err != nil {
 		return err
@@ -215,6 +247,7 @@ func (w *Wirer) Wire(ctx context.Context, nodes []deploy.NodeDeploy, log func(st
 	// the hardened repo, remove the default repo, then create the cluster. This
 	// prerequisite ordering follows the vbr-ha-cluster reference (Steps 3.5/4/7).
 	if len(vsas) >= 2 {
+		log(deploy.StageLine(StageHA))
 		if hardenedRepoID != "" {
 			log("redirecting config backup to the first hardened repository…")
 			if err := client.RedirectConfigBackup(ctx, hardenedRepoID); err != nil {
@@ -242,7 +275,10 @@ func (w *Wirer) Wire(ctx context.Context, nodes []deploy.NodeDeploy, log func(st
 // hostname) and returns the first match. Returns "" with a warning when none
 // resolve — on 13.1 GA a hardened-repo create then fails with an HTTP 400
 // "Linux mount server requires a RHEL or Rocky operating system".
-func (w *Wirer) resolveMountServer(ctx context.Context, client *veeam.Client, log func(string), candidates ...string) string {
+func (w *Wirer) resolveMountServer(ctx context.Context, client *veeam.Client, log func(string), vias []deploy.NodeDeploy, candidates ...string) string {
+	if !hasHR(vias) {
+		return "" // only hardened repositories need a mount server
+	}
 	for _, cand := range candidates {
 		if cand == "" {
 			continue
@@ -490,18 +526,21 @@ func retryS3(ctx context.Context, log func(string), op string, fn func() error) 
 // when its config is zero-valued.
 func (w *Wirer) applyAdvanced(ctx context.Context, client *veeam.Client, nodes []deploy.NodeDeploy, log func(string)) error {
 	if w.cfg.NodeExporter {
+		log(deploy.StageLine(StageNodeExporter))
 		log("enabling node_exporter metrics endpoint…")
 		if err := client.SetNodeExporter(ctx, true, w.cfg.NodeExporterTLS, w.cfg.NodeExporterUser, w.cfg.NodeExporterPass); err != nil {
 			return fmt.Errorf("node_exporter: %w", err)
 		}
 	}
 	if w.cfg.SyslogServer != "" {
+		log(deploy.StageLine(StageSyslog))
 		log(fmt.Sprintf("configuring syslog forwarding to %s…", w.cfg.SyslogServer))
 		if err := client.SetSyslog(ctx, w.cfg.SyslogServer, w.cfg.SyslogPort, w.cfg.SyslogProtocol); err != nil {
 			return fmt.Errorf("syslog: %w", err)
 		}
 	}
 	if s := w.cfg.S3; s != nil {
+		log(deploy.StageLine(StageS3))
 		log(fmt.Sprintf("creating object-storage repository %q…", s.Name))
 		credID, err := client.CreateCloudCredentials(ctx, s.AccessKey, s.SecretKey, "autodeploy S3 "+s.Name)
 		if err != nil {
@@ -661,15 +700,13 @@ func (w *Wirer) removeDefaultRepository(ctx context.Context, client *veeam.Clien
 // (6160 = deployer service used for pairing, 443, 22). The overall deadline is
 // the caller's context (the deploy WireTimeout).
 func waitNodeUp(ctx context.Context, ip string, log func(string)) error {
-	ports := []string{"6160", "443", "22"}
 	dialer := net.Dialer{Timeout: 3 * time.Second}
 	for {
-		for _, port := range ports {
-			conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(ip, port))
-			if err == nil {
-				_ = conn.Close()
-				return nil
-			}
+		// Only an ACCEPTED connection means the appliance is up: an installing
+		// appliance actively refuses (RST) on these ports, and pairing it then
+		// would fail the whole wiring run.
+		if accepted, _ := deploy.ProbePorts(ctx, dialer.DialContext, ip, nodeUpPorts); len(accepted) > 0 {
+			return nil
 		}
 		select {
 		case <-ctx.Done():
@@ -680,9 +717,20 @@ func waitNodeUp(ctx context.Context, ip string, log func(string)) error {
 	}
 }
 
+// nodeUpPorts are the Veeam appliance ports waitNodeUp waits on.
+var nodeUpPorts = []int{6160, 443, 22}
+
 // waitReady polls the VSA OAuth endpoint until authentication succeeds.
 // It relies entirely on ctx for its deadline (set by the caller's WireTimeout).
 func (w *Wirer) waitReady(ctx context.Context, client *veeam.Client, log func(string)) error {
+	return WaitReady(ctx, client, log)
+}
+
+// WaitReady polls the VSA OAuth endpoint until authentication succeeds. It is
+// package-level so the seed-deploy readiness hook can reuse it (a successful
+// login proves the appliance finished installing and applied its user-data).
+// It relies entirely on ctx for its deadline.
+func WaitReady(ctx context.Context, client *veeam.Client, log func(string)) error {
 	for {
 		if err := client.Authenticate(ctx); err == nil {
 			return nil

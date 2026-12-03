@@ -1,0 +1,25 @@
+{
+  "_example": {
+    "script_version": "2.10",
+    "required_fields": [
+      "Hostname",
+      "VeeamAdminPassword",
+      "VeeamAdminMfaSecretKey",
+      "VeeamSoPassword",
+      "VeeamSoMfaSecretKey",
+      "VeeamSoRecoveryToken"
+    ]
+  },
+  "LegacyISOPatch": false,
+  "ApplianceType": "VSA",
+  "Hostname": "vsa01",
+  "VeeamAdminPassword": "",
+  "VeeamAdminMfaSecretKey": "",
+  "VeeamSoPassword": "",
+  "VeeamSoMfaSecretKey": "",
+  "VeeamSoRecoveryToken": "",
+  "NtpServer": [
+    "time.nist.gov"
+  ],
+  "NtpRunSync": true
+}

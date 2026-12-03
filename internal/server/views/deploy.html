@@ -10,9 +10,46 @@
   </div>
 </div>
 
-<div class="ad-warn" style="margin-bottom:18px;">
-  <span class="mi">warning</span>{{t "deploy.warning"}}
-</div>
+{{template "journey_strip" (journey "deploy" "")}}
+
+{{if eq .OutputBanner "unknown"}}
+<div class="ad-warn" style="margin-bottom:14px;"><span class="mi">info</span>{{t "journey.output_unknown"}} <code>{{.OutputID}}</code></div>
+{{else if and .OutputID (not .PresetName)}}
+<div class="ad-card" style="padding:10px 14px;margin-bottom:14px;font-size:13px;"><span class="mi" style="font-size:16px;vertical-align:-3px;color:var(--vg-deep);">check_circle</span> {{t "journey.output_prefill"}} <a href="/jobs/{{.OutputID}}" class="mono">{{.OutputLabel}}</a></div>
+{{end}}
+
+
+{{if or .RecentDeps .RecentOutputs}}
+<!-- Start from: recent deployments (Redeploy) and built media (Deploy this) -->
+<details class="ad-card" style="padding:12px 14px;margin-bottom:18px;" {{if not .OutputID}}open{{end}}>
+  <summary style="cursor:pointer;font-weight:700;">{{t "journey.start_from"}}</summary>
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;margin-top:10px;font-size:13px;">
+    {{if .RecentDeps}}
+    <div>
+      <div class="ad-flabel">{{t "journey.start_deps"}}</div>
+      {{range .RecentDeps}}
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 0;border-bottom:1px solid var(--line);">
+        <a href="/deploy/{{.ID}}" style="text-decoration:none;color:var(--ink);"><span class="mono">{{.Kind}}</span> <span class="mono" style="color:var(--faint);">{{short8 .ID}}</span>
+          <span class="ad-chip {{chipClass .State}}"><span class="dot"></span>{{.State}}</span></a>
+        <a href="/deploy?copy={{.ID}}" class="ad-btn-link"><span class="mi" style="font-size:15px;">replay</span>{{t "journey.redeploy"}}</a>
+      </div>
+      {{end}}
+    </div>
+    {{end}}
+    {{if .RecentOutputs}}
+    <div>
+      <div class="ad-flabel">{{t "journey.start_outputs"}}</div>
+      {{range .RecentOutputs}}
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 0;border-bottom:1px solid var(--line);">
+        <a href="/media/output/{{.JobID}}" style="text-decoration:none;color:var(--ink);"><span class="mono">{{.Name}}</span> <span style="color:var(--faint);">{{.Appliance}}{{if .Seed}} · seed{{end}}</span></a>
+        <a href="/deploy?output={{.JobID}}" class="ad-btn-link"><span class="mi" style="font-size:15px;">rocket_launch</span>{{t "journey.deploy_this"}}</a>
+      </div>
+      {{end}}
+    </div>
+    {{end}}
+  </div>
+</details>
+{{end}}
 
 <!-- Deploy templates — save / load / delete a named (non-secret) form snapshot.
      Always visible, directly under the warning. -->
@@ -57,12 +94,83 @@
   const OUTPUTS = {{.OutputsJSON}};
   const OUTPUTS_BY_ID = Object.fromEntries(OUTPUTS.map(o => [o.job_id, o]));
   const DEPLOY_PREFILL = {{.PrefillJSON}};
+  const DEPLOY_SEED_PROVIDERS = {{.SeedProviders}};
+  /* Saved connections (Library > Connections): never any password here; the
+     server fills an empty password field itself when the host and user match. */
+  const CONNS = {{.Connections}};
+  const CONN_SPECS = {{.ConnSpecs}};
+  const CONN_SELECT = {{jsonStr .ConnSelect}};
+  const CONN_MSG = { pw: {{tjs "conn.pw_tag"}}, placeholder: {{tjs "conn.pw_placeholder"}}, saved_ok: {{tjs "conn.saved_ok"}}, save_failed: {{tjs "conn.save_failed"}} };
+  window.adwConnPicker = function(kind, selName){
+    const byName = (n) => document.getElementsByName(n)[0];
+    return {
+      cpSel:'', cpList:CONNS.slice(), cpOpen:false, cpName:'', cpSavePw:false, cpBusy:false, cpMsg:'',
+      get cpItems(){ return this.cpList.filter(c => c.kind===kind); },
+      cpLabel(c){ return c.name + ' · ' + c.provider + ((c.saved||[]).length ? ' (' + CONN_MSG.pw + ')' : ''); },
+      cpInit(){
+        let want = CONN_SELECT, apply = true;
+        if(!want && DEPLOY_PREFILL && DEPLOY_PREFILL.text){ want = DEPLOY_PREFILL.text[selName] || ''; apply = false; }
+        const c = this.cpItems.find(x => x.name===want);
+        if(!c) return;
+        this.$nextTick(() => { this.cpSel = c.name; apply ? this.cpApply() : this.cpMark(c); });
+      },
+      cpApply(){
+        const c = this.cpItems.find(x => x.name===this.cpSel);
+        this.cpMsg = '';
+        if(!c){ this.cpMark(null); return; }
+        if(kind==='hypervisor') this.provider = c.provider; else this.targetDeployID = '';
+        const sp = CONN_SPECS[c.provider];
+        sp.fields.forEach(k => { const el=byName(k); if(el){ el.value=(c.fields||{})[k]||''; el.dispatchEvent(new Event('input',{bubbles:true})); } });
+        sp.checks.forEach(k => { const el=byName(k); if(el){ el.checked=!!(c.checks||{})[k]; el.dispatchEvent(new Event('change',{bubbles:true})); } });
+        this.cpMark(c);
+        this.cpName = c.name; this.cpSavePw = (c.saved||[]).length>0;
+      },
+      cpMark(c){
+        Object.entries(CONN_SPECS).forEach(([p, sp]) => {
+          if((kind==='veeam') !== (p==='vbr')) return;
+          sp.secrets.forEach(k => { const el=byName(k); if(el) el.placeholder = (c && c.provider===p && (c.saved||[]).includes(k)) ? CONN_MSG.placeholder : ''; });
+        });
+      },
+      async cpSave(){
+        const name = this.cpName.trim();
+        if(!name){ adwAlert(adwMsg('nameRequired')); return; }
+        const fd = new FormData(document.getElementById('deploy-form'));
+        fd.set('connection_name', name); fd.set('kind', kind);
+        if(this.cpSavePw) fd.set('save_password','1');
+        this.cpBusy = true;
+        try{
+          const r = await fetch('/connections', {method:'POST', body:fd});
+          if(!r.ok){ adwAlert(CONN_MSG.save_failed + ' ' + await r.text()); return; }
+          const c = await r.json();
+          this.cpList = this.cpList.filter(x => x.name!==c.name).concat([c]).sort((a,b) => a.name<b.name?-1:1);
+          this.$nextTick(() => { this.cpSel = c.name; this.cpMark(c); });
+          this.cpOpen = false; this.cpMsg = CONN_MSG.saved_ok;
+        }catch(e){ adwAlert(adwMsg('networkError')); }
+        finally{ this.cpBusy = false; }
+      },
+    };
+  };
+  const REVIEW_MSG = {
+    missing_output: {{tjs "review.missing_output"}}, role_mismatch: {{tjs "deploy.role_mismatch"}},
+    grub: {{tjs "deploy.warn_grub_bootwait"}}, ha_disabled: {{tjs "deploy.warn_ha_disabled"}}, ha_single: {{tjs "review.ha_single"}}, seed_live: {{tjs "review.seed_live"}},
+    seed_mixed: {{tjs "deploy.warn_seed_mixed"}}, seed_unsupported: {{tjs "deploy.warn_seed_unsupported"}},
+    ip_conflict: {{tjs "deploy.ip_conflict"}}, license: {{tjs "deploy.wiring_needs_license"}}, seed_old: {{tjs "deploy.warn_seed_old_iso"}},
+    test_unavailable: {{tjs "deploy.test_unavailable"}}, test_failed: {{tjs "review.test_failed"}}, test_missing: {{tjs "review.test_missing"}},
+    media_seed: {{tjs "review.media_seed"}}, media_ks: {{tjs "review.media_ks"}}, media_iso: {{tjs "review.media_iso"}}
+  };
 </script>
 
-<form id="deploy-form" method="POST" action="/deploy"
+<form id="deploy-form" method="POST" action="/deploy" @input="tick++" @change="tick++"
+      @submit.prevent="submitDeploy($el)"
       x-init="
         $watch('wire', function(v){ if(v) powerOn=true; });
         $watch('ks',   function(v){ if(v) powerOn=true; });
+        $watch('anySeed', function(v){ if(v) ks=false; });
+        $watch('anyLegacy', function(v){ if(!v) ks=false; });
+        /* The ISO list follows the ISO storage picked after Connect. */
+        $watch('isoStoreKey', function(){
+          if (disco.state==='ok' && showBaseISO) $nextTick(function(){ loadISOs(); });
+        });
         if (DEPLOY_PREFILL) {
           const p = DEPLOY_PREFILL;
           if (p.kind && DEPLOY_CATALOG[p.kind]) kind = p.kind;
@@ -71,6 +179,8 @@
           wire = !!p.wire;
           if (p.power_on) powerOn = true;
           if (p.text && p.text.ks_base_url) ksbase = p.text.ks_base_url;
+          if (p.text && p.text.vsa_base_iso) vsaISO = p.text.vsa_base_iso;
+          if (p.text && p.text.via_base_iso) viaISO = p.text.via_base_iso;
           if (Array.isArray(p.node_outputs)) {
             const b = (DEPLOY_CATALOG[kind]||[]).length;
             for (let i=b; i<p.node_outputs.length; i++){
@@ -84,6 +194,7 @@
           }
           wireNodeExp = !!(p.checks && p.checks.wire_node_exporter);
           wireS3       = !!(p.checks && p.checks.wire_s3);
+          wireSyslog   = !!(p.text && p.text.wire_syslog_server);
           wireS3Compat = !!(p.checks && p.checks.wire_s3_compatible);
           wireS3Overwrite = !!(p.checks && p.checks.wire_s3_overwrite);
           targetInsecure = !!(p.checks && p.checks.target_insecure);
@@ -115,12 +226,78 @@
           if(k && DEPLOY_CATALOG[k]) kind=k;
         }
       "
-      x-data="{ kind:'', sel:{}, ks:false, wire:false, wireAdv:false, wireNodeExp:false, wireS3:false, wireS3Compat:false, wireS3Overwrite:false, s3MountNode:'', ksbase:'{{.KSBaseURL}}', adv:{}, bootcmd:{}, edited:{}, provider:'proxmox', powerOn:false, licenseFile:'', bootWait:10,
+      x-data="{ kind:'', sel:{}, ks:false, wire:false, wireAdv:false, wireSyslog:false, submitting:false, submitErr:'', conflictID:'',
+        submitDeploy(f){ this.submitting=true; this.submitErr=''; this.conflictID='';
+          fetch(f.action,{method:'POST',body:new URLSearchParams(new FormData(f)),credentials:'same-origin'})
+            .then(async r=>{ if(r.ok){ window.location.href=r.url; return; }
+              this.conflictID=r.headers.get('X-Deploy-Conflict')||'';
+              this.submitErr=(await r.text()).trim()||('HTTP '+r.status); this.submitting=false; })
+            .catch(e=>{ this.submitErr=String(e); this.submitting=false; }); }, wireNodeExp:false, wireS3:false, wireS3Compat:false, wireS3Overwrite:false, s3MountNode:'', ksbase:'{{.KSBaseURL}}', adv:{}, bootcmd:{}, edited:{}, provider:'proxmox', powerOn:false, licenseFile:'', bootWait:10, vsaISO:'', viaISO:'',
                 targetDeployID:'', targetInsecure:true,
+                tick:0,
+                /* Review panel (Component 4): reads the plain sizing inputs by name;
+                   reading this.tick makes Alpine re-evaluate on every form input. */
+                fval(name){ this.tick; const el=document.getElementsByName(name)[0]; return el ? el.value : ''; },
+                get reviewRows(){
+                  return this.displayOrder.map(idx => {
+                    const o=this.summ(idx), n=this.diskCountFor(idx);
+                    let disk=parseInt(this.fval('node_'+idx+'_disk_0'))||this.diskDefault(idx);
+                    if(n>1) disk+=parseInt(this.fval('node_'+idx+'_disk_1'))||this.diskDefault(idx);
+                    return { idx, role:this.roles[idx], host:o?.hostname||'', ip:o?.network||'',
+                      cpu:parseInt(this.fval('node_'+idx+'_cpus'))||4, mem:parseInt(this.fval('node_'+idx+'_memory'))||8192, disk,
+                      media: !o ? '' : (o.seed ? REVIEW_MSG.media_seed : (this.ks ? REVIEW_MSG.media_ks : REVIEW_MSG.media_iso)) };
+                  });
+                },
+                get reviewTotals(){ return this.reviewRows.reduce((t,r)=>({cpu:t.cpu+r.cpu, mem:t.mem+r.mem, disk:t.disk+r.disk}), {cpu:0,mem:0,disk:0}); },
+                get testable(){ return ['proxmox','vsphere','hyperv','workstation'].includes(this.provider); },
+                get warnings(){
+                  this.tick;
+                  const w=[], add=(level,text,anchor)=>w.push({level,text,anchor});
+                  this.displayOrder.forEach((idx,pos)=>{
+                    const o=this.summ(idx), label=(pos+1)+'. '+this.roles[idx];
+                    if(!this.sel[idx]) { add('blocking', label+' — '+REVIEW_MSG.missing_output, 'node-'+idx); return; }
+                    if(!o) return;
+                    if(this.roles[idx].indexOf('VSA')===0 ? o.appliance!=='VSA' : o.appliance==='VSA') add('blocking', label+' — '+REVIEW_MSG.role_mismatch, 'node-'+idx);
+                    if(this.ks && (o.grub_timeout||0) <= this.bootWait) add('advisory', label+' — '+REVIEW_MSG.grub, 'node-'+idx);
+                    if(this.roles[idx].startsWith('VSA') && this.isHA && !o.ha) add('advisory', label+' — '+REVIEW_MSG.ha_disabled, 'node-'+idx);
+                    if(this.roles[idx].startsWith('VSA') && !this.isHA && o.ha) add('advisory', label+' — '+REVIEW_MSG.ha_single, 'node-'+idx);
+                    if(o.seed && o.live_in) add('advisory', label+' — '+REVIEW_MSG.seed_live.replace('{id}', o.live_in), 'node-'+idx);
+                  });
+                  if(this.seedMixed) add('blocking', REVIEW_MSG.seed_mixed, 'deploy-provider');
+                  if(this.seedUnsupported) add('blocking', REVIEW_MSG.seed_unsupported, 'deploy-provider');
+                  if(this.ipConflict.length) add('blocking', REVIEW_MSG.ip_conflict+' '+this.ipConflict.join(', '), 'node-'+this.displayOrder[0]);
+                  if(this.wire && this.wiringNeedsLicense) add('advisory', REVIEW_MSG.license, 'rest-preview');
+                  if(this.seedOldISO) add('advisory', REVIEW_MSG.seed_old, 'deploy-provider');
+                  if(!this.testable) add('advisory', REVIEW_MSG.test_unavailable, 'deploy-provider');
+                  else if(this.disco.state==='err') add('advisory', REVIEW_MSG.test_failed, 'deploy-provider');
+                  else if(this.disco.state!=='ok') add('advisory', REVIEW_MSG.test_missing, 'deploy-provider');
+                  return w;
+                },
+                get blocking(){ return this.warnings.some(x=>x.level==='blocking'); },
+                jump(id){ const el=document.getElementById(id); if(el){ el.scrollIntoView({behavior:'smooth',block:'center'}); el.style.outline='2px solid #E5A100'; setTimeout(()=>el.style.outline='',1600); } },
                 testConn:{busy:false,state:'',msg:''},
                 res:{pve_node:'',pve_storage:'',pve_iso_storage:'',vm_bridge:'',vs_datacenter:'',vs_cluster:'',vs_resource_pool:'',vs_datastore:'',vs_iso_datastore:'',vs_network:'',vs_folder:'',hv_switch:'',hv_vm_path:'',ws_install_dir:'',ws_vnet:''},
                 manual:{},
                 disco:{busy:false,state:'',msg:'',resources:{}},
+                /* Installer ISOs: those on the hypervisor (listed on demand) and the local media. */
+                hvISOs:{busy:false,state:'',msg:'',list:[]},
+                /* Reads this.provider so the plan follows a provider change. */
+                get providerLabel(){ const sel=document.getElementById('deploy-provider'), p=this.provider; const o=sel && [...sel.options].find(x=>x.value===p); return (o && o.textContent.trim()) || p; },
+                get isoStoreKey(){ return [this.res.vs_iso_datastore,this.res.vs_datastore,this.res.pve_iso_storage].join('|'); },
+                localISOs:[{{range .WorkspaceISOs}}{{jsonStr .}},{{end}}],
+                async loadISOs(){
+                  this.hvISOs={busy:true,state:'',msg:'',list:this.hvISOs.list};
+                  try{
+                    const fd=new FormData(document.getElementById('deploy-form'));
+                    fd.set('provider',this.provider);
+                    const d=await (await fetch('/deploy/hypervisor/isos',{method:'POST',body:fd})).json();
+                    this.hvISOs={busy:false,state:d.ok?'ok':'err',msg:d.message||'',list:d.ok?(d.isos||[]):[]};
+                  }catch(e){this.hvISOs={busy:false,state:'err',msg:String(e),list:[]};}
+                },
+                isoGroups(cur){
+                  const hv=this.hvISOs.list, loc=this.localISOs.filter(n=>!hv.includes(n));
+                  return {hv:hv, loc:loc, other:(cur && !hv.includes(cur) && !this.localISOs.includes(cur)) ? [cur] : []};
+                },
                 async connectLoad(provider){
                   this.disco={busy:true,state:'',msg:'',resources:this.disco.resources};
                   try{
@@ -142,10 +319,26 @@
                         this.res[f]='';
                       }
                     }.bind(this));
+                    // List the ISOs once the reconciled pickers are in the form.
+                    await this.$nextTick();
+                    if(this.showBaseISO) this.loadISOs();
                   }catch(e){this.disco={busy:false,state:'err',msg:String(e),resources:{}};}
                 },
                 gLabels:{vsa:'{{t "deploy.group_vsa"}}',proxy:'{{t "deploy.group_proxy"}}',hr:'{{t "deploy.group_hr"}}'},
                 get ksCapable(){ return ['proxmox','vsphere','hyperv','workstation'].includes(this.provider); },
+                /* Configuration disks (seed): offered only on providers whose driver can attach two CDs. */
+                get seedCapable(){ return DEPLOY_SEED_PROVIDERS.includes(this.provider); },
+                get pickedCount(){ return this.roles.filter((r,i)=> this.summ(i)).length; },
+                get seedCount(){ return this.roles.filter((r,i)=> this.summ(i) && this.summ(i).seed).length; },
+                get anySeed(){ return this.seedCount > 0; },
+                // A legacy (patched-ISO) output is selected: the only case remote kickstart applies to.
+                get anyLegacy(){ return this.roles.some((r,i)=> this.summ(i) && !this.summ(i).seed); },
+                get seedMixed(){ return this.anySeed && this.seedCount < this.pickedCount; },
+                get seedUnsupported(){ return this.anySeed && !this.seedCapable; },
+                get showBaseISO(){ return (this.ks && this.ksCapable) || this.anySeed; },
+                /* D12: the build is only readable from the ISO file name. First a.b.c.d in the name vs 13.2.0.193; no match = no warning. */
+                oldBuild(name){ const m=(name||'').match(/\d+\.\d+\.\d+\.\d+/); if(!m) return false; const a=m[0].split('.').map(Number), b=[13,2,0,193]; for(let i=0;i<4;i++){ if(a[i]!==b[i]) return a[i]<b[i]; } return false; },
+                get seedOldISO(){ return this.anySeed && ((this.hasVSA && this.oldBuild(this.vsaISO)) || (this.hasVIA && this.oldBuild(this.viaISO))); },
                 get s3MountCandidates(){ return this.displayOrder.map((idx,pos)=>({idx,pos})).filter(o => (this.roles[o.idx]||'').includes('Proxy') && this.summ(o.idx) && this.summ(o.idx).hostname).map(o => ({ idx:o.idx, value:this.summ(o.idx).hostname, label:(o.pos+1)+'. '+this.roles[o.idx]+' — '+this.summ(o.idx).hostname })); },
                 extra: [],
                 baseLen(){ return (DEPLOY_CATALOG[this.kind] || []).length; },
@@ -184,7 +377,7 @@
                 get hasVSA(){ return this.roles.some(r => r.startsWith('VSA')); },
                 get hasVIA(){ return this.roles.some(r => r.startsWith('VIA')); },
                 get isHA(){ return this.kind.startsWith('vsa-ha'); },
-                get effectivePowerOn(){ return this.powerOn || this.wire || this.ks; },
+                get effectivePowerOn(){ return this.powerOn || this.wire || this.ks || this.anySeed; },
                 summ(i){ return OUTPUTS_BY_ID[this.sel[i]] || null; },
                 diskCountFor(i){ const o=this.summ(i); return o&&o.single_disk?1:2; },
                 diskMin(i){ return (this.roles[i]||'').startsWith('VSA')?256:128; },
@@ -242,7 +435,7 @@
                   }catch(e){ this.restErr=String(e); }
                   this.restBusy=false;
                 },
-                copyPreview(){ const t=this.restTab==='ps'?this.restPreview.ps:this.restPreview.curl; if(t&&navigator.clipboard) navigator.clipboard.writeText(t);
+                copyPreview(){ const t=this.restTab==='ps'?this.restPreview.ps:this.restPreview.curl; if(t) window.adwCopyText(t);
                 } }">
 
   <div class="ad-2col">
@@ -258,7 +451,7 @@
         </div>
         <div class="ad-card-body">
           <label class="block" style="margin-bottom:16px;">
-            <span class="ad-flabel">{{t "deploy.topology"}}</span>
+            <span class="ad-flabel" style="display:flex;align-items:center;">{{t "deploy.topology"}}{{helpTip "help.topology"}}</span>
             <select name="kind" x-model="kind" @change="sel={}; extra=[]; bootcmd={}; adv={}; edited={}; targetDeployID=''" required class="ad-select mono">
               <option value="">{{t "deploy.select_topology"}}</option>
               <optgroup label="{{t "deploy.optgroup_new"}}">
@@ -279,7 +472,7 @@
                      x-text="groupLabel(roles[idx])"></div>
 
                 <!-- Node card -->
-                <div style="border:1px solid var(--bd2);border-radius:9px;padding:13px 14px;margin-bottom:10px;">
+                <div :id="'node-'+idx" style="border:1px solid var(--bd2);border-radius:9px;padding:13px 14px;margin-bottom:10px;">
                   <input type="hidden" :name="'node_'+idx+'_role'" :value="roles[idx]">
                   <div class="flex items-center gap-[10px]" style="margin-bottom:11px;">
                     <span class="ad-role" :class="'ad-role-'+roleKind(roles[idx])">
@@ -302,7 +495,7 @@
 
                   <select :name="'node_'+idx+'_output'" x-model="sel[idx]" required @change="refreshBoot(idx)" class="ad-select mono" style="margin-bottom:11px;">
                     <option value="">{{t "deploy.select_output"}}</option>
-                    {{range .Outputs}}<option value="{{.JobID}}">{{.Name}}</option>{{end}}
+                    {{range .Outputs}}<option value="{{.JobID}}" data-seed="{{if .Seed}}1{{end}}" :disabled="$el.dataset.seed === '1' && !seedCapable">{{.Name}}{{if .Seed}} · {{t "deploy.seed_tag"}}{{end}}</option>{{end}}
                   </select>
 
                   <!-- Summary of the chosen output -->
@@ -327,6 +520,8 @@
                     </div>
                     <p x-show="roles[idx].indexOf('VSA')===0 ? summ(idx)?.appliance!=='VSA' : summ(idx)?.appliance==='VSA'"
                        style="color:#8A5A00;font-size:12px;margin-bottom:8px;">{{t "deploy.role_mismatch"}}</p>
+                    <p x-show="summ(idx)?.seed" x-cloak
+                       style="color:var(--muted);font-size:12px;margin-bottom:8px;">{{t "deploy.seed_note"}}{{helpTip "help.config_disk"}}</p>
                     <p x-show="ks && summ(idx)?.license_baked" x-cloak
                        style="color:#8A5A00;font-size:12px;margin-bottom:8px;">{{t "deploy.license_baked_warn"}}</p>
                     <p x-show="ks && summ(idx) && (summ(idx).grub_timeout||0) <= bootWait" x-cloak
@@ -396,6 +591,30 @@
             </select>
           </label>
 
+          <!-- Saved Veeam connection: fills the manual fields below -->
+          <div :class="targetDeployID ? 'opacity-40 pointer-events-none' : ''">
+          <div x-data="adwConnPicker('veeam','target_connection')" x-init="cpInit()" id="conn-veeam" style="border:1px dashed var(--line);border-radius:8px;padding:10px 12px;">
+            <div class="flex flex-wrap items-end gap-2">
+              <label class="block" style="flex:1;min-width:220px;"><span class="ad-flabel">{{t "conn.saved"}}</span>
+                <select name="target_connection" x-model="cpSel" @change="cpApply()" class="ad-select mono">
+                  <option value="">{{t "conn.none"}}</option>
+                  <template x-for="c in cpItems" :key="c.name"><option :value="c.name" x-text="cpLabel(c)"></option></template>
+                </select>
+              </label>
+              <button type="button" class="ad-btn ad-btn-secondary" @click="cpOpen=!cpOpen" :aria-expanded="cpOpen">
+                <span class="mi" style="font-size:16px;">bookmark_add</span><span>{{t "conn.save_as"}}</span>
+              </button>
+            </div>
+            <span x-show="cpMsg" x-cloak x-text="cpMsg" style="font-size:12px;color:var(--vg-deep);"></span>
+            <div x-show="cpOpen" x-cloak class="space-y-2" style="margin-top:8px;">
+              <input x-model="cpName" maxlength="64" placeholder="{{t "conn.name_ph"}}" aria-label="{{t "conn.name_ph"}}" class="ad-input">
+              <label class="ad-checkrow"><input type="checkbox" x-model="cpSavePw" class="ad-check"{{if not .CanSavePasswords}} disabled{{end}}> {{t "conn.save_password"}}</label>
+              <p style="font-size:11.5px;color:var(--muted);line-height:1.5;">{{if .CanSavePasswords}}{{t "conn.save_password_hint"}}{{else}}{{t "conn.no_key"}}{{end}}</p>
+              <button type="button" class="ad-btn ad-btn-primary" :disabled="cpBusy" @click="cpSave()">{{t "conn.save"}}</button>
+            </div>
+          </div>
+          </div>
+
           <!-- Manual fields — greyed out when a past deployment is selected -->
           <div :class="targetDeployID ? 'opacity-40 pointer-events-none' : ''" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label class="sm:col-span-2 block"><span class="ad-flabel">{{t "deploy.target_address"}}</span>
@@ -441,7 +660,7 @@
         <div class="ad-card-body space-y-3">
 
           <label class="block"><span class="ad-flabel">{{t "deploy.provider"}}</span>
-            <select name="provider" x-model="provider" @change="if(!ksCapable) ks=false" class="ad-select">
+            <select name="provider" id="deploy-provider" x-model="provider" @change="if(!ksCapable) ks=false" class="ad-select">
               <option value="proxmox">Proxmox VE</option>
               <option value="vsphere">VMware vSphere / vCenter (experimental)</option>
               <option value="hyperv">Microsoft Hyper-V</option>
@@ -450,6 +669,49 @@
               <option value="workstation">{{t "deploy.provider_workstation"}}</option>
             </select>
           </label>
+
+          <div x-data="adwConnPicker('hypervisor','connection')" x-init="cpInit()" id="conn-hypervisor" style="border:1px dashed var(--line);border-radius:8px;padding:10px 12px;">
+            <div class="flex flex-wrap items-end gap-2">
+              <label class="block" style="flex:1;min-width:220px;"><span class="ad-flabel">{{t "conn.saved"}}</span>
+                <select name="connection" x-model="cpSel" @change="cpApply()" class="ad-select mono">
+                  <option value="">{{t "conn.none"}}</option>
+                  <template x-for="c in cpItems" :key="c.name"><option :value="c.name" x-text="cpLabel(c)"></option></template>
+                </select>
+              </label>
+              <button type="button" class="ad-btn ad-btn-secondary" @click="cpOpen=!cpOpen" :aria-expanded="cpOpen">
+                <span class="mi" style="font-size:16px;">bookmark_add</span><span>{{t "conn.save_as"}}</span>
+              </button>
+            </div>
+            <span x-show="cpMsg" x-cloak x-text="cpMsg" style="font-size:12px;color:var(--vg-deep);"></span>
+            <div x-show="cpOpen" x-cloak class="space-y-2" style="margin-top:8px;">
+              <input x-model="cpName" maxlength="64" placeholder="{{t "conn.name_ph"}}" aria-label="{{t "conn.name_ph"}}" class="ad-input">
+              <label class="ad-checkrow"><input type="checkbox" x-model="cpSavePw" class="ad-check"{{if not .CanSavePasswords}} disabled{{end}}> {{t "conn.save_password"}}</label>
+              <p style="font-size:11.5px;color:var(--muted);line-height:1.5;">{{if .CanSavePasswords}}{{t "conn.save_password_hint"}}{{else}}{{t "conn.no_key"}}{{end}}</p>
+              <button type="button" class="ad-btn ad-btn-primary" :disabled="cpBusy" @click="cpSave()">{{t "conn.save"}}</button>
+            </div>
+          </div>
+
+          <!-- Hyper-V / Workstation: WinRM must be enabled on the Windows host first -->
+          <details x-show="provider==='hyperv' || provider==='workstation'" x-cloak id="prepare-host"
+                   style="border:1px solid var(--line);border-radius:8px;padding:10px 12px;background:var(--sunken);">
+            <summary style="cursor:pointer;font-weight:600;font-size:13px;color:var(--vg-deep);">{{t "host.title"}}</summary>
+            <p style="font-size:12px;color:var(--muted);margin:8px 0;line-height:1.5;">{{t "host.intro"}}</p>
+            <div>
+              <pre id="prepare-host-cmds" class="mono" style="font-size:11.5px;background:var(--ink);color:#E6E9EB;border-radius:6px;padding:10px 12px;overflow:auto;white-space:pre;">Enable-PSRemoting -Force
+winrm set winrm/config/service/auth '@{Basic="true"}'
+winrm set winrm/config/service '@{AllowUnencrypted="true"}'
+# {{t "host.public_profile"}}
+Get-NetConnectionProfile
+Set-NetConnectionProfile -InterfaceAlias "Ethernet" -NetworkCategory Private
+# {{t "host.scope"}}
+Set-NetFirewallRule -Name "WINRM-HTTP-In-TCP" -RemoteAddress &lt;docker-host-ip&gt;</pre>
+              <button type="button" class="ad-btn ad-btn-secondary" style="height:28px;font-size:12px;margin-top:6px;"
+                      x-data="{done:false}" @click="window.adwCopyText(document.getElementById('prepare-host-cmds').innerText).then(()=>{done=true; setTimeout(()=>done=false,1500)})">
+                <span class="mi" style="font-size:15px;" x-text="done ? 'check' : 'content_copy'"></span><span x-text="done ? {{tjs "host.copied"}} : {{tjs "host.copy"}}"></span>
+              </button>
+            </div>
+            <p style="font-size:11.5px;color:#8A5A00;margin-top:8px;line-height:1.5;"><span class="mi" style="font-size:14px;vertical-align:-2px;">warning</span> {{t "host.risk"}}</p>
+          </details>
 
           <!-- Proxmox -->
           <div x-show="provider==='proxmox'" x-cloak class="space-y-3">
@@ -1072,33 +1334,62 @@
         <div class="ad-card-body flex flex-col gap-[14px]">
 
           <!-- Remote kickstart unavailable on this provider (Nutanix AHV / XCP-ng) -->
-          <div x-show="roles.length && !ksCapable" x-cloak style="background:var(--sunken);border:1px solid var(--bd2);color:var(--body);font-size:12px;border-radius:8px;padding:11px 14px;">
+          <div x-show="anyLegacy && !ksCapable && !anySeed" x-cloak style="background:var(--sunken);border:1px solid var(--bd2);color:var(--body);font-size:12px;border-radius:8px;padding:11px 14px;">
             {{t "deploy.ks_unsupported_note"}}
           </div>
 
           <!-- Remote kickstart (boot the ORIGINAL ISO + inject inst.ks= via GRUB) -->
-          <template x-if="!roles.length || ksCapable">
+          <template x-if="anyLegacy && ksCapable && !anySeed">
             <label style="display:flex;align-items:flex-start;gap:10px;cursor:pointer;padding:12px 14px;border:1px solid var(--bd2);border-radius:8px;">
-              <input type="checkbox" name="remote_ks" x-model="ks" class="ad-check" style="margin-top:2px;">
+              <input type="checkbox" name="remote_ks" x-model="ks"class="ad-check" style="margin-top:2px;">
               <span>
-                <span style="font-size:13.5px;font-weight:600;color:var(--ink);">{{t "deploy.kickstart"}}</span>
+                <span style="font-size:13.5px;font-weight:600;color:var(--ink);">{{t "deploy.kickstart"}}</span>{{helpTip "help.kickstart"}}
                 <span style="display:block;font-size:11.5px;color:var(--faint);margin-top:1px;">{{t "deploy.kickstart_hint"}}</span>
               </span>
             </label>
           </template>
-          <div x-show="ks && ksCapable" x-cloak class="grid grid-cols-1 sm:grid-cols-2 gap-3" style="padding-left:6px;">
+          <p x-show="seedMixed" x-cloak style="background:#FCEEEC;border:1px solid #F3D6D1;color:#8C2A1F;font-size:12px;border-radius:8px;padding:10px 14px;">{{t "deploy.warn_seed_mixed"}}</p>
+          <p x-show="seedUnsupported" x-cloak style="background:#FCEEEC;border:1px solid #F3D6D1;color:#8C2A1F;font-size:12px;border-radius:8px;padding:10px 14px;">{{t "deploy.warn_seed_unsupported"}}</p>
+          <div x-show="showBaseISO" x-cloak class="grid grid-cols-1 sm:grid-cols-2 gap-3" style="padding-left:6px;">
             <label x-show="hasVSA" class="block"><span class="ad-flabel">{{t "deploy.base_iso_vsa"}}</span>
-              <select name="vsa_base_iso" class="ad-select mono">
+              <select name="vsa_base_iso" x-model="vsaISO" class="ad-select mono">
                 <option value="">{{t "form.select_iso"}}</option>
-                {{range .WorkspaceISOs}}<option value="{{.}}">{{.}}</option>{{end}}
+                <optgroup x-show="isoGroups(vsaISO).hv.length" label="{{t "deploy.iso_group_hv"}}">
+                  <template x-for="n in isoGroups(vsaISO).hv" :key="'h'+n"><option :value="n" :selected="n===vsaISO" x-text="n"></option></template>
+                </optgroup>
+                <optgroup x-show="isoGroups(vsaISO).loc.length" label="{{t "deploy.iso_group_local"}}">
+                  <template x-for="n in isoGroups(vsaISO).loc" :key="'l'+n"><option :value="n" :selected="n===vsaISO" x-text="n"></option></template>
+                </optgroup>
+                <optgroup x-show="isoGroups(vsaISO).other.length" label="{{t "deploy.iso_group_other"}}">
+                  <template x-for="n in isoGroups(vsaISO).other" :key="'o'+n"><option :value="n" :selected="n===vsaISO" x-text="n"></option></template>
+                </optgroup>
               </select>
             </label>
             <label x-show="hasVIA" class="block"><span class="ad-flabel">{{t "deploy.base_iso_via"}}</span>
-              <select name="via_base_iso" class="ad-select mono">
+              <select name="via_base_iso" x-model="viaISO" class="ad-select mono">
                 <option value="">{{t "form.select_iso"}}</option>
-                {{range .WorkspaceISOs}}<option value="{{.}}">{{.}}</option>{{end}}
+                <optgroup x-show="isoGroups(viaISO).hv.length" label="{{t "deploy.iso_group_hv"}}">
+                  <template x-for="n in isoGroups(viaISO).hv" :key="'h'+n"><option :value="n" :selected="n===viaISO" x-text="n"></option></template>
+                </optgroup>
+                <optgroup x-show="isoGroups(viaISO).loc.length" label="{{t "deploy.iso_group_local"}}">
+                  <template x-for="n in isoGroups(viaISO).loc" :key="'l'+n"><option :value="n" :selected="n===viaISO" x-text="n"></option></template>
+                </optgroup>
+                <optgroup x-show="isoGroups(viaISO).other.length" label="{{t "deploy.iso_group_other"}}">
+                  <template x-for="n in isoGroups(viaISO).other" :key="'o'+n"><option :value="n" :selected="n===viaISO" x-text="n"></option></template>
+                </optgroup>
               </select>
             </label>
+            <div class="sm:col-span-2" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+              <button type="button" @click="loadISOs()" :disabled="hvISOs.busy" class="ad-btn ad-btn-secondary" style="height:28px;padding:0 10px;font-size:11.5px;"><span class="mi" style="font-size:16px;">refresh</span>{{t "deploy.iso_load"}}</button>
+              <span x-show="hvISOs.busy" x-cloak style="font-size:11.5px;color:var(--muted);">…</span>
+              <span x-show="hvISOs.state==='ok'" x-cloak style="font-size:11.5px;color:var(--vg-deep);" x-text="{{tjs "deploy.iso_loaded"}}.replace('{n}', hvISOs.list.length)"></span>
+              <span x-show="hvISOs.state==='err'" x-cloak style="font-size:11.5px;color:#8C2A1F;word-break:break-all;" x-text="hvISOs.msg"></span>
+            </div>
+            <p class="sm:col-span-2" style="font-size:11px;color:var(--faint);margin:0;">{{t "deploy.iso_hint"}}</p>
+            <p x-show="anySeed" x-cloak class="sm:col-span-2" style="font-size:11px;color:var(--faint);margin:0;">{{t "deploy.seed_base_iso_hint"}}</p>
+            <p x-show="seedOldISO" x-cloak class="sm:col-span-2" style="color:#8A5A00;font-size:12px;margin:0;">{{t "deploy.warn_seed_old_iso"}}</p>
+          </div>
+          <div x-show="ks && ksCapable && !anySeed" x-cloak class="grid grid-cols-1 sm:grid-cols-2 gap-3" style="padding-left:6px;">
             <label class="block"><span class="ad-flabel">{{t "deploy.ks_base_url"}}</span>
               <input name="ks_base_url" x-model="ksbase" class="ad-input mono">
               <span style="font-size:11px;color:var(--faint);">{{t "deploy.ks_base_url_hint"}}</span>
@@ -1113,7 +1404,7 @@
           <label style="display:flex;align-items:flex-start;gap:10px;cursor:pointer;padding:12px 14px;border:1px solid var(--vg-100);background:var(--vg-50);border-radius:8px;">
             <input type="checkbox" name="wire" x-model="wire" class="ad-check" style="margin-top:2px;">
             <span>
-              <span style="font-size:13.5px;font-weight:600;color:var(--vg-deep);">{{t "deploy.wire"}}</span>
+              <span style="font-size:13.5px;font-weight:600;color:var(--vg-deep);">{{t "deploy.wire"}}</span>{{helpTip "help.wiring"}}
               <span style="display:block;font-size:11.5px;color:#3F6E1F;margin-top:1px;">{{t "deploy.wire_hint"}}</span>
             </span>
           </label>
@@ -1152,7 +1443,7 @@
               <div x-show="wireAdv" x-cloak class="flex flex-col gap-2">
 
                 <!-- node_exporter -->
-                <div style="border:1px solid var(--bd2);border-radius:8px;overflow:hidden;" :style="wireNodeExp ? 'border-color:var(--vg-100);' : ''">
+                <div :style="'border:1px solid var(--bd2);border-radius:8px;overflow:hidden;' + (wireNodeExp ? 'border-color:var(--vg-100);' : '')">
                   <label style="display:flex;align-items:center;gap:9px;cursor:pointer;padding:10px 12px;">
                     <input type="checkbox" name="wire_node_exporter" x-model="wireNodeExp" class="ad-check" style="flex-shrink:0;">
                     <span style="font-size:12.5px;font-weight:600;color:var(--ink);flex:1;">{{t "deploy.wire_node_exporter"}}</span>
@@ -1179,23 +1470,31 @@
                   </div>
                 </div>
 
-                <!-- syslog -->
-                <div style="border:1px solid var(--bd2);border-radius:8px;padding:12px;" class="grid grid-cols-1 sm:grid-cols-4 gap-2">
-                  <label class="sm:col-span-2 block"><span class="ad-flabel">{{t "deploy.wire_syslog"}}</span>
-                    <input name="wire_syslog_server" placeholder="syslog.lab.local" class="ad-input mono">
+                <!-- syslog. Unticked, its inputs are disabled so the browser does not
+                     submit them (x-show only hides them). -->
+                <div :style="'border:1px solid var(--bd2);border-radius:8px;overflow:hidden;' + (wireSyslog ? 'border-color:var(--vg-100);' : '')">
+                  <label style="display:flex;align-items:center;gap:9px;cursor:pointer;padding:10px 12px;">
+                    <input type="checkbox" x-model="wireSyslog" class="ad-check" style="flex-shrink:0;">
+                    <span style="font-size:12.5px;font-weight:600;color:var(--ink);flex:1;">{{t "deploy.wire_syslog_enable"}}</span>
+                    <span class="mi" style="font-size:18px;color:var(--faint);" x-text="wireSyslog ? 'expand_less' : 'expand_more'"></span>
                   </label>
-                  <label class="block"><span class="ad-flabel">{{t "deploy.wire_syslog_port"}}</span>
-                    <input name="wire_syslog_port" type="number" value="514" class="ad-input">
-                  </label>
-                  <label class="block"><span class="ad-flabel">{{t "deploy.wire_syslog_proto"}}</span>
-                    <select name="wire_syslog_protocol" class="ad-select">
-                      <option>Udp</option><option>Tcp</option><option>Tls</option>
-                    </select>
-                  </label>
+                  <div x-show="wireSyslog" x-cloak style="padding:12px;border-top:1px solid var(--vg-100);background:var(--vg-tint);" class="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                    <label class="sm:col-span-2 block"><span class="ad-flabel">{{t "deploy.wire_syslog"}}</span>
+                      <input name="wire_syslog_server" placeholder="syslog.lab.local" class="ad-input mono" :disabled="!wireSyslog">
+                    </label>
+                    <label class="block"><span class="ad-flabel">{{t "deploy.wire_syslog_port"}}</span>
+                      <input name="wire_syslog_port" type="number" value="514" class="ad-input" :disabled="!wireSyslog">
+                    </label>
+                    <label class="block"><span class="ad-flabel">{{t "deploy.wire_syslog_proto"}}</span>
+                      <select name="wire_syslog_protocol" class="ad-select" :disabled="!wireSyslog">
+                        <option>Udp</option><option>Tcp</option><option>Tls</option>
+                      </select>
+                    </label>
+                  </div>
                 </div>
 
                 <!-- S3 / object-storage repository -->
-                <div style="border:1px solid var(--bd2);border-radius:8px;overflow:hidden;" :style="wireS3 ? 'border-color:var(--vg-100);' : ''">
+                <div :style="'border:1px solid var(--bd2);border-radius:8px;overflow:hidden;' + (wireS3 ? 'border-color:var(--vg-100);' : '')">
                   <label style="display:flex;align-items:center;gap:9px;cursor:pointer;padding:10px 12px;">
                     <input type="checkbox" name="wire_s3" x-model="wireS3" class="ad-check" style="flex-shrink:0;">
                     <span style="font-size:12.5px;font-weight:600;color:var(--ink);flex:1;">{{t "deploy.wire_s3"}}</span>
@@ -1253,11 +1552,11 @@
                   </div>
                 </div>
 
-                <div style="margin-top:4px;">
+                <div style="margin-top:4px;" id="rest-preview">
                   <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap;">
                     <div style="display:flex;gap:2px;">
-                      <button type="button" @click="restTab='ps'" :style="restTab==='ps'?'font-weight:700;':'opacity:.6;'" class="ad-btn ad-btn-secondary" style="height:28px;padding:0 10px;font-size:11.5px;">{{t "craft.tab_ps"}}</button>
-                      <button type="button" @click="restTab='curl'" :style="restTab==='curl'?'font-weight:700;':'opacity:.6;'" class="ad-btn ad-btn-secondary" style="height:28px;padding:0 10px;font-size:11.5px;">{{t "craft.tab_curl"}}</button>
+                      <button type="button" @click="restTab='ps'" :style="'height:28px;padding:0 10px;font-size:11.5px;' + (restTab==='ps'?'font-weight:700;':'opacity:.6;')" class="ad-btn ad-btn-secondary">{{t "craft.tab_ps"}}</button>
+                      <button type="button" @click="restTab='curl'" :style="'height:28px;padding:0 10px;font-size:11.5px;' + (restTab==='curl'?'font-weight:700;':'opacity:.6;')" class="ad-btn ad-btn-secondary">{{t "craft.tab_curl"}}</button>
                     </div>
                     <button type="button" @click="refreshPreview()" :disabled="restBusy" class="ad-btn ad-btn-secondary" style="height:28px;padding:0 10px;font-size:11.5px;">
                       <span class="mi" style="font-size:14px;" x-text="restBusy?'hourglass_empty':'sync'"></span>{{t "deploy.rest_preview_refresh"}}</button>
@@ -1276,16 +1575,24 @@
           <label class="ad-checkrow" style="padding-top:4px;">
             <input type="checkbox" name="power_on"
                    :checked="effectivePowerOn"
-                   :disabled="wire || ks"
+                   :disabled="wire || ks || anySeed"
                    @change="powerOn = $event.target.checked"
                    class="ad-check">
             {{t "deploy.power_on"}}
           </label>
           <!-- Hidden input ensures power_on is submitted when the visible checkbox is disabled (wire/ks) -->
-          <template x-if="wire || ks">
+          <template x-if="wire || ks || anySeed">
             <input type="hidden" name="power_on" value="on">
           </template>
-          <p x-show="wire || ks" x-cloak style="font-size:11.5px;color:var(--vg-deep);">{{t "deploy.power_on_required"}}</p>
+          <p x-show="(wire || ks) && !anySeed" x-cloak style="font-size:11.5px;color:var(--vg-deep);">{{t "deploy.power_on_required"}}</p>
+          <p x-show="anySeed" x-cloak style="font-size:11.5px;color:var(--vg-deep);">{{t "deploy.power_on_seed"}}</p>
+          <!-- Off by default: a new deploy refuses static IPs that already answer. -->
+          <label class="ad-checkrow">
+            <input type="checkbox" name="skip_ip_check" class="ad-check"
+                   x-init="$el.checked = !!(DEPLOY_PREFILL && DEPLOY_PREFILL.checks && DEPLOY_PREFILL.checks.skip_ip_check)">
+            {{t "deploy.skip_ip_check"}} {{helpTip "deploy.skip_ip_check_help"}}
+          </label>
+          <p style="font-size:11.5px;color:var(--faint);margin:-4px 0 0 0;">{{t "deploy.skip_ip_check_hint"}}</p>
         </div>
       </div>
 
@@ -1334,33 +1641,60 @@
           <template x-if="!roles.length">
             <div style="font-size:12px;color:var(--faint);padding:4px 0 8px;">{{t "deploy.select_topology"}}</div>
           </template>
-          <template x-for="idx in displayOrder" :key="idx">
-            <div style="display:flex;align-items:center;gap:8px;padding:6px 0;font-size:12.5px;border-bottom:1px solid var(--line);">
-              <span style="width:7px;height:7px;border-radius:999px;flex-shrink:0;" :style="'background:'+roleDot(roles[idx])"></span>
-              <span style="font-family:var(--font-mono);color:var(--ink);" x-text="(summ(idx)?.hostname) || roles[idx]"></span>
-              <span style="margin-left:auto;font-family:var(--font-mono);color:var(--muted);" x-text="(summ(idx)?.network) || '—'"></span>
+          <template x-for="r in reviewRows" :key="r.idx">
+            <div style="padding:6px 0;font-size:12px;border-bottom:1px solid var(--line);">
+              <div style="display:flex;align-items:center;gap:8px;">
+                <span :style="'width:7px;height:7px;border-radius:999px;flex-shrink:0;' + ('background:'+roleDot(r.role))"></span>
+                <span style="font-family:var(--font-mono);color:var(--ink);" x-text="r.host || r.role"></span>
+                <span style="margin-left:auto;font-family:var(--font-mono);color:var(--muted);" x-text="r.ip || '—'"></span>
+              </div>
+              <div style="color:var(--faint);font-size:11px;margin:2px 0 0 15px;font-family:var(--font-mono);"
+                   x-text="r.role+' · '+r.cpu+' vCPU · '+Math.round(r.mem/1024)+' GiB · '+r.disk+' GiB'+(r.media?' · '+r.media:'')"></div>
             </div>
           </template>
-          <div style="display:flex;justify-content:space-between;padding:9px 0 3px;font-size:12.5px;"><span style="color:var(--muted);">{{t "deploy.plan_provider"}}</span><span style="font-weight:600;" x-text="document.querySelector('[name=provider] option:checked')?.textContent || provider"></span></div>
-          <div style="display:flex;justify-content:space-between;padding:5px 0;font-size:12.5px;"><span style="color:var(--muted);">{{t "deploy.plan_boot_mode"}}</span><span style="font-weight:600;" x-text="ks ? {{tjs "deploy.boot_mode_ks"}} : {{tjs "deploy.boot_mode_iso"}}"></span></div>
-          <div style="display:flex;justify-content:space-between;padding:5px 0;font-size:12.5px;"><span style="color:var(--muted);">{{t "deploy.plan_rest_wiring"}}</span><span style="font-weight:600;" :style="wire ? 'color:var(--vg-deep);' : 'color:var(--muted);'" x-text="wire ? {{tjs "deploy.on"}} : {{tjs "deploy.off"}}"></span></div>
+          <div x-show="reviewRows.length" x-cloak style="display:flex;justify-content:space-between;padding:7px 0 3px;font-size:12px;">
+            <span style="color:var(--muted);">{{t "review.totals"}}</span>
+            <span style="font-weight:600;font-family:var(--font-mono);" x-text="reviewTotals.cpu+' vCPU · '+Math.round(reviewTotals.mem/1024)+' GiB · '+reviewTotals.disk+' GiB'"></span>
+          </div>
+          <div style="display:flex;justify-content:space-between;padding:9px 0 3px;font-size:12.5px;"><span style="color:var(--muted);">{{t "deploy.plan_provider"}}</span><span style="font-weight:600;" x-text="providerLabel"></span></div>
+          <div style="display:flex;justify-content:space-between;padding:5px 0;font-size:12.5px;"><span style="color:var(--muted);">{{t "deploy.plan_boot_mode"}}</span><span style="font-weight:600;" x-text="anySeed ? {{tjs "deploy.boot_mode_seed"}} : (ks ? {{tjs "deploy.boot_mode_ks"}} : {{tjs "deploy.boot_mode_iso"}})"></span></div>
+          <div style="display:flex;justify-content:space-between;padding:5px 0;font-size:12.5px;"><span style="color:var(--muted);">{{t "deploy.plan_rest_wiring"}}</span><span :style="'font-weight:600;' + (wire ? 'color:var(--vg-deep);' : 'color:var(--muted);')" x-text="wire ? {{tjs "deploy.on"}} : {{tjs "deploy.off"}}"></span></div>
+          <div x-show="wire" x-cloak style="font-size:11.5px;padding:0 0 4px;"><a href="#rest-preview" @click.prevent="jump('rest-preview')" class="ad-btn-link" style="font-size:11.5px;">{{t "review.rest_steps"}}</a></div>
+          <div style="display:flex;justify-content:space-between;align-items:center;padding:5px 0;font-size:12.5px;">
+            <span style="color:var(--muted);">{{t "review.connection"}}</span>
+            <span style="display:flex;align-items:center;gap:6px;">
+              <span :style="'font-weight:600;' + (disco.state==='ok' ? 'color:var(--vg-deep);' : (disco.state==='err' ? 'color:#8C2A1F;' : 'color:var(--muted);'))"
+                    x-text="!testable ? {{tjs "review.test_na"}} : (disco.busy ? '…' : (disco.state==='ok' ? {{tjs "review.test_ok"}} : (disco.state==='err' ? {{tjs "review.test_err"}} : {{tjs "review.test_none"}})))"></span>
+              <button type="button" x-show="testable" x-cloak @click="connectLoad(provider)" :disabled="disco.busy" class="ad-btn ad-btn-secondary" style="height:26px;padding:0 8px;font-size:11px;">{{t "review.test"}}</button>
+            </span>
+          </div>
         </div>
-        <!-- Pre-flight footer: green when OK, amber when duplicate IPs detected -->
-        <div x-show="!ipConflict.length && !wiringNeedsLicense" x-cloak style="padding:10px 16px;background:var(--vg-tint);border-top:1px solid var(--vg-100);display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--vg-deep);">
+        <!-- Warnings: blocking ones disable Launch (the server refuses them too) -->
+        <div x-show="!warnings.length" x-cloak style="padding:10px 16px;background:var(--vg-tint);border-top:1px solid var(--vg-100);display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--vg-deep);">
           <span class="mi" style="font-size:15px;">verified</span>{{t "deploy.preflight_ok"}}
         </div>
-        <div x-show="!ipConflict.length && wiringNeedsLicense" x-cloak style="padding:10px 16px;background:#FDF4E3;border-top:1px solid #EFDCB4;display:flex;align-items:flex-start;gap:8px;font-size:11.5px;color:#8A5A00;">
-          <span class="mi" style="font-size:15px;">warning</span><span>{{t "deploy.wiring_needs_license"}}</span>
-        </div>
-        <div x-show="ipConflict.length" x-cloak style="padding:10px 16px;background:#FCEEEC;border-top:1px solid #F3D6D1;display:flex;align-items:flex-start;gap:8px;font-size:11.5px;color:#8C2A1F;">
-          <span class="mi" style="font-size:15px;">error</span><span x-text="'{{t "deploy.ip_conflict"}} ' + ipConflict.join(', ')"></span>
+        <div x-show="warnings.length" x-cloak id="review-warnings" style="border-top:1px solid var(--line);">
+          <template x-for="(w, i) in warnings" :key="i">
+            <a href="#" @click.prevent="jump(w.anchor)"
+               :style="'display:flex;align-items:flex-start;gap:8px;padding:8px 16px;font-size:11.5px;text-decoration:none;border-bottom:1px solid var(--line);' + (w.level==='blocking' ? 'background:#FCEEEC;color:#8C2A1F;' : 'background:#FDF4E3;color:#8A5A00;')">
+              <span class="mi" style="font-size:15px;" x-text="w.level==='blocking' ? 'error' : 'warning'"></span><span x-text="w.text"></span>
+            </a>
+          </template>
         </div>
       </div>
 
-      <button type="submit" :disabled="ipConflict.length > 0"
+      <div x-show="submitErr" x-cloak role="alert" class="ad-warn" style="background:#FCEEEC;color:#8C2A1F;border-color:#F3C9C2;">
+        <span class="mi">error</span>
+        <span><span x-text="submitErr"></span>
+          <template x-if="conflictID"><a :href="'/deploy/'+conflictID" style="margin-left:6px;font-weight:600;">{{t "deploy.open_conflict"}}</a></template>
+        </span>
+      </div>
+      <button type="submit" :disabled="blocking || submitting"
               class="ad-btn ad-btn-primary ad-btn-lg ad-btn-hero ad-btn-block">
         <span class="mi" style="font-size:21px;">rocket_launch</span>{{t "deploy.launch"}}
       </button>
+      <div x-show="roles.length" x-cloak style="font-size:12px;color:var(--body);text-align:center;font-weight:600;"
+           x-text="{{tjs "review.creates"}}.replace('{n}', roles.length).replace('{target}', providerLabel)"></div>
       <div style="font-size:11.5px;color:var(--faint);text-align:center;line-height:1.5;">{{t "deploy.plan_footnote"}}</div>
     </div>
   </div>

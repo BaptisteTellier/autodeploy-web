@@ -24,12 +24,11 @@ type Deps struct {
 	DeployManager *deploy.Manager
 	DeployPresets *deploy.PresetStore
 	CraftPresets  *craftapi.PresetStore
+	Connections   *deploy.ConnectionStore // saved hypervisor and Veeam connections (may be nil)
 
-	// Auth (single-admin session auth). AuthDisabled turns it off entirely
-	// (e.g. bound to localhost or behind an authenticating proxy). The password
-	// may be pre-provisioned headlessly via AdminPasswordHash (bcrypt) or, less
+	// Auth (single-admin session auth, always on). The password may be
+	// pre-provisioned headlessly via AdminPasswordHash (bcrypt) or, less
 	// securely, AdminPassword (plaintext, hashed at startup).
-	AuthDisabled      bool
 	AdminPasswordHash string
 	AdminPassword     string
 }
@@ -39,23 +38,33 @@ type Server struct {
 	templates map[string]map[string]*template.Template // lang → page-name → template
 	static    fs.FS
 	console   *consoleManager // in-memory VSA REST console sessions
-	auth      *authManager    // single-admin session auth (nil-safe when disabled)
+	auth      *authManager    // single-admin session auth
+	ksManual  *ksManual       // manually opened kickstart windows (lazily created)
+	seedCache seedGateCache   // start-up and key-list check of the script in use (D14)
 }
 
-func New(d Deps) *Server {
+// New builds the server. It fails when auth.json exists but cannot be parsed,
+// or when ADMIN_PASSWORD cannot be hashed, rather than leaving /setup open.
+func New(d Deps) (*Server, error) {
 	staticSub, err := fs.Sub(staticFS, "static")
 	if err != nil {
 		panic(err)
 	}
+	am, err := newAuthManager(d.DataDir, d.AdminPasswordHash, d.AdminPassword)
+	if err != nil {
+		return nil, err
+	}
 	s := &Server{
 		deps:      d,
 		templates: parseTemplates(),
-		static:    staticSub,
+		static:    noMarkdownNoDirFS{fsys: staticSub},
 		console:   newConsoleManager(),
-		auth:      newAuthManager(d.DataDir, d.AuthDisabled, d.AdminPasswordHash, d.AdminPassword),
+		auth:      am,
+		ksManual:  &ksManual{},
 	}
 	s.console.startSweeper() // expire idle VSA console sessions
-	return s
+	s.logSeedGate()
+	return s, nil
 }
 
 func (s *Server) Routes() http.Handler {
@@ -89,7 +98,9 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /deploy/{id}/stop", s.handleDeployStop)
 	mux.HandleFunc("POST /deploy/{id}/remove", s.handleDeployRemove)
 	mux.HandleFunc("POST /deploy/{id}/retry", s.handleDeployRetry)
+	mux.HandleFunc("POST /deploy/{id}/seed-cleared", s.handleDeploySeedCleared)
 	mux.HandleFunc("POST /deploy/{id}/rewire", s.handleDeployRewire)
+	mux.HandleFunc("POST /deploy/{id}/reveal", s.handleDeployReveal)
 	mux.HandleFunc("DELETE /deploy/{id}", s.handleDeployDelete)
 
 	// VSA REST API console (sessions in-memory; proxied through this server).
@@ -100,6 +111,7 @@ func (s *Server) Routes() http.Handler {
 
 	mux.HandleFunc("POST /deploy/test-connection", s.handleTestConnection)
 	mux.HandleFunc("POST /deploy/hypervisor/discover", s.handleHypervisorDiscover)
+	mux.HandleFunc("POST /deploy/hypervisor/isos", s.handleHypervisorISOs)
 
 	// Deploy templates (named FormSnapshot presets). The literal "presets"
 	// segment is matched ahead of the {id} wildcard by net/http's ServeMux.
@@ -112,16 +124,30 @@ func (s *Server) Routes() http.Handler {
 	// Unauthenticated kickstart capability URL — a netbooting appliance can't
 	// carry a session cookie (see handleKickstart + authPublic).
 	mux.HandleFunc("GET /ks/{jobid}/{name}", s.handleKickstart)
+	// Authenticated: opens a 15-minute window for manual GRUB entry.
+	mux.HandleFunc("POST /ks/{jobid}/open", s.handleKickstartOpen)
 
-	mux.HandleFunc("GET /", s.handleIndex)
+	// GET /{$} matches "/" only: unknown paths get 404, never the dashboard.
+	mux.HandleFunc("GET /{$}", s.handleIndex)
 	mux.HandleFunc("GET /new", s.handleNewJob)
 
 	mux.HandleFunc("POST /jobs", s.handleCreateJob)
 	mux.HandleFunc("GET /jobs", s.handleListJobs)
+	mux.HandleFunc("GET /builds", s.handleListBuilds)
+	mux.HandleFunc("GET /deployments", s.handleListDeployments)
+	mux.HandleFunc("GET /media", s.handleMedia)
+	mux.HandleFunc("GET /library/templates", s.handleTemplatesPage)
+	mux.HandleFunc("GET /library/connections", s.handleConnectionsPage)
+	mux.HandleFunc("GET /connections", s.handleListConnections)
+	mux.HandleFunc("POST /connections", s.handleSaveConnection)
+	mux.HandleFunc("POST /connections/{name}/forget", s.handleForgetConnectionSecrets)
+	mux.HandleFunc("POST /connections/{name}/test", s.handleTestSavedConnection)
+	mux.HandleFunc("DELETE /connections/{name}", s.handleDeleteConnection)
 	mux.HandleFunc("GET /jobs/{id}", s.handleJobDetail)
 	mux.HandleFunc("GET /jobs/{id}/stream", s.handleJobStream)
 	mux.HandleFunc("GET /jobs/{id}/download", s.handleJobDownload)
 	mux.HandleFunc("DELETE /jobs/{id}", s.handleDeleteJob)
+	mux.HandleFunc("POST /jobs/{id}/cancel", s.handleJobCancel)
 
 	mux.HandleFunc("GET /configs", s.handleListConfigs)
 	mux.HandleFunc("POST /configs", s.handleSaveConfig)
@@ -165,8 +191,13 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /login", s.handleLogin)
 	mux.HandleFunc("GET /setup", s.handleSetup)
 	mux.HandleFunc("POST /setup", s.handleSetup)
-	mux.HandleFunc("GET /logout", s.handleLogout)
 	mux.HandleFunc("POST /logout", s.handleLogout)
+	// Change the admin password (session required).
+	mux.HandleFunc("GET /account/password", s.handleAccountPassword)
+	mux.HandleFunc("POST /account/password", s.handleAccountPassword)
 
-	return logging(recover_(s.requireAuth(mux)))
+	// Order: log → recover → reject ambiguous encodings → security headers →
+	// cross-origin (CSRF) protection → session check → router.
+	return logging(recover_(pathGuard(securityHeaders(
+		http.NewCrossOriginProtection().Handler(s.requireAuth(mux, mux))))))
 }

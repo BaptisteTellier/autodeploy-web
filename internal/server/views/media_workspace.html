@@ -1,6 +1,7 @@
 {{define "views/media_workspace.html"}}{{template "layout.html" .}}{{end}}
 
 {{define "content"}}
+{{template "media_tabs" "source"}}
 <style>[x-cloak]{display:none}</style>
 <div x-data="{
        viewer:{open:false,title:'',text:'',loading:false},
@@ -23,13 +24,13 @@
        toggleAll() { this.sel = this.allChecked ? {} : Object.fromEntries(this.allNames.map(n=>[n,true])); },
        async deleteSel() {
          if(!this.count) return;
-         if(!confirm({{tjs "ws.confirm_delete_n"}}.replace('{n}', this.count))) return;
+         if (!(await adwConfirm({{tjs "ws.confirm_delete_n"}}.replace('{n}', this.count), { danger: true }))) return;
          let failures=0;
          for(const n of Object.keys(this.sel)){
            const r=await fetch('/media/workspace/'+encodeURIComponent(n), {method:'DELETE'});
            if(!r.ok) failures++;
          }
-         if(failures) alert({{tjs "js.deletions_failed"}}.replace('{n}', failures));
+         if(failures) adwAlert({{tjs "js.deletions_failed"}}.replace('{n}', failures));
          location.reload();
        }
      }">
@@ -51,11 +52,13 @@
         <label class="ad-btn ad-btn-primary" style="cursor:pointer;">
           <span class="mi">upload</span>{{t "ws.upload_label"}}
           <input type="file" name="file" accept=".iso" style="display:none;"
-                 onchange="document.getElementById('ws-status').textContent={{tjs "ws.uploading"}}; this.form.submit();">
+                 onchange="adwUpload(this, 'ws-status')">
         </label>
       </form>
     </div>
   </div>
+
+  <p style="font-size:12px;color:var(--muted);margin:-6px 0 0;"><span class="mi" style="font-size:14px;vertical-align:-2px;">info</span> {{t "media.large_file_hint"}}</p>
 
   <!-- File list -->
   <div class="ad-card">
@@ -63,7 +66,7 @@
       <span class="ad-card-ico"><span class="mi">folder_open</span></span>
       <span class="ad-card-title">{{t "ws.card_title"}}</span>
       <span style="font-size:12px;color:var(--muted);background:var(--sunken);padding:2px 9px;border-radius:999px;">{{len .Files}}</span>
-      <span id="ws-status" style="margin-left:auto;font-size:12px;color:var(--muted);"></span>
+      <span id="ws-status" data-uploading="{{t "ws.uploading"}}" style="margin-left:auto;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;"></span>
     </div>
     {{if not .Files}}
     <div style="padding:34px 18px;text-align:center;font-size:13px;color:var(--faint);">
@@ -84,7 +87,7 @@
       <tbody>
       {{range .Files}}
       <tr :class="sel[{{jsonStr .Name}}] ? 'on' : ''"
-          :style="sel[{{jsonStr .Name}}] ? 'background:var(--vg-tint)' : ''"
+          data-n="{{.Name}}" :style="sel[$el.dataset.n] ? 'background:var(--vg-tint)' : ''"
           x-data='{"editing":false,"newName":{{jsonStr .Name}}}'>
         <td>
           <input type="checkbox" class="ad-check"
@@ -137,7 +140,7 @@
 
   <!-- Viewer modal -->
   <div x-show="viewer.open" x-cloak
-       style="position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.6);"
+       class="adw-overlay" style="position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.6);"
        @click="viewer.open=false"
        @keydown.escape.window="viewer.open=false">
     <div class="ad-card" style="width:92%;max-width:1024px;height:84vh;display:flex;flex-direction:column;box-shadow:0 24px 60px rgba(0,0,0,.4);margin:auto;"
@@ -162,7 +165,7 @@ async function submitRename(kind, oldName, newName) {
   const fd = new FormData();
   fd.set('new_name', newName);
   const res = await fetch(`/media/${kind}/${encodeURIComponent(oldName)}/rename`, { method: 'POST', body: fd });
-  if (res.ok) { location.reload(); } else { alert({{tjs "js.error_prefix"}} + await res.text()); }
+  if (res.ok) { location.reload(); } else { adwAlert({{tjs "js.error_prefix"}} + await res.text()); }
 }
 </script>
 {{end}}

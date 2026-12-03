@@ -1,0 +1,28 @@
+{
+  "_example": {
+    "script_version": "2.10",
+    "required_fields": [
+      "Hostname",
+      "VeeamAdminPassword",
+      "VeeamAdminMfaSecretKey",
+      "VeeamSoPassword",
+      "VeeamSoMfaSecretKey",
+      "VeeamSoRecoveryToken"
+    ]
+  },
+  "LegacyISOPatch": false,
+  "ApplianceType": "VIA",
+  "Hostname": "via01",
+  "InstallMode": "install",
+  "VIASingleDisk": false,
+  "UseDHCP": true,
+  "VeeamAdminPassword": "",
+  "VeeamAdminMfaSecretKey": "",
+  "VeeamSoPassword": "",
+  "VeeamSoMfaSecretKey": "",
+  "VeeamSoRecoveryToken": "",
+  "NtpServer": [
+    "time.nist.gov"
+  ],
+  "NtpRunSync": true
+}

@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,6 +18,7 @@ import (
 
 	"github.com/BaptisteTellier/autodeploy-web/internal/config"
 	"github.com/BaptisteTellier/autodeploy-web/internal/deploy"
+	"github.com/BaptisteTellier/autodeploy-web/internal/job"
 )
 
 // --- Index --------------------------------------------------------------
@@ -27,10 +30,23 @@ func (s *Server) handleNewJob(w http.ResponseWriter, r *http.Request) {
 	// Preload form with defaults; the user can switch presets via the
 	// dropdown without a full reload (HTMX swap).
 	presetName := r.URL.Query().Get("preset")
-	cfg := config.Defaults()
+	// Method precedence: the loaded preset or import, then ?method=seed|legacy,
+	// then config.DefaultMethod.
+	method := config.DefaultMethod
+	switch r.URL.Query().Get("method") {
+	case "seed":
+		method = config.MethodSeed
+	case "legacy":
+		method = config.MethodLegacy
+	}
+	cfg := config.BaseFor(method)
+	loaded := false
+	var exampleReq []string
 	if presetName != "" {
-		if loaded, err := s.deps.Store.Load(presetName); err == nil {
-			cfg = loaded
+		if e, ok := exampleForForm(presetName); ok {
+			cfg, loaded, exampleReq = e.Config, true, e.RequiredFields
+		} else if c, err := s.deps.Store.Load(presetName); err == nil {
+			cfg, loaded = c, true
 		}
 	}
 
@@ -42,7 +58,16 @@ func (s *Server) handleNewJob(w http.ResponseWriter, r *http.Request) {
 	if importID := r.URL.Query().Get("import"); importID != "" {
 		importID = filepath.Base(importID) // prevent path traversal via the query param
 		if imported, ok := s.importJobConfig(importID); ok {
-			cfg = imported
+			cfg, loaded = imported, true
+		}
+	}
+	// A new form never shows the public example secrets of Defaults(): it gets
+	// fresh random values instead (NV-11).
+	if !loaded {
+		if cfg.Method() == config.MethodSeed {
+			config.FreshSeedSecrets().Apply(&cfg)
+		} else {
+			config.FreshSecrets().Apply(&cfg)
 		}
 	}
 
@@ -50,8 +75,13 @@ func (s *Server) handleNewJob(w http.ResponseWriter, r *http.Request) {
 
 	data := map[string]any{
 		"Config":          cfg,
+		"Seed":            cfg.Method() == config.MethodSeed,
+		"StaticAdapter":   "",
+		"InterfaceHelp":   config.InterfaceNameHelp,
 		"Presets":         presets,
 		"PresetName":      presetName,
+		"Examples":        examples,
+		"ExampleRequired": exampleReq,
 		"ApplianceTypes":  config.ApplianceTypes,
 		"KeyboardLayouts": config.KeyboardLayouts,
 		"Timezones":       config.Timezones,
@@ -59,29 +89,24 @@ func (s *Server) handleNewJob(w http.ResponseWriter, r *http.Request) {
 		"LicenseFiles":    listDir(filepath.Join(s.deps.DataDir, "license"), []string{".lic"}),
 		"Jobs":            s.deps.JobManager.List(),
 	}
+	addSeedEditorData(data, cfg)
 	s.render(w, r, "views/form.html", data)
 }
 
-// importJobConfig loads a job's config for the "Import into new job" feature.
-// It prefers the output snapshot (output/<id>/job-config.json) and falls back
-// to the in-memory job's persisted config file, so import keeps working even
-// when the output folder was deleted.
+// importJobConfig loads a job's config for the "Import into new job" feature
+// from its output snapshot (output/<id>/job-config.json). The per-job pwsh
+// input under configs/.jobs is deleted once the build finishes, so it is no
+// longer a fallback.
 func (s *Server) importJobConfig(id string) (config.Config, bool) {
-	paths := []string{filepath.Join(s.deps.DataDir, "output", id, jobConfigName)}
-	if j, ok := s.deps.JobManager.Get(id); ok && j.ConfigPath != "" {
-		paths = append(paths, j.ConfigPath)
+	raw, err := os.ReadFile(filepath.Join(s.deps.DataDir, "output", id, jobConfigName))
+	if err != nil {
+		return config.Config{}, false
 	}
-	for _, p := range paths {
-		raw, err := os.ReadFile(p)
-		if err != nil {
-			continue
-		}
-		var c config.Config
-		if json.Unmarshal(raw, &c) == nil {
-			return c, true
-		}
+	c, err := config.DecodeDetected(raw)
+	if err != nil {
+		return config.Config{}, false
 	}
-	return config.Config{}, false
+	return c, true
 }
 
 // --- Jobs ---------------------------------------------------------------
@@ -91,15 +116,37 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad form: "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	cfg, err := configFromForm(r)
+	// The wizard posts the same JSON it saves as a template (config_json), so a
+	// wizard build equals "save template, then build it". It reads errors as JSON.
+	fromWizard := r.FormValue("from") == "wizard"
+	var cfg config.Config
+	var err error
+	if raw := r.FormValue("config_json"); fromWizard && raw != "" {
+		cfg, err = config.DecodeDetected([]byte(raw))
+	} else {
+		cfg, err = configFromForm(r)
+	}
 	if err != nil {
 		http.Error(w, "form parsing: "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	if errs := config.Validate(cfg); len(errs) > 0 {
-		// Re-render the form with errors.
+	rerender := func(extra map[string]any) {
+		if fromWizard {
+			out := map[string]any{}
+			if e, ok := extra["Errors"]; ok {
+				out["errors"] = e
+			}
+			if p, ok := extra["PublicFields"]; ok {
+				out["public_values"] = p
+			}
+			writeJSONStatus(w, http.StatusUnprocessableEntity, out)
+			return
+		}
 		data := map[string]any{
 			"Config":          cfg,
+			"Seed":            cfg.Method() == config.MethodSeed,
+			"StaticAdapter":   r.FormValue("static_adapter"),
+			"InterfaceHelp":   config.InterfaceNameHelp,
 			"Presets":         presetListOrEmpty(s.deps.Store),
 			"ApplianceTypes":  config.ApplianceTypes,
 			"KeyboardLayouts": config.KeyboardLayouts,
@@ -107,10 +154,36 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 			"SourceISOs":      listDir(filepath.Join(s.deps.DataDir, "iso"), []string{".iso"}),
 			"LicenseFiles":    listDir(filepath.Join(s.deps.DataDir, "license"), []string{".lic"}),
 			"Jobs":            s.deps.JobManager.List(),
-			"Errors":          errs,
+		}
+		addSeedEditorData(data, cfg)
+		for k, v := range extra {
+			data[k] = v
 		}
 		w.WriteHeader(http.StatusUnprocessableEntity)
 		s.render(w, r, "views/form.html", data)
+	}
+	// A seed build needs a script that has the seed method and the key lists this
+	// app was built for (D14). Legacy builds are never refused.
+	if cfg.Method() == config.MethodSeed {
+		if g := s.seedGate(); g.Refused() {
+			http.Error(w, g.Message(langFromRequest(r)), http.StatusConflict)
+			return
+		}
+	}
+	// "Generated MAC": a static-IP seed build with an empty MacAddress gets one
+	// here, before validation, so the re-rendered form shows it and a typed MAC
+	// is kept. With static_adapter=name nothing is generated: ValidateSeed then
+	// rejects a missing InterfaceName.
+	if cfg.Method() == config.MethodSeed && !cfg.UseDHCP && cfg.MacAddress == "" && r.FormValue("static_adapter") != "name" {
+		cfg.MacAddress = config.GenerateMAC()
+	}
+	if errs := config.Validate(cfg); len(errs) > 0 {
+		rerender(map[string]any{"Errors": errs})
+		return
+	}
+	// Publicly known example secrets need an explicit confirmation (NV-11).
+	if pub := config.PublicValues(cfg); len(pub) > 0 && r.FormValue("confirm_public") != "1" {
+		rerender(map[string]any{"PublicFields": pub})
 		return
 	}
 
@@ -127,13 +200,83 @@ func (s *Server) handleListJobs(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, s.deps.JobManager.List())
 		return
 	}
+	// The combined history page was split into /builds and /deployments.
+	http.Redirect(w, r, "/deployments", http.StatusFound)
+}
+
+// handleListBuilds renders the build history (one row per ISO or
+// configuration-disk build).
+func (s *Server) handleListBuilds(w http.ResponseWriter, r *http.Request) {
+	s.render(w, r, "views/builds.html", map[string]any{
+		"Jobs": s.deps.JobManager.List(),
+	})
+}
+
+// handleListDeployments renders the deployment history.
+func (s *Server) handleListDeployments(w http.ResponseWriter, r *http.Request) {
 	var deployments []deploy.View
 	if s.deps.DeployManager != nil {
 		deployments = s.deps.DeployManager.List()
 	}
-	s.render(w, r, "views/jobs.html", map[string]any{
-		"Jobs":        s.deps.JobManager.List(),
+	s.render(w, r, "views/deployments.html", map[string]any{
 		"Deployments": deployments,
+	})
+}
+
+// handleMedia keeps one entry point for both media tabs: ?tab=built opens
+// the built media list, anything else the source ISOs.
+func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("tab") == "built" {
+		http.Redirect(w, r, "/media/output", http.StatusFound)
+		return
+	}
+	http.Redirect(w, r, "/media/workspace", http.StatusFound)
+}
+
+// templateRow is one saved setup on the Templates page.
+type templateRow struct {
+	Kind      string // "build", "deploy" or "wiring"
+	Name      string
+	UpdatedAt time.Time
+	OpenURL   string
+	DeleteURL string
+	Example   bool // shipped example: read-only
+}
+
+// handleTemplatesPage lists every saved template of the three stores (build
+// configs, deploy presets, wiring-script presets) on one page.
+func (s *Server) handleTemplatesPage(w http.ResponseWriter, r *http.Request) {
+	var rows []templateRow
+	if s.deps.Store != nil {
+		if items, err := s.deps.Store.List(); err == nil {
+			for _, it := range items {
+				rows = append(rows, templateRow{Kind: "build", Name: it.Name, UpdatedAt: it.UpdatedAt,
+					OpenURL: "/new?preset=" + url.QueryEscape(it.Name), DeleteURL: "/configs/" + url.PathEscape(it.Name)})
+			}
+		}
+	}
+	if s.deps.DeployPresets != nil {
+		if items, err := s.deps.DeployPresets.List(); err == nil {
+			for _, it := range items {
+				rows = append(rows, templateRow{Kind: "deploy", Name: it.Name, UpdatedAt: it.UpdatedAt,
+					OpenURL: "/deploy?preset=" + url.QueryEscape(it.Name), DeleteURL: "/deploy/presets/" + url.PathEscape(it.Name)})
+			}
+		}
+	}
+	if s.deps.CraftPresets != nil {
+		if names, err := s.deps.CraftPresets.List(); err == nil {
+			for _, n := range names {
+				rows = append(rows, templateRow{Kind: "wiring", Name: n,
+					OpenURL: "/craft-api?tpl=" + url.QueryEscape(n), DeleteURL: "/craft-api/presets/" + url.PathEscape(n)})
+			}
+		}
+	}
+	for _, e := range examples {
+		rows = append(rows, templateRow{Kind: "build", Name: e.Name, Example: true,
+			OpenURL: "/wizard?preset=" + url.QueryEscape(e.Name)})
+	}
+	s.render(w, r, "views/templates_list.html", map[string]any{
+		"Templates": rows,
 	})
 }
 
@@ -144,9 +287,13 @@ func (s *Server) handleJobDetail(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	v := j.View()
 	s.render(w, r, "views/job.html", map[string]any{
-		"Job":   j.View(),
-		"Lines": j.Snapshot(),
+		"Job":      v,
+		"Seed":     v.Method == config.MethodSeed,
+		"Lines":    j.Snapshot(),
+		"TabState": fmt.Sprint(v.State),
+		"TabTitle": v.Hostname,
 	})
 }
 
@@ -160,6 +307,10 @@ func (s *Server) handleJobDownload(w http.ResponseWriter, r *http.Request) {
 	// Output ISO is now in /data/output/{jobID}/{filename}.
 	// Base the filename — OutputISO originates from user form input.
 	out := filepath.Base(j.OutputISO)
+	if !isServableOutput(out) {
+		http.NotFound(w, r)
+		return
+	}
 	path := filepath.Join(s.deps.DataDir, "output", j.ID, out)
 	serveFileDownload(w, r, path, out)
 }
@@ -190,17 +341,33 @@ func (s *Server) handleListConfigs(w http.ResponseWriter, r *http.Request) {
 }
 
 type savePresetReq struct {
-	Name   string        `json:"name"`
-	Config config.Config `json:"config"`
+	Name   string
+	Config config.Config
 }
 
 func (s *Server) handleSaveConfig(w http.ResponseWriter, r *http.Request) {
 	ct := r.Header.Get("Content-Type")
-	var req savePresetReq
+	req := savePresetReq{Config: config.Defaults()}
 	if strings.HasPrefix(ct, "application/json") {
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		// The method of the posted config is detected from its raw JSON, so a
+		// seed preset is decoded onto SeedDefaults() and a legacy one onto
+		// Defaults() (which keeps LegacyISOPatch=true).
+		var in struct {
+			Name   string          `json:"name"`
+			Config json.RawMessage `json:"config"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 			http.Error(w, "bad JSON: "+err.Error(), http.StatusBadRequest)
 			return
+		}
+		req.Name = in.Name
+		if len(in.Config) > 0 {
+			cfg, err := config.DecodeDetected(in.Config)
+			if err != nil {
+				http.Error(w, "bad JSON: "+err.Error(), http.StatusBadRequest)
+				return
+			}
+			req.Config = cfg
 		}
 	} else {
 		// fetch() sends FormData as multipart/form-data. r.ParseForm() sets
@@ -225,6 +392,10 @@ func (s *Server) handleSaveConfig(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "preset name required", http.StatusBadRequest)
 		return
 	}
+	if isExampleName(req.Name) {
+		http.Error(w, translate(langFromRequest(r), "tpl.example_locked"), http.StatusForbidden)
+		return
+	}
 	if err := s.deps.Store.Save(req.Name, req.Config); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -239,6 +410,10 @@ func (s *Server) handleSaveConfig(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleLoadConfig(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
+	if e, ok := exampleForForm(name); ok {
+		writeJSON(w, e.Config)
+		return
+	}
 	cfg, err := s.deps.Store.Load(name)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
@@ -253,6 +428,10 @@ func (s *Server) handleLoadConfig(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDeleteConfig(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
+	if isExampleName(name) {
+		http.Error(w, translate(langFromRequest(r), "tpl.example_locked"), http.StatusForbidden)
+		return
+	}
 	if err := s.deps.Store.Delete(name); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			http.NotFound(w, r)
@@ -266,7 +445,22 @@ func (s *Server) handleDeleteConfig(w http.ResponseWriter, r *http.Request) {
 
 // --- Admin ------------------------------------------------------------------
 
-const autodeployRawURL = "https://raw.githubusercontent.com/BaptisteTellier/autodeploy/dev/autodeploy.ps1"
+// ps1RefPattern restricts the ref read from .pinned-version, so a corrupted
+// file can never inject anything into the download URL.
+var ps1RefPattern = regexp.MustCompile(`^[A-Za-z0-9._/-]{1,100}$`)
+
+// ps1RawURL returns the GitHub raw URL of autodeploy.ps1 for the git ref the
+// image was built from, read from <autodeployDir>/.pinned-version (written by
+// the Dockerfile). A missing or invalid file (native installs) gives "main".
+func ps1RawURL(autodeployDir string) (url, ref string) {
+	ref = "main"
+	if b, err := os.ReadFile(filepath.Join(autodeployDir, ".pinned-version")); err == nil {
+		if v := strings.TrimSpace(string(b)); ps1RefPattern.MatchString(v) && !strings.Contains(v, "..") {
+			ref = v
+		}
+	}
+	return "https://raw.githubusercontent.com/BaptisteTellier/autodeploy/" + ref + "/autodeploy.ps1", ref
+}
 
 // handleAdmin renders the admin/settings page.
 func (s *Server) handleAdmin(w http.ResponseWriter, r *http.Request) {
@@ -274,6 +468,7 @@ func (s *Server) handleAdmin(w http.ResponseWriter, r *http.Request) {
 	overridePS1 := filepath.Join(s.deps.DataDir, "autodeploy", "autodeploy.ps1")
 
 	bakedVer := extractPS1Version(bakedPS1)
+	_, ps1Ref := ps1RawURL(s.deps.AutodeployDir)
 
 	overrideVer := ""
 	overrideMod := ""
@@ -292,6 +487,7 @@ func (s *Server) handleAdmin(w http.ResponseWriter, r *http.Request) {
 		"OverrideModTime":    overrideMod,
 		"OverrideActive":     overrideActive,
 		"MaxHistory":         settings.MaxHistory,
+		"PS1Ref":             ps1Ref,
 	})
 }
 
@@ -336,7 +532,8 @@ func (s *Server) handleAdminSettings(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleAdminUpdatePS1(w http.ResponseWriter, r *http.Request) {
 	lang := langFromRequest(r)
 	client := &http.Client{Timeout: 30 * time.Second}
-	resp, err := client.Get(autodeployRawURL)
+	rawURL, _ := ps1RawURL(s.deps.AutodeployDir)
+	resp, err := client.Get(rawURL)
 	if err != nil {
 		writeJSONError(w, http.StatusBadGateway, translate(lang, "admin.err_download")+err.Error())
 		return
@@ -348,12 +545,12 @@ func (s *Server) handleAdminUpdatePS1(w http.ResponseWriter, r *http.Request) {
 	}
 
 	dir := filepath.Join(s.deps.DataDir, "autodeploy")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, translate(lang, "admin.err_mkdir")+err.Error())
 		return
 	}
 	dst := filepath.Join(dir, "autodeploy.ps1")
-	f, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	f, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, translate(lang, "admin.err_create")+err.Error())
 		return
@@ -392,12 +589,12 @@ func (s *Server) handleAdminUploadPS1(w http.ResponseWriter, r *http.Request) {
 	}
 
 	dir := filepath.Join(s.deps.DataDir, "autodeploy")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, translate(lang, "admin.err_mkdir")+err.Error())
 		return
 	}
 	dst := filepath.Join(dir, "autodeploy.ps1")
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, translate(lang, "admin.err_create")+err.Error())
 		return
@@ -500,6 +697,10 @@ type OutputJobInfo struct {
 	ModTime      time.Time
 	FileCount    int
 	TotalSize    int64
+	Seed         bool   // configuration disk (cloud-init seed) output
+	SeedFile     string // <Hostname>_seed.iso
+	Hostname     string // from the output's configuration ("" when unreadable)
+	Appliance    string // ApplianceType (VSA, VIA, VIAHR, VIAiscsi)
 }
 
 // friendlyJobName builds a compact, human-readable label for a job output
@@ -564,7 +765,7 @@ func (s *Server) handleMediaOutput(w http.ResponseWriter, r *http.Request) {
 		allFiles := listDirInfo(filepath.Join(dir, e.Name()), nil)
 		var filtered []MediaFile
 		for _, f := range allFiles {
-			if f.Name != jobConfigName {
+			if isServableOutput(f.Name) {
 				filtered = append(filtered, f)
 			}
 		}
@@ -573,12 +774,17 @@ func (s *Server) handleMediaOutput(w http.ResponseWriter, r *http.Request) {
 			total += f.Size
 		}
 		jobDir := filepath.Join(dir, e.Name())
+		ocfg, meth, _, _, seedFile, _ := loadOutputMeta(jobDir)
 		jobs = append(jobs, OutputJobInfo{
+			Hostname:     ocfg.Hostname,
+			Appliance:    ocfg.ApplianceType,
 			JobID:        e.Name(),
 			FriendlyName: friendlyJobName(jobDir, e.Name()),
 			ModTime:      modTime,
 			FileCount:    len(filtered),
 			TotalSize:    total,
+			Seed:         meth == config.MethodSeed,
+			SeedFile:     seedFile,
 		})
 	}
 	// Sort newest first.
@@ -626,11 +832,14 @@ func (s *Server) handleMediaOutputJob(w http.ResponseWriter, r *http.Request) {
 	allFiles := listDirInfo(dir, nil)
 	var files []MediaFile
 	for _, f := range allFiles {
-		if f.Name != jobConfigName {
+		if isServableOutput(f.Name) {
 			files = append(files, f)
 		}
 	}
+	_, meth, _, _, seedFile, _ := loadOutputMeta(dir)
 	s.render(w, r, "views/media_output_job.html", map[string]any{
+		"Seed":         meth == config.MethodSeed,
+		"SeedFile":     seedFile,
 		"JobID":        jobID,
 		"FriendlyName": friendlyJobName(dir, jobID),
 		"Files":        files,
@@ -642,7 +851,7 @@ func (s *Server) handleOutputJobContent(w http.ResponseWriter, r *http.Request) 
 	name := filepath.Base(r.PathValue("name"))
 	// The config snapshot holds plaintext credentials; it is hidden from the
 	// output listing and must not be retrievable by direct URL either.
-	if name == jobConfigName {
+	if !isServableOutput(name) {
 		http.NotFound(w, r)
 		return
 	}
@@ -654,20 +863,20 @@ func (s *Server) handleOutputJobDownload(w http.ResponseWriter, r *http.Request)
 	name := filepath.Base(r.PathValue("name"))
 	// The config snapshot holds plaintext credentials; hidden from the listing
 	// and not downloadable by direct URL.
-	if name == jobConfigName {
+	if !isServableOutput(name) {
 		http.NotFound(w, r)
 		return
 	}
 	serveFileDownload(w, r, filepath.Join(s.deps.DataDir, "output", jobID, name), name)
 }
 
-// handleKickstart serves a deployment's kickstart .cfg over an UNAUTHENTICATED,
-// capability-style URL (GET /ks/{jobid}/{name}). A netbooting appliance
-// (anaconda/GRUB inst.ks=…) cannot present a session cookie, so remote-kickstart
-// requires the .cfg to be fetchable without auth. Access control is the
-// unguessable output UUID in the path; only *.cfg files are served (never the
-// job-config snapshot or any other artefact), and this route is the sole
-// exception on the auth allow-list (see authPublic).
+// handleKickstart serves a deployment's kickstart .cfg over an UNAUTHENTICATED
+// URL (GET /ks/{jobid}/{name}). A netbooting appliance (anaconda/GRUB
+// inst.ks=...) cannot present a session cookie. The file holds clear-text
+// secrets, so it is served only inside a window: while a remote-kickstart
+// deployment that uses this job is pending or running, for ksGrace after it
+// succeeds, or after an admin opened it by hand (see kswindow.go). Only *.cfg
+// files are served, never the job-config snapshot.
 func (s *Server) handleKickstart(w http.ResponseWriter, r *http.Request) {
 	jobID := filepath.Base(r.PathValue("jobid"))
 	name := filepath.Base(r.PathValue("name"))
@@ -675,6 +884,12 @@ func (s *Server) handleKickstart(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if !s.ksAllowed(jobID, time.Now()) {
+		log.Printf("ks refused %s/%s (no open window)", jobID, name)
+		http.NotFound(w, r)
+		return
+	}
+	log.Printf("ks served %s/%s", jobID, name)
 	b, err := os.ReadFile(filepath.Join(s.deps.DataDir, "output", jobID, name))
 	if err != nil {
 		http.NotFound(w, r)
@@ -686,6 +901,35 @@ func (s *Server) handleKickstart(w http.ResponseWriter, r *http.Request) {
 }
 
 // --- Shared helpers -----------------------------------------------------
+
+// isServableOutput reports whether a build output file may be listed, viewed or
+// downloaded: never the job-config.json snapshot (it holds clear-text secrets),
+// and only the artefact types a build produces (.iso, .cfg, .log).
+func isServableOutput(name string) bool {
+	if name == jobConfigName {
+		return false
+	}
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".iso", ".cfg", ".log":
+		return true
+	}
+	return false
+}
+
+// handleJobCancel cancels a pending or running build.
+func (s *Server) handleJobCancel(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	switch err := s.deps.JobManager.Cancel(id); {
+	case errors.Is(err, job.ErrNotFound):
+		http.NotFound(w, r)
+	case errors.Is(err, job.ErrFinished):
+		http.Error(w, "job already finished", http.StatusConflict)
+	case err != nil:
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+	default:
+		http.Redirect(w, r, "/jobs/"+id, http.StatusSeeOther)
+	}
+}
 
 // serveTextContent reads up to 1 MB of a text file and sends it as plain text.
 func serveTextContent(w http.ResponseWriter, path string) {
@@ -745,12 +989,12 @@ func (s *Server) handleUploadLicense(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dir := filepath.Join(s.deps.DataDir, "license")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		http.Error(w, "mkdir: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
 	dst := filepath.Join(dir, name)
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		http.Error(w, "create: "+err.Error(), http.StatusInternalServerError)
 		return
@@ -786,7 +1030,7 @@ func (s *Server) handleUploadWorkspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dst := filepath.Join(s.deps.DataDir, "iso", name)
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		http.Error(w, "create: "+err.Error(), http.StatusInternalServerError)
 		return
@@ -846,9 +1090,20 @@ func (s *Server) handleRenameMediaFile(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	newName := filepath.Base(strings.TrimSpace(r.FormValue("new_name")))
-	if newName == "" || newName == "." {
+	raw := strings.TrimSpace(r.FormValue("new_name"))
+	newName := filepath.Base(raw)
+	if newName == "" || newName == "." || strings.Contains(raw, "..") {
 		http.Error(w, "invalid new name", http.StatusBadRequest)
+		return
+	}
+	// Renaming must not change the extension (the upload filters only accept
+	// .iso and .lic), nor overwrite an existing file.
+	if !strings.EqualFold(filepath.Ext(newName), filepath.Ext(oldName)) {
+		http.Error(w, "the file extension cannot be changed", http.StatusBadRequest)
+		return
+	}
+	if _, err := os.Stat(filepath.Join(dir, newName)); err == nil {
+		http.Error(w, "a file with that name already exists", http.StatusConflict)
 		return
 	}
 	if err := os.Rename(filepath.Join(dir, oldName), filepath.Join(dir, newName)); err != nil {
@@ -858,7 +1113,7 @@ func (s *Server) handleRenameMediaFile(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/media/"+kind, http.StatusSeeOther)
 }
 
-// --- Library (ISO/license/conf inventory) --------------------------------
+// --- Library (ISO/license/output inventory) ------------------------------
 
 func (s *Server) handleListLibrary(w http.ResponseWriter, r *http.Request) {
 	kind := r.PathValue("kind")
@@ -871,8 +1126,6 @@ func (s *Server) handleListLibrary(w http.ResponseWriter, r *http.Request) {
 		dir, exts = filepath.Join(s.deps.DataDir, "license"), []string{".lic"}
 	case "output":
 		dir, exts = filepath.Join(s.deps.DataDir, "output"), []string{".iso"}
-	case "conf":
-		dir, exts = filepath.Join(s.deps.DataDir, "conf"), nil
 	default:
 		http.Error(w, "unknown library kind", http.StatusBadRequest)
 		return
@@ -983,7 +1236,7 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, name string, dat
 		m["Commit"] = s.deps.Commit
 		m["BuildDate"] = s.deps.BuildDate
 		m["Lang"] = lang
-		m["AuthEnabled"] = s.auth != nil && s.auth.enabled
+		s.addSeedGate(m, lang)
 		m["Path"] = r.URL.Path
 		m["PathRoot"] = "/" + strings.SplitN(strings.TrimPrefix(r.URL.Path, "/"), "/", 2)[0]
 		p := r.URL.Path
@@ -995,22 +1248,47 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, name string, dat
 			ns = "newjob"
 		case p == "/wizard":
 			ns = "wizard"
+		// Order matters: "/deployments" must be tested before the "/deploy"
+		// prefix, and detail pages belong to their history section.
+		case strings.HasPrefix(p, "/deployments"), strings.HasPrefix(p, "/deploy/"):
+			ns = "deployments"
 		case strings.HasPrefix(p, "/deploy"):
 			ns = "deploy"
+		case strings.HasPrefix(p, "/builds"), strings.HasPrefix(p, "/jobs"):
+			ns = "builds"
 		case strings.HasPrefix(p, "/media/workspace"):
 			ns = "workspace"
 		case strings.HasPrefix(p, "/media/output"):
 			ns = "output"
 		case strings.HasPrefix(p, "/media/license"):
 			ns = "license"
-		case strings.HasPrefix(p, "/jobs"):
-			ns = "jobs"
+		case strings.HasPrefix(p, "/library/templates"):
+			ns = "templates"
+		case strings.HasPrefix(p, "/library/connections"):
+			ns = "connections"
 		case strings.HasPrefix(p, "/admin"):
 			ns = "admin"
+		case strings.HasPrefix(p, "/account"):
+			ns = "account"
 		case strings.HasPrefix(p, "/craft-api"):
 			ns = "craftapi"
 		}
 		m["NavSection"] = ns
+		// Detail pages show "History > short id" in the breadcrumb.
+		if id := r.PathValue("id"); id != "" {
+			switch {
+			case strings.HasPrefix(p, "/jobs/"):
+				m["CrumbParent"], m["CrumbParentURL"] = "shell.nav.builds", "/builds"
+			case strings.HasPrefix(p, "/deploy/"):
+				m["CrumbParent"], m["CrumbParentURL"] = "shell.nav.deployments", "/deployments"
+			}
+			if _, set := m["CrumbParent"]; set {
+				if len(id) > 8 {
+					id = id[:8]
+				}
+				m["CrumbID"] = id
+			}
+		}
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	set, ok := s.templates[lang]

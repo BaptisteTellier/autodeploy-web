@@ -106,14 +106,13 @@
 
           <!-- Baked-in card -->
           <div @click="source='bakedin'"
-               style="border-radius:9px;border:1px solid var(--bd2);padding:15px;cursor:pointer;user-select:none;transition:border-color 140ms,box-shadow 140ms,background 140ms;"
-               :style="source==='bakedin'
+               :style="'border-radius:9px;border:1px solid var(--bd2);padding:15px;cursor:pointer;user-select:none;transition:border-color 140ms,box-shadow 140ms,background 140ms;' + (source==='bakedin'
                  ? 'border-color:var(--vg);background:var(--vg-tint);box-shadow:0 0 0 2px rgba(0,179,54,.18);'
-                 : ''">
+                 : '')">
             <div style="display:flex;align-items:flex-start;gap:11px;">
               <!-- Radio dot -->
-              <div style="margin-top:2px;width:16px;height:16px;border-radius:999px;border:2px solid;display:flex;align-items:center;justify-content:center;flex-shrink:0;transition:border-color 140ms,background 140ms;"
-                   :style="source==='bakedin' ? 'border-color:var(--vg);background:var(--vg);' : 'border-color:var(--faint);background:#fff;'">
+              <div
+                   :style="'margin-top:2px;width:16px;height:16px;border-radius:999px;border:2px solid;display:flex;align-items:center;justify-content:center;flex-shrink:0;transition:border-color 140ms,background 140ms;' + (source==='bakedin' ? 'border-color:var(--vg);background:var(--vg);' : 'border-color:var(--faint);background:#fff;')">
                 <div x-show="source==='bakedin'" style="width:6px;height:6px;border-radius:999px;background:#fff;"></div>
               </div>
               <div style="flex:1;min-width:0;">
@@ -133,14 +132,13 @@
 
           <!-- Override card -->
           <div @click="source='override'"
-               style="border-radius:9px;border:1px solid var(--bd2);padding:15px;cursor:pointer;user-select:none;transition:border-color 140ms,box-shadow 140ms,background 140ms;"
-               :style="source==='override'
+               :style="'border-radius:9px;border:1px solid var(--bd2);padding:15px;cursor:pointer;user-select:none;transition:border-color 140ms,box-shadow 140ms,background 140ms;' + (source==='override'
                  ? 'border-color:var(--vg);background:var(--vg-tint);box-shadow:0 0 0 2px rgba(0,179,54,.18);'
-                 : ''">
+                 : '')">
             <div style="display:flex;align-items:flex-start;gap:11px;">
               <!-- Radio dot -->
-              <div style="margin-top:2px;width:16px;height:16px;border-radius:999px;border:2px solid;display:flex;align-items:center;justify-content:center;flex-shrink:0;transition:border-color 140ms,background 140ms;"
-                   :style="source==='override' ? 'border-color:var(--vg);background:var(--vg);' : 'border-color:var(--faint);background:#fff;'">
+              <div
+                   :style="'margin-top:2px;width:16px;height:16px;border-radius:999px;border:2px solid;display:flex;align-items:center;justify-content:center;flex-shrink:0;transition:border-color 140ms,background 140ms;' + (source==='override' ? 'border-color:var(--vg);background:var(--vg);' : 'border-color:var(--faint);background:#fff;')">
                 <div x-show="source==='override'" style="width:6px;height:6px;border-radius:999px;background:#fff;"></div>
               </div>
               <div style="flex:1;min-width:0;">
@@ -179,14 +177,13 @@
 
           <button @click="doUpdate()" :disabled="updating" class="ad-btn ad-btn-dark">
             <span x-show="!updating" style="display:inline-flex;align-items:center;gap:6px;">
-              {{t "admin.download_github"}}
-              <code style="background:rgba(255,255,255,.16);padding:0 5px;border-radius:4px;font-size:11px;font-family:var(--font-mono);">dev</code>
+              {{tf "admin.download_github" .PS1Ref}}
             </span>
             <span x-show="updating" x-cloak>{{t "admin.downloading"}}</span>
           </button>
 
-          <label class="ad-btn ad-btn-green" style="cursor:pointer;user-select:none;"
-                 :style="uploading ? 'opacity:.55;pointer-events:none;' : ''">
+          <label class="ad-btn ad-btn-green"
+                 :style="'cursor:pointer;user-select:none;' + (uploading ? 'opacity:.55;pointer-events:none;' : '')">
             <span x-show="!uploading">{{t "admin.import_ps1"}}</span>
             <span x-show="uploading" x-cloak>{{t "admin.importing"}}</span>
             <input type="file" accept=".ps1" style="display:none;" @change="doUpload($event)" :disabled="uploading">
@@ -199,7 +196,7 @@
 
         <p style="font-size:11.5px;color:var(--faint);line-height:1.6;border-top:1px solid var(--line);padding-top:13px;margin:0;">
           {{t "admin.footer_pre"}} <code>/data/autodeploy/</code>
-          {{t "admin.footer_mid"}}<code>dev</code>{{t "admin.footer_mid2"}}
+          {{t "admin.footer_mid"}}<code>{{.PS1Ref}}</code>{{t "admin.footer_mid2"}}
           <strong>{{t "admin.footer_import"}}</strong> {{t "admin.footer_mid3"}}
           <em>docker pull</em>, {{t "admin.footer_mid4"}} <strong>{{t "admin.bakedin_image"}}</strong>
           {{t "admin.footer_post"}}

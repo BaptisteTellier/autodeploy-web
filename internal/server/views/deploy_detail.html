@@ -1,14 +1,16 @@
 {{define "views/deploy_detail.html"}}{{template "layout.html" .}}{{end}}
 
 {{define "content"}}
-<style>[x-cloak]{display:none}</style>
+<style>[x-cloak]{display:none} .deploy-progress.hidden{display:none !important;}</style>
 <div style="max-width:1000px;margin:0 auto;display:flex;flex-direction:column;gap:16px;"
      x-data="consoleApp({{jsonStr .Deployment.ID}})"
      x-init="init()">
 
+  {{template "journey_strip" (journey (or (and .Wiring "wire") "deploy") "")}}
+
   <!-- header: back link, mono name + short id + state chip + meta line -->
   <div>
-    <a href="/jobs" class="ad-btn-link"><span class="mi" style="font-size:16px;">arrow_back</span>{{t "deploy.back"}}</a>
+    <a href="/deployments" class="ad-btn-link"><span class="mi" style="font-size:16px;">arrow_back</span>{{t "deploy.back"}}</a>
     <div style="display:flex;align-items:center;gap:12px;margin-top:8px;flex-wrap:wrap;">
       <span style="font-family:var(--font-mono);font-size:20px;font-weight:700;color:var(--ink);">{{.Deployment.Kind}}</span>
       <span style="font-family:var(--font-mono);font-size:12px;color:var(--faint);">{{short8 .Deployment.ID}}</span>
@@ -19,13 +21,14 @@
       {{if not .Deployment.FinishedAt.IsZero}}
       <span>{{t "deploy.elapsed"}} <span style="color:var(--body);">{{fmtDur .Deployment.CreatedAt .Deployment.FinishedAt}}</span></span>
       {{end}}
-      <span>{{t "dash.col_provider"}} <span style="color:var(--body);">{{.Deployment.Form.Provider}}</span></span>
-      <span>{{t "dash.col_nodes"}} <span style="color:var(--body);">{{len .Deployment.Nodes}}</span></span>
+      <span>{{t "deploy.provider"}} <span style="color:var(--body);">{{.Deployment.Form.Provider}}</span></span>
+      <span>{{t "deploy.nodes"}} <span style="color:var(--body);">{{len .Deployment.Nodes}}</span></span>
+      <span id="last-line" hidden data-at="{{if not .Deployment.LastLineAt.IsZero}}{{.Deployment.LastLineAt.Format "2006-01-02T15:04:05Z07:00"}}{{end}}">{{t "feedback.last_line"}} <span style="color:var(--body);"></span></span>
     </div>
   </div>
 
   <!-- Actions: stop a running deployment, retry/re-wire/copy a finished one, or remove it (destroying its VMs) -->
-  <div x-data="{ showRemove:false, confirmed:false }" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+  <div x-data="{ showRemove:false, confirmed:false, reconnect:'', rpw:false }" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
     <span id="dep-actions" data-running="{{if or (eq (printf "%s" .Deployment.State) "running") (eq (printf "%s" .Deployment.State) "pending")}}1{{end}}" style="display:contents;">
       {{if or (eq (printf "%s" .Deployment.State) "running") (eq (printf "%s" .Deployment.State) "pending")}}
       <form method="POST" action="/deploy/{{.Deployment.ID}}/stop">
@@ -34,10 +37,17 @@
       {{end}}
     </span>
     {{if or (eq (printf "%s" .Deployment.State) "done") (eq (printf "%s" .Deployment.State) "failed") (eq (printf "%s" .Deployment.State) "canceled") (eq (printf "%s" .Deployment.State) "removed")}}
+    {{if .Deployment.HasHV}}
     <form method="POST" action="/deploy/{{.Deployment.ID}}/retry">
       <button type="submit" class="ad-btn ad-btn-secondary"><span class="mi">replay</span>{{t "deploy.retry"}}</button>
     </form>
-    {{if and .Deployment.HasWirer (eq (printf "%s" .Deployment.State) "failed")}}
+    {{else}}
+    <button type="button" id="reconnect-retry" class="ad-btn ad-btn-secondary" @click="reconnect='retry'"><span class="mi">replay</span>{{t "deploy.retry"}}</button>
+    <a href="/deploy?copy={{.Deployment.ID}}" class="ad-btn ad-btn-secondary" title="{{t "deploy.redeploy_hint"}}"><span class="mi">edit_note</span>{{t "deploy.redeploy"}}</a>
+    {{end}}
+    {{if and .Deployment.HasWirer (eq (printf "%s" .Deployment.State) "failed") (not .Deployment.HasHV)}}
+    <button type="button" id="reconnect-rewire" class="ad-btn ad-btn-secondary" @click="reconnect='rewire'"><span class="mi">cable</span>{{t "deploy.rewire"}}</button>
+    {{else if and .Deployment.HasWirer (eq (printf "%s" .Deployment.State) "failed")}}
     <form method="POST" action="/deploy/{{.Deployment.ID}}/rewire" style="display:flex;align-items:center;gap:6px;">
       <input name="wire_timeout" type="number" min="5" value="{{or (.Deployment.Form.Text.wire_timeout) "45"}}"
              class="ad-input mono" style="width:62px;height:34px;"
@@ -71,13 +81,15 @@
 
     <!-- Confirmation modal -->
     <div x-show="showRemove" x-cloak
-         style="position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.4);padding:16px;"
+         class="adw-overlay" style="position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.4);padding:16px;"
          @click.self="showRemove=false" @keydown.escape.window="showRemove=false">
       <div class="ad-card" style="max-width:28rem;width:100%;box-shadow:0 24px 60px rgba(0,0,0,.4);">
         <div class="ad-card-body" style="display:flex;flex-direction:column;gap:14px;">
           <h3 style="font-family:var(--font-display);font-size:17px;font-weight:600;color:var(--ink);">{{t "deploy.remove_title"}}</h3>
-          <p style="font-size:13px;color:var(--body);line-height:1.5;">{{t "deploy.remove_warning"}}</p>
+          {{if .Deployment.HasHV}}<p style="font-size:13px;color:var(--body);line-height:1.5;">{{t "deploy.remove_warning"}}</p>{{end}}
           <p style="font-size:12px;color:var(--faint);font-family:var(--font-mono);">{{len .Deployment.Nodes}} VM(s) · {{.Deployment.Kind}}</p>
+          {{if .Deployment.Seed}}<p style="font-size:12px;color:var(--body);line-height:1.5;">{{t "deploy.seed_remove_wait_note"}}</p>{{end}}
+          {{if .Deployment.HasHV}}
           <label class="ad-checkrow" style="align-items:flex-start;">
             <input type="checkbox" x-model="confirmed" class="ad-check" style="margin-top:2px;">
             <span style="font-size:13px;color:var(--body);">{{t "deploy.remove_confirm"}}</span>
@@ -88,14 +100,134 @@
               <button type="submit" :disabled="!confirmed" class="ad-btn ad-btn-red" style="font-weight:700;">{{t "deploy.remove_button"}}</button>
             </form>
           </div>
+          {{else}}
+          {{$vms := false}}{{range .Deployment.Nodes}}{{if .VMID}}{{$vms = true}}{{end}}{{end}}
+          <form method="POST" action="/deploy/{{.Deployment.ID}}/remove" id="reconnect-remove" class="space-y-3"
+                @input="rpw = {{if and $vms .Reconnect.HVSaved}}true{{else}}[...$el.querySelectorAll('input[type=password]')].some(i => i.value){{end}}"
+                x-init="rpw = {{if and $vms .Reconnect.HVSaved}}true{{else}}false{{end}}">
+            {{if $vms}}
+            <p style="font-size:12px;color:var(--body);line-height:1.5;">{{t "deploy.reconnect_intro"}}</p>
+            <ul class="mono" style="font-size:12px;color:var(--body);margin:0;padding-left:18px;">
+              {{range .Deployment.Nodes}}{{if .VMID}}<li>{{.Hostname}} · VM id {{.VMID}}</li>{{end}}{{end}}
+            </ul>
+            {{if .Reconnect.HVSaved}}<p style="font-size:12px;color:var(--vg-deep);">{{t "deploy.reconnect_saved"}}</p>
+            {{else}}{{template "reconnect_fields" .Reconnect.HV}}{{end}}
+            {{end}}
+            {{if $vms}}<p x-show="!rpw" style="font-size:12px;color:#8C2A1F;line-height:1.5;">{{t "deploy.remove_no_hv"}}</p>{{end}}
+            {{if .Deployment.Seed}}<p x-show="!rpw" style="font-size:12px;color:#8C2A1F;line-height:1.5;">{{t "deploy.seed_remove_manual"}}</p>{{end}}
+            <label class="ad-checkrow" style="align-items:flex-start;">
+              <input type="checkbox" x-model="confirmed" class="ad-check" style="margin-top:2px;">
+              <span style="font-size:13px;color:var(--body);" x-text="rpw ? {{tjs "deploy.remove_confirm"}} : {{tjs "deploy.remove_confirm_no_hv"}}"></span>
+            </label>
+            <div style="display:flex;justify-content:flex-end;gap:8px;">
+              <button type="button" @click="showRemove=false" class="ad-btn ad-btn-secondary">{{t "deploy.cancel"}}</button>
+              <button type="submit" :disabled="!confirmed" class="ad-btn ad-btn-red" style="font-weight:700;"
+                      x-text="rpw ? {{tjs "deploy.remove_button"}} : {{tjs "deploy.remove_button_no_hv"}}"></button>
+            </div>
+          </form>
+          {{end}}
         </div>
       </div>
     </div>
+
+    {{if not .Deployment.HasHV}}
+    <!-- Retry / Re-wire after a restart: the passwords that are never recorded -->
+    <div x-show="reconnect" x-cloak id="reconnect-dialog"
+         class="adw-overlay" style="position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.4);padding:16px;"
+         @click.self="reconnect=''" @keydown.escape.window="reconnect=''">
+      <div class="ad-card" style="max-width:28rem;width:100%;box-shadow:0 24px 60px rgba(0,0,0,.4);">
+        <form method="POST" :action="'/deploy/{{.Deployment.ID}}/' + reconnect" class="ad-card-body" style="display:flex;flex-direction:column;gap:12px;">
+          <h3 style="font-family:var(--font-display);font-size:17px;font-weight:600;color:var(--ink);" x-text="reconnect==='rewire' ? {{tjs "deploy.rewire"}} : {{tjs "deploy.retry"}}"></h3>
+          <p style="font-size:12px;color:var(--body);line-height:1.5;">{{t "deploy.reconnect_retry_intro"}}</p>
+          {{if .Reconnect.HVSaved}}<p style="font-size:12px;color:var(--vg-deep);">{{t "deploy.reconnect_saved"}}</p>
+          {{else}}{{template "reconnect_fields" .Reconnect.HV}}{{end}}
+          {{template "reconnect_fields" .Reconnect.Wire}}
+          <template x-if="reconnect==='rewire'"><input type="hidden" name="wire_timeout" value="{{or (.Deployment.Form.Text.wire_timeout) "45"}}"></template>
+          <div style="display:flex;justify-content:flex-end;gap:8px;">
+            <button type="button" @click="reconnect=''" class="ad-btn ad-btn-secondary">{{t "deploy.cancel"}}</button>
+            <button type="submit" class="ad-btn ad-btn-primary" x-text="reconnect==='rewire' ? {{tjs "deploy.rewire"}} : {{tjs "deploy.retry"}}"></button>
+          </div>
+        </form>
+      </div>
+    </div>
+    {{end}}
   </div>
 
   {{if .Deployment.Error}}
-  <div class="ad-warn"><span class="mi">warning</span>{{.Deployment.Error}}</div>
+  {{$h := hint .Deployment.Error}}
+  <div class="ad-warn" style="align-items:flex-start;">
+    <span class="mi">warning</span>
+    <div style="display:flex;flex-direction:column;gap:8px;min-width:0;">
+      {{if $h.key}}
+      <div id="failure-hint" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+        <span><strong>{{t "hint.possible_cause"}}</strong> {{t $h.key}}</span>
+        {{if and (eq $h.action "rewire") .Deployment.HasWirer (eq (printf "%s" .Deployment.State) "failed") (not .Deployment.HasHV)}}
+        <button type="button" class="ad-btn ad-btn-secondary" style="height:28px;font-size:12px;" onclick="document.getElementById('reconnect-rewire').click()"><span class="mi" style="font-size:15px;">cable</span>{{t "deploy.rewire"}}</button>
+        {{else if and (eq $h.action "rewire") .Deployment.HasWirer (eq (printf "%s" .Deployment.State) "failed")}}
+        <form method="POST" action="/deploy/{{.Deployment.ID}}/rewire"><button type="submit" class="ad-btn ad-btn-secondary" style="height:28px;font-size:12px;"><span class="mi" style="font-size:15px;">cable</span>{{t "deploy.rewire"}}</button></form>
+        {{end}}
+      </div>
+      {{end}}
+      <span style="word-break:break-word;">{{.Deployment.Error}}</span>
+    </div>
+  </div>
   {{end}}
+
+  {{if and (eq (printf "%s" .Deployment.State) "done") .ApplianceURL}}
+  <!-- next step -->
+  <div id="result-card" class="ad-card" style="padding:14px 16px;border-left:3px solid var(--vg);"
+       x-data="{ cred:null, err:'', busy:false, copied:false,
+                 async reveal() {
+                   this.busy = true; this.err = '';
+                   try {
+                     const res = await fetch('/deploy/{{.Deployment.ID}}/reveal', {method:'POST'});
+                     const j = await res.json().catch(() => ({}));
+                     if (!res.ok) { this.err = j.error || res.statusText; return; }
+                     this.cred = j;
+                   } finally { this.busy = false; }
+                 },
+                 copy() { window.adwCopyText(this.cred.password).then(() => { this.copied = true; setTimeout(() => this.copied = false, 1500); }); } }">
+    <div style="font-weight:700;margin-bottom:4px;">{{t "result.title"}}</div>
+    <div style="font-size:13px;color:var(--muted);margin-bottom:10px;">{{t "journey.next_deploy"}}</div>
+    <dl style="display:grid;grid-template-columns:max-content 1fr;gap:6px 14px;font-size:13px;margin:0 0 12px;">
+      <dt style="color:var(--muted);">{{t "result.url"}}</dt>
+      <dd class="mono" style="margin:0;"><a href="{{.ApplianceURL}}" target="_blank" rel="noopener">{{.ApplianceURL}}</a></dd>
+      <dt style="color:var(--muted);">{{t "result.user"}}</dt>
+      <dd class="mono" style="margin:0;">veeamadmin</dd>
+      <dt style="color:var(--muted);">{{t "result.password"}}</dt>
+      <dd style="margin:0;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <span class="mono" x-show="!cred">••••••••</span>
+        <span class="mono" x-show="cred" x-cloak x-text="cred && cred.password"></span>
+        <button type="button" class="ad-btn ad-btn-secondary" style="height:28px;font-size:12px;" x-show="!cred" @click="reveal()" :disabled="busy"><span class="mi" style="font-size:15px;">visibility</span>{{t "result.reveal"}}</button>
+        <button type="button" class="ad-btn ad-btn-secondary" style="height:28px;font-size:12px;" x-show="cred" x-cloak @click="copy()"><span class="mi" style="font-size:15px;" x-text="copied ? 'check' : 'content_copy'"></span><span x-text="copied ? {{tjs "host.copied"}} : {{tjs "host.copy"}}"></span></button>
+        <span x-show="err" x-cloak x-text="err" style="color:#8C2A1F;font-size:12px;"></span>
+      </dd>
+    </dl>
+    <p x-show="cred && cred.temporary" x-cloak style="font-size:12px;color:#8A5A00;margin:0 0 10px;">{{t "result.temporary"}}</p>
+    <p x-show="cred && cred.mfa" x-cloak style="font-size:12px;color:var(--muted);margin:0 0 10px;">{{t "result.mfa"}}</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <a href="{{.ApplianceURL}}" target="_blank" rel="noopener" class="ad-btn ad-btn-primary"><span class="mi">open_in_new</span>{{t "journey.open_appliance"}}</a>
+      {{if .SwaggerURL}}<a href="{{.SwaggerURL}}" target="_blank" rel="noopener" class="ad-btn ad-btn-secondary"><span class="mi">api</span>{{t "result.swagger"}}</a>{{end}}
+    </div>
+  </div>
+  {{end}}
+
+  <!-- A configuration disk (clear-text secrets) may still be on the hypervisor storage -->
+  {{with .Deployment.SeedLeft}}{{if not (or (eq (printf "%s" $.Deployment.State) "running") (eq (printf "%s" $.Deployment.State) "pending"))}}
+  <div id="seed-left" class="ad-warn" style="align-items:flex-start;flex-wrap:wrap;gap:12px;">
+    <span class="mi">warning</span>
+    <div style="flex:1;min-width:260px;">
+      <div style="font-weight:700;">{{t "deploy.seed_left_title"}}</div>
+      <div style="margin-top:3px;">{{t "deploy.seed_left_body"}}</div>
+      <ul style="margin:6px 0 0 16px;list-style:disc;">
+        {{range .}}<li style="font-family:var(--font-mono);font-size:12px;">{{.Hostname}}: {{.SeedRef}} ({{.SeedState}})</li>{{end}}
+      </ul>
+    </div>
+    <form method="POST" action="/deploy/{{$.Deployment.ID}}/seed-cleared">
+      <button type="submit" class="ad-btn ad-btn-secondary"><span class="mi">task_alt</span>{{t "deploy.seed_left_cleared"}}</button>
+    </form>
+  </div>
+  {{end}}{{end}}
 
   <!-- Node statuses -->
   <div class="ad-card">
@@ -103,7 +235,7 @@
       <thead>
         <tr>
           <th>{{t "th.hostname"}}</th>
-          <th>{{t "th.role"}}</th>
+          <th>{{t "th.role"}}{{helpTip "help.topology"}}</th>
           <th>{{t "deploy.step"}}</th>
           <th>{{t "deploy.vmid"}}</th>
           <th>{{t "deploy.node_ip"}}</th>
@@ -112,7 +244,11 @@
       <tbody>
       {{range $i, $n := .Deployment.Nodes}}
       <tr>
-        <td class="mono" style="font-weight:600;">{{$n.Hostname}}</td>
+        <td class="mono" style="font-weight:600;">{{$n.Hostname}}
+          {{- $out := $n.OutputID -}}
+          {{- if and (not $out) (lt $i (len $.Deployment.Form.NodeOutputs)) -}}{{- $out = index $.Deployment.Form.NodeOutputs $i -}}{{- end -}}
+          {{- if $out}}<div style="font-weight:400;font-size:11px;margin-top:2px;"><span style="color:var(--faint);">{{t "journey.built_from"}}</span> <a href="/jobs/{{$out}}">{{short8 $out}}</a></div>{{end -}}
+        </td>
         <td>
           {{if eq $n.Role "VSA"}}<span class="ad-role ad-role-vsa"><span class="mi">dns</span>{{$n.Role}}</span>
           {{else if eq $n.Role "VIA-Proxy"}}<span class="ad-role ad-role-proxy"><span class="mi">swap_horiz</span>{{$n.Role}}</span>
@@ -121,6 +257,7 @@
         </td>
         <td>
           <span data-step="{{$i}}" class="ad-chip {{chipClass $n.Step}}"><span class="dot"></span>{{$n.Step}}</span>
+          <span class="step-since mono" data-i="{{$i}}" data-step-name="{{$n.Step}}" data-since="{{if not $n.StepSince.IsZero}}{{$n.StepSince.Format "2006-01-02T15:04:05Z07:00"}}{{end}}" style="font-size:11px;color:var(--faint);margin-left:4px;"></span>
           <!-- ISO upload progress bar — revealed live by the "progress" SSE event -->
           <div class="deploy-progress {{if not (and (eq $n.Step "uploading") (gt $n.Progress 0))}}hidden{{end}}" data-node="{{$i}}" style="display:flex;align-items:center;gap:8px;margin-top:6px;">
             <div style="width:130px;height:5px;background:#E4E7EA;border-radius:999px;overflow:hidden;">
@@ -138,12 +275,29 @@
     </table>
   </div>
 
+  {{if .Wiring}}
+  <!-- Wiring sub-steps: stages reached, live from the "stage" SSE event -->
+  {{$depState := printf "%s" .Deployment.State}}
+  <div id="wire-stages" style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:12px;">
+    <span style="font-weight:600;color:var(--vg-deep);margin-right:4px;">{{t "feedback.wire_stages"}}</span>
+    {{$last := len .Deployment.WireStages}}
+    {{range $k, $st := .Deployment.WireStages}}
+    <span class="ad-chip {{if lt (add $k 1) $last}}{{chipClass "done"}}{{else}}{{chipClass $depState}}{{end}}" data-stage="{{$st}}"><span class="dot"></span>{{t (printf "stage.%s" $st)}}</span>
+    {{end}}
+    <span id="wire-waiting" {{if .Deployment.WireStages}}hidden{{end}} style="color:var(--faint);">{{t "feedback.wire_waiting"}}</span>
+  </div>
+  {{end}}
+
   <!-- Live log -->
   <div class="ad-log">
     <div class="ad-log-head">
       <span class="ad-log-title"><span class="dot"></span>{{t "deploy.live_log"}}</span>
+      {{template "log_tools" "log"}}
+      <label class="ad-log-auto">
+        <input type="checkbox" id="autoscroll" checked style="width:13px;height:13px;accent-color:var(--vg);"> {{t "job.autoscroll"}}
+      </label>
     </div>
-    <pre id="log" style="max-height:400px;">{{range .Lines}}{{.}}
+    <pre id="log" data-logname="deployment-{{short8 .Deployment.ID}}" style="max-height:400px;">{{range .Lines}}{{.}}
 {{end}}</pre>
   </div>
 
@@ -266,7 +420,7 @@
             const msg = await r.text();
             this.sessionOpen = false;
             if (silent) { const st = loadLS(); st.open = false; saveLS(st); }
-            else alert({{tjs "deploy.console_err_open"}} + msg);
+            else adwAlert({{tjs "deploy.console_err_open"}} + msg);
             return;
           }
           this.sessionOpen = true;
@@ -277,7 +431,7 @@
         } catch(e) {
           this.sessionOpen = false;
           if (silent) { const st = loadLS(); st.open = false; saveLS(st); }
-          else alert({{tjs "deploy.console_err_open"}} + e);
+          else adwAlert({{tjs "deploy.console_err_open"}} + e);
         } finally {
           this.loading = false;
         }
@@ -289,10 +443,10 @@
           const r = await fetch('/deploy/' + deployID + '/console/close', {method: 'POST'});
           if (!r.ok) {
             const msg = await r.text();
-            alert({{tjs "deploy.console_err_close"}} + msg);
+            adwAlert({{tjs "deploy.console_err_close"}} + msg);
           }
         } catch(e) {
-          alert({{tjs "deploy.console_err_close"}} + e);
+          adwAlert({{tjs "deploy.console_err_close"}} + e);
         } finally {
           this.sessionOpen = false;
           this.open = false;
@@ -305,7 +459,7 @@
 
       async sendRequest() {
         if (!this.sessionOpen) return;
-        if (!this.path.startsWith('/')) { alert('Path must start with /'); return; }
+        if (!this.path.startsWith('/')) { adwAlert({{tjs "js.path_slash"}}); return; }
         this.loading = true;
         const ts = new Date().toLocaleTimeString();
         try {
@@ -316,7 +470,7 @@
           });
           if (!r.ok) {
             const msg = await r.text();
-            alert({{tjs "deploy.console_err_request"}} + msg);
+            adwAlert({{tjs "deploy.console_err_request"}} + msg);
             return;
           }
           const d = await r.json();
@@ -336,7 +490,7 @@
             if (pane) pane.scrollTop = pane.scrollHeight;
           });
         } catch(e) {
-          alert({{tjs "deploy.console_err_request"}} + e);
+          adwAlert({{tjs "deploy.console_err_request"}} + e);
         } finally {
           this.loading = false;
         }
@@ -352,10 +506,52 @@
     const finals = new Set(['done', 'failed', 'canceled', 'removed']);
     if (finals.has(stateEl.textContent.trim())) return;
 
+    const STAGES = {{.StageLabels}};
+    const lastLine = document.getElementById('last-line');
+    const ago = {{tjs "feedback.ago"}};
+    function human(sec) {
+      if (sec < 60) return sec + ' s';
+      if (sec < 3600) return Math.floor(sec / 60) + ' min';
+      const m = Math.floor(sec / 60) % 60;
+      return Math.floor(sec / 3600) + ' h ' + (m < 10 ? '0' : '') + m;
+    }
+    // Ticks every second: time in the current step per node, and age of the
+    // last log line (a silent log is what makes a stuck install visible).
+    function tick() {
+      const now = Date.now();
+      document.querySelectorAll('.step-since').forEach(el => {
+        const st = el.dataset.stepName;
+        if (!el.dataset.since || st === 'ready' || st === 'failed') { el.textContent = ''; return; }
+        el.textContent = '· ' + human(Math.max(0, Math.round((now - Date.parse(el.dataset.since)) / 1000)));
+      });
+      if (lastLine && lastLine.dataset.at) {
+        lastLine.hidden = false;
+        lastLine.lastElementChild.textContent = ago.replace('{n}', human(Math.max(0, Math.round((now - Date.parse(lastLine.dataset.at)) / 1000))));
+      }
+    }
+    tick();
+    const ticker = setInterval(tick, 1000);
+
     const es = new EventSource("/deploy/{{.Deployment.ID}}/stream");
     es.addEventListener('log', e => {
+      if (lastLine) lastLine.dataset.at = new Date().toISOString();
+      if (window.adwLogAppend) { window.adwLogAppend(log, e.data); return; }
       log.textContent += e.data + "\n";
       log.scrollTop = log.scrollHeight;
+    });
+    // Wiring sub-step reached: the previous one is done, this one runs.
+    es.addEventListener('stage', e => {
+      let d; try { d = JSON.parse(e.data); } catch (_) { return; }
+      const box = document.getElementById('wire-stages');
+      if (!box) return;
+      box.querySelectorAll('[data-stage]').forEach(c => { c.className = 'ad-chip ' + window.chipClass('done'); });
+      const chip = document.createElement('span');
+      chip.className = 'ad-chip ' + window.chipClass('running');
+      chip.dataset.stage = d.name;
+      chip.innerHTML = '<span class="dot"></span>';
+      chip.append(STAGES[d.name] || d.name);
+      box.insertBefore(chip, document.getElementById('wire-waiting'));
+      document.getElementById('wire-waiting').hidden = true;
     });
     // Live per-node status: chip colour by step (mirrors the server template via window.chipClass).
     es.addEventListener('node', e => {
@@ -365,6 +561,11 @@
         badge.className = 'ad-chip ' + window.chipClass(d.step);
         badge.innerHTML = '<span class="dot"></span>';
         badge.append(d.step);
+      }
+      const since = document.querySelector('.step-since[data-i="' + d.i + '"]');
+      if (since) {
+        since.dataset.stepName = d.step;
+        if (d.step_since) since.dataset.since = d.step_since;
       }
       if (d.vm_id) {
         const vmCell = document.querySelector('[data-vmid="' + d.i + '"]');
@@ -396,6 +597,8 @@
       stateEl.append(e.data);
       if (finals.has(e.data)) {
         es.close();
+        clearInterval(ticker);
+        if (window.adwTabState) window.adwTabState(e.data);
         // Reload to refresh the server-rendered node status table.
         setTimeout(() => location.reload(), 800);
       }
@@ -406,3 +609,7 @@
 
 </div>
 {{end}}
+
+{{define "reconnect_fields"}}{{range .}}<label class="block"><span class="ad-flabel">{{t (printf "deploy.%s" .)}}</span>
+            <input name="{{.}}" type="password" autocomplete="off" class="ad-input mono"></label>
+          {{end}}{{end}}

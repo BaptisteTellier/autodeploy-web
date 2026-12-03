@@ -1,0 +1,10 @@
+{{define "media_tabs"}}
+<div role="tablist" style="display:flex;gap:6px;margin-bottom:16px;border-bottom:1px solid var(--line);">
+  <a role="tab" href="/media/workspace" aria-selected="{{if eq . "source"}}true{{else}}false{{end}}"
+     style="padding:8px 14px;font-size:13px;text-decoration:none;{{if eq . "source"}}color:var(--ink);font-weight:600;border-bottom:2px solid var(--vg);{{else}}color:var(--muted);{{end}}">
+    <span class="mi" style="font-size:16px;vertical-align:-3px;">album</span> {{t "media.tab_source"}}</a>
+  <a role="tab" href="/media/output" aria-selected="{{if eq . "built"}}true{{else}}false{{end}}"
+     style="padding:8px 14px;font-size:13px;text-decoration:none;{{if eq . "built"}}color:var(--ink);font-weight:600;border-bottom:2px solid var(--vg);{{else}}color:var(--muted);{{end}}">
+    <span class="mi" style="font-size:16px;vertical-align:-3px;">inventory_2</span> {{t "media.tab_built"}}</a>
+</div>
+{{end}}

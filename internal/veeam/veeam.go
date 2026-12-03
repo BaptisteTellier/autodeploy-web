@@ -19,6 +19,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -70,6 +71,31 @@ func New(cfg Config) *Client {
 
 func (c *Client) url(path string) string { return strings.TrimRight(c.cfg.BaseURL, "/") + path }
 
+// ErrPasswordChangeRequired is wrapped by Authenticate when the appliance
+// refuses the login because the (temporary) password must be changed first. The
+// seed-deploy readiness check treats it as "the configuration was applied".
+//
+// LAB-DEPENDENT (design open question 1): the wording below is a best guess. If
+// the lab shows the appliance answers differently, change looksLikePasswordChange
+// only; callers rely on errors.Is(err, ErrPasswordChangeRequired).
+var ErrPasswordChangeRequired = errors.New("veeam: password change required")
+
+// looksLikePasswordChange reports whether an error body from the token endpoint
+// says the password must be changed or has expired. It is deliberately strict:
+// a plain "invalid password" must not match.
+func looksLikePasswordChange(msg string) bool {
+	m := strings.ToLower(msg)
+	if !strings.Contains(m, "password") {
+		return false
+	}
+	for _, w := range []string{"must be changed", "change required", "change the password", "password change", "expired", "temporary"} {
+		if strings.Contains(m, w) {
+			return true
+		}
+	}
+	return false
+}
+
 // Authenticate performs the OAuth2 password grant and stores the bearer token.
 func (c *Client) Authenticate(ctx context.Context) error {
 	form := url.Values{
@@ -92,12 +118,16 @@ func (c *Client) Authenticate(ctx context.Context) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
-		return apiError("POST", c.url("/api/oauth2/token"), resp)
+		err := apiError("POST", c.url("/api/oauth2/token"), resp)
+		if looksLikePasswordChange(err.Error()) {
+			return fmt.Errorf("%w: %v", ErrPasswordChangeRequired, err)
+		}
+		return err
 	}
 	var out struct {
 		AccessToken string `json:"access_token"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+	if err := decodeLimited(resp.Body, &out); err != nil {
 		return err
 	}
 	if out.AccessToken == "" {
@@ -155,7 +185,7 @@ func (c *Client) doOnce(ctx context.Context, method, path string, body, out any,
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusUnauthorized && allowReauth && c.cfg.Username != "" {
 		// Drain and discard the 401 body before re-authenticating.
-		_, _ = io.Copy(io.Discard, resp.Body)
+		drainLimited(resp.Body)
 		if err := c.reauthenticate(ctx, tok); err != nil {
 			return fmt.Errorf("veeam: re-authenticate after 401: %w", err)
 		}
@@ -165,10 +195,35 @@ func (c *Client) doOnce(ctx context.Context, method, path string, body, out any,
 		return apiError(method, path, resp)
 	}
 	if out != nil {
-		return json.NewDecoder(resp.Body).Decode(out)
+		return decodeLimited(resp.Body, out)
 	}
-	_, _ = io.Copy(io.Discard, resp.Body)
+	drainLimited(resp.Body)
 	return nil
+}
+
+// maxJSONRespBytes caps every decoded JSON response: whoever answers at an
+// appliance IP cannot make the server buffer an unbounded body.
+const maxJSONRespBytes = 8 << 20
+
+// errRespTooLarge is returned when a response exceeds maxJSONRespBytes.
+var errRespTooLarge = fmt.Errorf("veeam: response exceeded %d MiB", maxJSONRespBytes>>20)
+
+// decodeLimited decodes JSON from r, reading at most maxJSONRespBytes. The
+// size check runs before any decode error is reported, so an oversized body
+// yields errRespTooLarge rather than a truncation error.
+func decodeLimited(r io.Reader, out any) error {
+	lr := &io.LimitedReader{R: r, N: maxJSONRespBytes + 1}
+	err := json.NewDecoder(lr).Decode(out)
+	if lr.N <= 0 {
+		return errRespTooLarge
+	}
+	return err
+}
+
+// drainLimited discards at most maxJSONRespBytes of r (keep-alive reuse
+// without letting a peer stream forever).
+func drainLimited(r io.Reader) {
+	_, _ = io.CopyN(io.Discard, r, maxJSONRespBytes)
 }
 
 // reauthenticate coalesces concurrent re-auth attempts: if another goroutine
@@ -948,7 +1003,7 @@ func (c *Client) rawOnce(ctx context.Context, method, path string, body []byte, 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusUnauthorized && allowReauth && c.cfg.Username != "" {
-		_, _ = io.Copy(io.Discard, resp.Body)
+		drainLimited(resp.Body)
 		if err := c.reauthenticate(ctx, tok); err != nil {
 			return 0, nil, fmt.Errorf("veeam: re-authenticate after 401: %w", err)
 		}

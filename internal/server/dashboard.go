@@ -1,13 +1,14 @@
 package server
 
 import (
-	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
+	"github.com/BaptisteTellier/autodeploy-web/internal/config"
 	"github.com/BaptisteTellier/autodeploy-web/internal/deploy"
 )
 
@@ -47,61 +48,52 @@ func listSourceISOs(dir string) []isoFile {
 	return out
 }
 
-// handleIndex renders the dashboard at "/" — the launcher (Launchpad) and an
-// ops overview (Console), toggled client-side. The expert build form lives at
-// /new (handleNewJob).
+// handleIndex renders the dashboard at "/": a "running / needs attention"
+// strip, the launch cards and the recent lists. The expert build form lives
+// at /new (handleNewJob).
+// handleIndex must only be registered as "GET /{$}". Registered as "GET /"
+// it would also answer every unknown path, which once let /static%2Fx reach the
+// dashboard without a session.
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	jobs := s.deps.JobManager.List() // newest first
 	var deps []deploy.View
 	if s.deps.DeployManager != nil {
 		deps = s.deps.DeployManager.List() // newest first
 	}
-	isos := listSourceISOs(filepath.Join(s.deps.DataDir, "iso"))
 
-	// --- KPIs -------------------------------------------------------------
-	jobsDone := 0
-	for _, j := range jobs {
-		if string(j.State) == "done" {
-			jobsDone++
-		}
-	}
-	depsDone, depsFinished, depsRunning := 0, 0, 0
+	// "Needs attention": running deployments and failures of the last 24 h.
+	var attention []deploy.View
+	cutoff := time.Now().Add(-24 * time.Hour)
 	for _, d := range deps {
-		switch d.State {
-		case deploy.StateDone:
-			depsDone++
-			depsFinished++
-		case deploy.StateFailed, deploy.StateCanceled, deploy.StateRemoved:
-			depsFinished++
-		case deploy.StateRunning, deploy.StatePending:
-			depsRunning++
+		running := d.State == deploy.StateRunning || d.State == deploy.StatePending
+		failedRecently := d.State == deploy.StateFailed && d.FinishedAt.After(cutoff)
+		if running || failedRecently {
+			attention = append(attention, d)
 		}
 	}
-	successRate := 0
-	if depsFinished > 0 {
-		successRate = depsDone * 100 / depsFinished
+
+	// First-run checklist: hidden once a deployment ended "done". A source ISO
+	// counts as present when an ISO is staged or a configuration-disk build
+	// exists (that method needs no ISO to build).
+	check := map[string]bool{}
+	check["ISO"] = len(listSourceISOs(filepath.Join(s.deps.DataDir, "iso"))) > 0
+	for _, j := range jobs {
+		if j.Method == config.MethodSeed {
+			check["ISO"] = true
+		}
 	}
-	var isoBytes int64
-	for _, f := range isos {
-		isoBytes += f.Size
+	check["Licence"] = len(listDir(filepath.Join(s.deps.DataDir, "license"), []string{".lic"})) > 0
+	check["Build"] = len(jobs) > 0
+	for _, d := range deps {
+		if d.State == deploy.StateDone {
+			check["Deploy"] = true
+		}
 	}
 
 	s.render(w, r, "views/dashboard.html", map[string]any{
-		"RecentJobs":  firstN(jobs, 5),
-		"RecentDeps":  firstN(deps, 5),
-		"SourceISOs":  isos,
-		"KPIIsos":     len(jobs),
-		"KPIIsosMeta": fmt.Sprintf("%d succeeded", jobsDone),
-		"KPIDeploys":  len(deps),
-		"KPIRunning":  depsRunning,
-		"KPISuccess":  successRate,
-		"KPISuccessMeta": func() string {
-			if depsFinished == 0 {
-				return "no runs yet"
-			}
-			return fmt.Sprintf("%d of %d done", depsDone, depsFinished)
-		}(),
-		"KPISources":  len(isos),
-		"KPISourceSz": isoBytes,
+		"Check":      check,
+		"Attention":  attention,
+		"RecentJobs": firstN(jobs, 5),
+		"RecentDeps": firstN(deps, 5),
 	})
 }

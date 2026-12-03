@@ -185,7 +185,7 @@ configurable — see the env-var table below).
 This is where ISOs, outputs, configs and the credential file live:
 
 ```bash
-sudo mkdir -p /data/iso /data/output /data/license /data/conf /data/configs /data/work
+sudo mkdir -p /data/iso /data/output /data/license /data/configs /data/work
 sudo chown -R "$USER" /data
 ```
 
@@ -194,7 +194,6 @@ sudo chown -R "$USER" /data
 | `/data/iso/` | **Drop your Veeam source ISO here** |
 | `/data/output/` | Generated ISOs and per-job config/kickstart files |
 | `/data/license/` | Optional Veeam `.lic` file |
-| `/data/conf/` | Optional RestoreConfig files (`unattended.xml`, …) |
 | `/data/configs/` | Saved form configurations |
 | `/data/work/` | Temporary build staging (auto-cleaned on start) |
 
@@ -238,12 +237,10 @@ Environment=AUTODEPLOY_DIR=/opt/autodeploy
 Environment=PS_SCRIPT=autodeploy.ps1
 Environment=WORKER_CONCURRENCY=1
 Environment=TZ=Europe/Paris
-# Authentication is ON by default; on first launch open the UI to set a password.
-# To pre-set it non-interactively, uncomment ONE of:
+# Authentication is always on; on first launch open the UI to set a password
+# (keep the port firewalled until then). To pre-set it, uncomment ONE of:
 # Environment=ADMIN_PASSWORD_HASH=<bcrypt-hash>
 # Environment=ADMIN_PASSWORD=<plaintext-password>
-# To disable auth entirely (ONLY behind your own proxy / on localhost):
-# Environment=AUTH_DISABLED=true
 
 [Install]
 WantedBy=multi-user.target
@@ -286,7 +283,7 @@ sudo git -C /opt/autodeploy pull
 | `go: unknown … go1.25` / build errors about Go version | Go too old — install Go 1.25 (see note in Step 1). |
 | ISO build stops with `xorriso`/`rsync` not found | Step 1 didn't install them, or they're not on the service's `PATH`. |
 | Web UI unreachable from another machine | Open port 8080 in the VM firewall (`sudo ufw allow 8080/tcp`) and confirm `LISTEN_ADDR=:8080` (not `127.0.0.1:8080`). |
-| Forgot the admin password | `sudo rm /data/auth.json && sudo systemctl restart autodeploy-web` → you'll be sent back to `/setup`. |
+| Forgot the admin password | Set `Environment=ADMIN_PASSWORD=<new>` in the unit and `sudo systemctl daemon-reload && sudo systemctl restart autodeploy-web`. Deleting `/data/auth.json` also works but re-opens `/setup` to anyone who reaches the port: only do it with the port firewalled. |
 
 ---
 
@@ -362,9 +359,8 @@ These are read by the server at startup (see `cmd/autodeploy-web/main.go`):
 | `PS_SCRIPT` | `autodeploy.ps1` | Name of the PowerShell script inside `AUTODEPLOY_DIR`. |
 | `WORKER_CONCURRENCY` | `1` | Parallel ISO builds. Raise carefully — builds are disk-heavy. |
 | `TZ` | `Europe/Paris` | Timezone for timestamps. |
-| `AUTH_DISABLED` | `false` | Set `true` to turn off the built-in login (only behind your own proxy / on localhost). |
 | `ADMIN_PASSWORD_HASH` | — | Pre-provision the admin login with a bcrypt hash (skips first-run setup). Generate with: `docker run --rm httpd:alpine htpasswd -nbBC 12 x 'yourpassword' \| cut -d: -f2`. |
-| `ADMIN_PASSWORD` | — | Pre-provision with a plaintext password (hashed at startup; prefer the hash). |
+| `ADMIN_PASSWORD` | — | Pre-provision with a plaintext password (hashed at startup, at most 72 bytes; prefer the hash). |
 
 ---
 

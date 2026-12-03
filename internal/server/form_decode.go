@@ -1,6 +1,8 @@
 package server
 
 import (
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -12,7 +14,13 @@ import (
 // checkboxes default to false (HTML semantics). String arrays come in as
 // comma- or newline-separated values.
 func configFromForm(r *http.Request) (config.Config, error) {
+	// install_method=seed selects the configuration-disk method. Anything else,
+	// including a missing value (the wizard has none until S5), is legacy.
+	seed := strings.TrimSpace(r.FormValue("install_method")) == "seed"
 	c := config.Defaults()
+	if seed {
+		c = config.SeedDefaults()
+	}
 
 	get := func(k string) string { return strings.TrimSpace(r.FormValue(k)) }
 	getBool := func(k string) bool {
@@ -49,6 +57,10 @@ func configFromForm(r *http.Request) (config.Config, error) {
 			return nil
 		}
 		return config.FlexStringArray(out)
+	}
+
+	if seed {
+		return seedFromForm(c, r, get, getBool, getInt, getArray)
 	}
 
 	// Core
@@ -119,9 +131,6 @@ func configFromForm(r *http.Request) (config.Config, error) {
 		c.VCSPLogin = get("VCSPLogin")
 		c.VCSPPassword = get("VCSPPassword")
 
-		// Restore
-		c.RestoreConfig = getBool("RestoreConfig")
-		c.ConfigPasswordSo = get("ConfigPasswordSo")
 	}
 
 	// VIA-only — only read for VIA appliance types
@@ -132,5 +141,93 @@ func configFromForm(r *http.Request) (config.Config, error) {
 	// Debug
 	c.Debug = getBool("Debug")
 
+	return c, nil
+}
+
+// seedFromForm reads the seed fields of the expert form onto c (SeedDefaults).
+// Legacy-only fields (ISO names, GrubTimeout, keyboard, timezone, hosts, node
+// exporter, syslog, VCSP, debug) are left untouched: the method card hides them.
+func seedFromForm(c config.Config, r *http.Request,
+	get func(string) string, getBool func(string) bool, getInt func(string, int) int,
+	getArray func(string) config.FlexStringArray) (config.Config, error) {
+
+	if v := get("ApplianceType"); v != "" {
+		c.ApplianceType = v
+	}
+	if v := get("InstallMode"); v != "" {
+		c.InstallMode = v
+	}
+	if v := get("Hostname"); v != "" {
+		c.Hostname = v
+	}
+
+	// Network. static_adapter picks how the static address is matched to the
+	// adapter: "mac" (default) keeps MacAddress, "name" keeps InterfaceName.
+	c.UseDHCP = getBool("UseDHCP")
+	c.StaticIP = get("StaticIP")
+	c.Subnet = get("Subnet")
+	c.Gateway = get("Gateway")
+	c.DNSServers = getArray("DNSServers")
+	c.MacAddress, c.InterfaceName = "", ""
+	if !c.UseDHCP {
+		if get("static_adapter") == "name" {
+			c.InterfaceName = get("InterfaceName")
+		} else {
+			c.MacAddress = get("MacAddress")
+		}
+	}
+
+	// Accounts
+	c.VeeamAdminPassword = get("VeeamAdminPassword")
+	c.VeeamAdminMfaSecretKey = get("VeeamAdminMfaSecretKey")
+	c.VeeamAdminIsMfaEnabled = config.FlexBool(getBool("VeeamAdminIsMfaEnabled"))
+	c.VeeamAdminIsTempPassword = config.FlexBool(getBool("VeeamAdminIsTempPassword"))
+	c.VeeamSoIsTempPassword = config.FlexBool(getBool("VeeamSoIsTempPassword"))
+	c.VeeamSoIsEnabled = config.FlexBool(getBool("VeeamSoIsEnabled"))
+	c.VeeamSoPassword = get("VeeamSoPassword")
+	c.VeeamSoMfaSecretKey = get("VeeamSoMfaSecretKey")
+	c.VeeamSoIsMfaEnabled = config.FlexBool(getBool("VeeamSoIsMfaEnabled"))
+	c.VeeamSoRecoveryToken = get("VeeamSoRecoveryToken")
+
+	// Domain join (VSA only: the script refuses it elsewhere). Both credentials
+	// are passed on as typed; the script checks "exactly one".
+	if c.ApplianceType == "VSA" {
+		c.DomainAddress = get("DomainAddress")
+		c.DomainOneTimePassword = get("DomainOneTimePassword")
+		c.DomainKerberosTicketBase64 = get("DomainKerberosTicketBase64")
+		c.DomainComputerOU = get("DomainComputerOU")
+	}
+
+	// Options
+	c.NtpServer = getArray("NtpServer")
+	c.NtpRunSync = config.FlexBool(getBool("NtpRunSync"))
+	c.NtpStrict = config.FlexBool(getBool("NtpStrict"))
+	if c.ApplianceType == "VSA" {
+		c.ExternalManagersInstallationEnabled = getBool("ExternalManagersInstallationEnabled")
+		c.ExternalManagersInstallationTimeout = getInt("ExternalManagersInstallationTimeout", c.ExternalManagersInstallationTimeout)
+		c.HighAvailabilityEnabled = getBool("HighAvailabilityEnabled")
+		c.HighAvailabilityTimeout = getInt("HighAvailabilityTimeout", c.HighAvailabilityTimeout)
+		c.LicenseVBRTune = getBool("LicenseVBRTune")
+		c.LicenseFile = get("LicenseFile")
+	} else {
+		c.VIASingleDisk = getBool("VIASingleDisk")
+	}
+
+	// Users is a hidden JSON field written by the users editor. Bad JSON is a
+	// 400. MFA fields only make sense for Host Administrator and Security
+	// Officer; isTempPassword stays nil unless the field is present.
+	if raw := strings.TrimSpace(r.FormValue("Users")); raw != "" {
+		var users []config.SeedUser
+		if err := json.Unmarshal([]byte(raw), &users); err != nil {
+			return c, fmt.Errorf("Users: %w", err)
+		}
+		for i := range users {
+			if users[i].Role != config.RoleHostAdmin && users[i].Role != config.RoleSecurityOfficer {
+				users[i].IsMfaEnabled = nil
+				users[i].MfaSecretKey = ""
+			}
+		}
+		c.Users = users
+	}
 	return c, nil
 }

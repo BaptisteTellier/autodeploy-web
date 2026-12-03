@@ -16,6 +16,7 @@ import (
 	"github.com/BaptisteTellier/autodeploy-web/internal/craftapi"
 	"github.com/BaptisteTellier/autodeploy-web/internal/deploy"
 	"github.com/BaptisteTellier/autodeploy-web/internal/job"
+	"github.com/BaptisteTellier/autodeploy-web/internal/secretbox"
 	"github.com/BaptisteTellier/autodeploy-web/internal/server"
 )
 
@@ -47,6 +48,10 @@ func main() {
 	if err := config.EnsureDataLayout(dataDir); err != nil {
 		log.Fatalf("data layout: %v", err)
 	}
+	// Tighten modes of files written before 0600/0700 became the default.
+	if changed, failed := config.TightenModes(dataDir); changed > 0 || failed > 0 {
+		log.Printf("data dir permissions: %d tightened, %d could not be changed", changed, failed)
+	}
 
 	settingsPath := filepath.Join(dataDir, "settings.json")
 	settings := config.LoadSettings(settingsPath)
@@ -55,7 +60,7 @@ func main() {
 	// recreate the empty work directory so it's ready for new jobs.
 	workDir := filepath.Join(dataDir, "work")
 	_ = os.RemoveAll(workDir)
-	_ = os.MkdirAll(workDir, 0o755)
+	_ = os.MkdirAll(workDir, 0o700)
 
 	store := config.NewStore(dataDir + "/configs")
 
@@ -82,10 +87,25 @@ func main() {
 
 	deployMgr := deploy.NewManager(deployStore)
 	deployMgr.SetKeepCompleted(settings.MaxHistory)
+	deployMgr.SetWorkDir(workDir) // seed deployments keep their temporary seed copy here
 	deployPresets := deploy.NewPresetStore(filepath.Join(dataDir, "deploy-presets"))
 	craftPresets := craftapi.NewPresetStore(filepath.Join(dataDir, "craft-presets"))
+	// Saved connections. Their passwords are sealed with data/secrets.key; when
+	// that key cannot be opened, connections still save, without passwords.
+	secretBox, err := secretbox.Open(dataDir)
+	if err != nil {
+		log.Printf("saved passwords disabled: %v", err)
+		secretBox = nil
+	}
+	connections := deploy.NewConnectionStore(filepath.Join(dataDir, "connections"), secretBox)
 
-	srv := server.New(server.Deps{
+	// ADMIN_PASSWORD longer than bcrypt's 72-byte limit would be dropped and leave
+	// /setup open: refuse to start instead.
+	if err := server.ValidateEnvPassword(os.Getenv("ADMIN_PASSWORD")); err != nil {
+		log.Fatalf("auth: %v", err)
+	}
+
+	srv, err := server.New(server.Deps{
 		Version:       version,
 		Commit:        shortCommit(),
 		BuildDate:     date,
@@ -97,16 +117,30 @@ func main() {
 		DeployManager: deployMgr,
 		DeployPresets: deployPresets,
 		CraftPresets:  craftPresets,
+		Connections:   connections,
 
-		AuthDisabled:      envBool("AUTH_DISABLED", false),
 		AdminPasswordHash: os.Getenv("ADMIN_PASSWORD_HASH"),
 		AdminPassword:     os.Getenv("ADMIN_PASSWORD"),
 	})
+	if err != nil {
+		log.Fatalf("auth: %v", err)
+	}
+
+	// AUTH_DISABLED was removed: the login is always on. Refuse to start when it
+	// is still set and no password exists, because /setup would then be open to
+	// the first LAN visitor.
+	if envBool("AUTH_DISABLED", false) {
+		log.Printf("WARNING: AUTH_DISABLED is no longer supported and is ignored; the admin login is always required")
+		if !srv.PasswordConfigured() {
+			log.Fatalf("auth: AUTH_DISABLED is set but no admin password is configured; set ADMIN_PASSWORD (or ADMIN_PASSWORD_HASH) or run /setup on a firewalled port first")
+		}
+	}
 
 	httpSrv := &http.Server{
 		Addr:              addr,
 		Handler:           srv.Routes(),
 		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
 	}
 
 	go func() {
@@ -124,7 +158,14 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_ = httpSrv.Shutdown(ctx)
-	deployMgr.Shutdown(ctx)
+	// A seed deployment's run-end clean-up (detach the CDs, delete the seed from
+	// the hypervisor) can take up to 2 minutes, so the deploy manager gets its own
+	// 2.5-minute deadline instead of sharing the 10-second one. The container
+	// needs stop_grace_period: 3m for this to finish. A clean-up cut short leaves
+	// the seed "pending" and the deployment page shows the banner.
+	deployCtx, deployCancel := context.WithTimeout(context.Background(), 150*time.Second)
+	defer deployCancel()
+	deployMgr.Shutdown(deployCtx)
 	mgr.Shutdown(ctx)
 	log.Println("bye")
 }

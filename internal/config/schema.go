@@ -29,6 +29,9 @@ import (
 // A missed file fails silently: the field decodes to its zero value.
 type Config struct {
 	// --- Core
+	// LegacyISOPatch selects the install method: true = customised Veeam ISO.
+	LegacyISOPatch StrictBool `json:"LegacyISOPatch"`
+
 	SourceISO       string `json:"SourceISO"`
 	OutputISO       string `json:"OutputISO"`
 	ApplianceType   string `json:"ApplianceType"` // VSA | VIA | VIAVMware | VIAHR
@@ -92,15 +95,52 @@ type Config struct {
 	VCSPLogin      string `json:"VCSPLogin"`
 	VCSPPassword   string `json:"VCSPPassword"`
 
-	// --- Config restore
-	RestoreConfig    bool   `json:"RestoreConfig"`
-	ConfigPasswordSo string `json:"ConfigPasswordSo"`
-
 	// --- VIA-only
 	VIASingleDisk bool `json:"VIASingleDisk"`
 
 	// --- Debug
 	Debug bool `json:"Debug"`
+
+	// --- Seed-only keys (cloud-init configuration disk, script v2.10+).
+	// Every one has omitempty so a legacy config, whose seed fields are zero,
+	// marshals exactly as before. The seed writer sets the booleans explicitly.
+	SeedISO                    string     `json:"SeedISO,omitempty"`
+	InstallMode                string     `json:"InstallMode,omitempty"` // install | reinstall | none
+	MacAddress                 string     `json:"MacAddress,omitempty"`
+	InterfaceName              string     `json:"InterfaceName,omitempty"` // experimental
+	NtpStrict                  FlexBool   `json:"NtpStrict,omitempty"`
+	VeeamAdminIsTempPassword   FlexBool   `json:"VeeamAdminIsTempPassword,omitempty"`
+	VeeamSoIsTempPassword      FlexBool   `json:"VeeamSoIsTempPassword,omitempty"`
+	DomainAddress              string     `json:"DomainAddress,omitempty"`
+	DomainOneTimePassword      string     `json:"DomainOneTimePassword,omitempty"`
+	DomainKerberosTicketBase64 string     `json:"DomainKerberosTicketBase64,omitempty"`
+	DomainComputerOU           string     `json:"DomainComputerOU,omitempty"`
+	Users                      []SeedUser `json:"Users,omitempty"`
+}
+
+// SeedUser is one entry of the seed "Users" array. The script hashes every
+// password itself, so there is no isPasswordCrypted field. Pointer booleans
+// distinguish "absent" from false: the script treats an absent isTempPassword
+// as true and rejects isMfaEnabled for the User and Service Account roles.
+type SeedUser struct {
+	Name         string   `json:"name"`
+	Password     string   `json:"password"`
+	Role         string   `json:"role"`
+	Description  string   `json:"description,omitempty"`
+	IsTempPass   *bool    `json:"isTempPassword,omitempty"`
+	IsMfaEnabled *bool    `json:"isMfaEnabled,omitempty"`
+	MfaSecretKey string   `json:"mfaSecretKey,omitempty"`
+	VbrRoles     []string `json:"vbrRoles,omitempty"`
+	APIKeys      []APIKey `json:"apiKeys,omitempty"`
+}
+
+// APIKey is one API key of a Host Administrator user.
+type APIKey struct {
+	Value        string   `json:"value"`
+	Name         string   `json:"name"`
+	Description  string   `json:"description,omitempty"`
+	Scopes       []string `json:"scopes,omitempty"`
+	ValidForDays int      `json:"validForDays,omitempty"`
 }
 
 // FlexBool accepts both real booleans and "true"/"false" strings (the PS1
@@ -170,4 +210,28 @@ func (s FlexStringArray) MarshalJSON() ([]byte, error) {
 		return []byte(`[]`), nil
 	}
 	return json.Marshal([]string(s))
+}
+
+// StrictBool accepts the JSON booleans and the lower-case strings "true" and
+// "false" (as autodeploy.ps1 does for LegacyISOPatch), and rejects anything
+// else. It always serialises as a real JSON boolean.
+type StrictBool bool
+
+func (b *StrictBool) UnmarshalJSON(data []byte) error {
+	switch string(data) {
+	case "true", `"true"`:
+		*b = true
+		return nil
+	case "false", `"false"`:
+		*b = false
+		return nil
+	}
+	return fmt.Errorf("StrictBool: cannot parse %s", string(data))
+}
+
+func (b StrictBool) MarshalJSON() ([]byte, error) {
+	if b {
+		return []byte("true"), nil
+	}
+	return []byte("false"), nil
 }

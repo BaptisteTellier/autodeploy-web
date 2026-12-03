@@ -12,7 +12,7 @@ with JSON configs, the migration is a no-op:
 
 - The set of JSON keys is **identical** — `autodeploy-web` consumes the same schema as the upstream PS1 v2.8.
 - The output ISO is bit-for-bit identical to what you'd get running the PS1 locally with the same JSON (the same `autodeploy.ps1` is executed inside the container).
-- All side files (`license/`, `conf/`, `offline_repo/` if needed in older versions) work the same — they're mounted as volumes.
+- Side files (`license/`, `offline_repo/` if needed in older versions) work the same — they're mounted as volumes.
 
 ## What is different
 

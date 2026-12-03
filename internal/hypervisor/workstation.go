@@ -2,11 +2,9 @@ package hypervisor
 
 import (
 	"context"
-	"encoding/base64"
 	"fmt"
 	"io"
 	"net"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -55,10 +53,16 @@ type Workstation struct {
 	client   *winrm.Client  // lazily initialised; guarded by mu
 	vncPorts map[string]int // vmxPath → VNC port; guarded by mu
 	nextPort int            // next VNC port to hand out; guarded by mu
+
+	// runner, when set, replaces the WinRM call (tests only).
+	runner func(ctx context.Context, script string) (string, error)
 }
 
-// compile-time assertion that *Workstation satisfies the Hypervisor interface.
-var _ Hypervisor = (*Workstation)(nil)
+// compile-time assertions that *Workstation satisfies the interfaces.
+var (
+	_ Hypervisor  = (*Workstation)(nil)
+	_ SeedCapable = (*Workstation)(nil)
+)
 
 // NewWorkstation constructs a Workstation backend from cfg, applying defaults
 // and validating required fields.
@@ -83,6 +87,11 @@ func NewWorkstation(cfg WorkstationConfig) (*Workstation, error) {
 	}
 	if cfg.VNet == "" {
 		return nil, fmt.Errorf("workstation: VNet is required")
+	}
+	// VNet is written raw into the .vmx, which is sent inside a PowerShell
+	// here-string: only the standard vmnetN names are accepted.
+	if !vnetRe.MatchString(cfg.VNet) {
+		return nil, fmt.Errorf("workstation: VNet %q must look like vmnet0, vmnet8, …", cfg.VNet)
 	}
 
 	return &Workstation{
@@ -139,9 +148,9 @@ func (w *Workstation) getClient() (*winrm.Client, error) {
 		nil, nil, nil,
 		0,
 	)
-	// Raise the WinRM envelope from the 150 KB default so the chunked ISO upload's
-	// per-command payload isn't truncated client-side (server still caps at its
-	// MaxEnvelopeSizekb, default 500 KB — UploadISO keeps chunks small to fit).
+	// Raise the WinRM envelope from the 150 KB default (the server still caps at
+	// its MaxEnvelopeSizekb, default 500 KB — winrmUpload keeps each stdin Send
+	// request around 256 KB).
 	params := winrm.NewParameters("PT60S", "en-US", 1024*1024)
 	c, err := winrm.NewClientWithParameters(ep, w.cfg.Username, w.cfg.Password, params)
 	if err != nil {
@@ -159,11 +168,22 @@ func (w *Workstation) getClient() (*winrm.Client, error) {
 // vmrun.exe writes its error messages to stdout rather than stderr, so stderr
 // alone is often empty on failure — both streams are surfaced.
 func (w *Workstation) runPS(ctx context.Context, script string) (string, error) {
+	return w.runPSInput(ctx, script, nil)
+}
+
+// runPSInput is runPS with the script's stdin fed from stdin (nil for none).
+func (w *Workstation) runPSInput(ctx context.Context, script string, stdin io.Reader) (string, error) {
+	if w.runner != nil {
+		if stdin != nil {
+			_, _ = io.Copy(io.Discard, stdin)
+		}
+		return w.runner(ctx, script)
+	}
 	c, err := w.getClient()
 	if err != nil {
 		return "", err
 	}
-	stdout, stderr, code, err := c.RunPSWithContext(ctx, script)
+	stdout, stderr, code, err := runWinRMPS(ctx, c, script, stdin)
 	if err != nil {
 		return "", fmt.Errorf("workstation: winrm transport: %w", err)
 	}
@@ -183,81 +203,12 @@ func (w *Workstation) runPS(ctx context.Context, script string) (string, error) 
 	return strings.TrimSpace(stdout), nil
 }
 
-// UploadISO transfers a local ISO to the host's ISODir via WinRM using
-// base64-chunked upload (same approach as hyperv.go). The first chunk creates
-// (or truncates) the destination file; subsequent chunks append.
+// UploadISO transfers a local ISO to the host's ISODir over WinRM, streamed
+// on the remote command's stdin like the Hyper-V backend (see winrmUpload).
 func (w *Workstation) UploadISO(ctx context.Context, localPath string, progress ProgressFunc) (string, error) {
-	// 64 KiB raw → ~235 KB per WinRM command, under the server's default 500 KB
-	// MaxEnvelopeSizekb (a 2 MiB chunk produced a ~2.7 MB command → HTTP 413).
-	const chunkSize = 64 * 1024
-
-	name := filepath.Base(localPath)
-	destPath := w.cfg.ISODir + `\` + name
-
-	f, err := os.Open(localPath)
-	if err != nil {
-		return "", fmt.Errorf("workstation: UploadISO: open %q: %w", localPath, err)
-	}
-	defer func() { _ = f.Close() }()
-
-	st, err := f.Stat()
-	if err != nil {
-		return "", fmt.Errorf("workstation: UploadISO: stat %q: %w", localPath, err)
-	}
-	total := st.Size()
-
-	buf := make([]byte, chunkSize)
-	var done int64
-	first := true
-
-	for {
-		if ctx.Err() != nil {
-			return "", fmt.Errorf("workstation: UploadISO: %w", ctx.Err())
-		}
-
-		n, readErr := f.Read(buf)
-		if n > 0 {
-			chunk := buf[:n]
-			b64 := base64.StdEncoding.EncodeToString(chunk)
-
-			var script string
-			if first {
-				script = fmt.Sprintf(`
-$bytes = [Convert]::FromBase64String('%s')
-$dest  = '%s'
-$dir   = Split-Path $dest
-if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
-[IO.File]::WriteAllBytes($dest, $bytes)
-`, psLit(b64), psLit(destPath))
-				first = false
-			} else {
-				script = fmt.Sprintf(`
-$bytes = [Convert]::FromBase64String('%s')
-$fs = [IO.File]::Open('%s', [IO.FileMode]::Append, [IO.FileAccess]::Write, [IO.FileShare]::None)
-try { $fs.Write($bytes, 0, $bytes.Length) } finally { $fs.Close() }
-`, psLit(b64), psLit(destPath))
-			}
-
-			if _, err := w.runPS(ctx, script); err != nil {
-				return "", fmt.Errorf("workstation: UploadISO: write chunk at offset %d: %w", done, err)
-			}
-
-			done += int64(n)
-			if progress != nil {
-				progress(done, total)
-			}
-		}
-
-		if readErr != nil {
-			if readErr == io.EOF {
-				break
-			}
-			return "", fmt.Errorf("workstation: UploadISO: read %q: %w", localPath, readErr)
-		}
-	}
-
-	if progress != nil {
-		progress(total, total)
+	destPath := w.cfg.ISODir + `\` + filepath.Base(localPath)
+	if err := winrmUpload(ctx, w.runPSInput, localPath, partialName(destPath), destPath, progress); err != nil {
+		return "", fmt.Errorf("workstation: UploadISO: %w", err)
 	}
 	return destPath, nil
 }
@@ -333,7 +284,15 @@ func buildVMX(name string, spec VMSpec, isoPath, vnet string, vncPort int) strin
 	sb.WriteString(`ethernet0.connectionType = "custom"` + "\n")
 	fmt.Fprintf(&sb, `ethernet0.vnet = "%s"`+"\n", vnet)
 	sb.WriteString(`ethernet0.virtualDev = "e1000e"` + "\n")
-	sb.WriteString(`ethernet0.addressType = "generated"` + "\n")
+	if spec.MAC != "" {
+		// Seed deploy: the configuration disk names the adapter by this MAC.
+		// Workstation accepts a static address in 00:50:56:00:00:00-3F:FF:FF
+		// (the range GenerateMAC draws from) without extra keys.
+		sb.WriteString(`ethernet0.addressType = "static"` + "\n")
+		fmt.Fprintf(&sb, `ethernet0.address = "%s"`+"\n", spec.MAC)
+	} else {
+		sb.WriteString(`ethernet0.addressType = "generated"` + "\n")
+	}
 
 	// Default boot order: disk first, CD-ROM second.
 	// Note: on EFI/UEFI VMs, bios.bootOrder is a best-effort hint on
@@ -479,6 +438,100 @@ func (w *Workstation) DetachISO(ctx context.Context, vm VMRef) error {
 	return nil
 }
 
+// SeedCapable CD drives. Slot 0 is the classic sata0:1 drive; the seed is
+// sata0:2 on the same SATA controller.
+const (
+	workstationInstallerCD = "sata0:1"
+	workstationSeedCD      = "sata0:2"
+)
+
+// workstationDetachWhileRunning is the lab-dependent assumption (design open
+// question 5). The .vmx is only edited with the VM powered off: Workstation
+// keeps the running configuration in memory and rewrites the file at power-off,
+// so an edit made while the VM runs is not honoured. A seed deploy detaches the
+// CDs after the install, with the VM running, so the drive is disconnected live
+// with `vmrun disconnectNamedDevice` instead. That releases the ISO (it can then
+// be deleted) but does not change the .vmx: a later power cycle reconnects the
+// drive at start-up if its file still exists, and with the file deleted the
+// drive just stays disconnected (msg.autoAnswer answers the "cannot connect"
+// question). Set it to false to refuse a detach while the VM runs.
+const workstationDetachWhileRunning = true
+
+func workstationCDDevice(slot int) (string, error) {
+	switch slot {
+	case SlotInstaller:
+		return workstationInstallerCD, nil
+	case SlotSeed:
+		return workstationSeedCD, nil
+	}
+	return "", fmt.Errorf("workstation: unknown CD slot %d", slot)
+}
+
+// AttachISOToSlot sets the CD image of slot in the .vmx (slot 0 writes the same
+// sata0:1 keys as AttachISO; slot 1 creates sata0:2). The VM must be powered off.
+func (w *Workstation) AttachISOToSlot(ctx context.Context, vm VMRef, slot int, isoRef string) error {
+	dev, err := workstationCDDevice(slot)
+	if err != nil {
+		return err
+	}
+	if slot == SlotInstaller {
+		return w.AttachISO(ctx, vm, isoRef)
+	}
+	for _, kv := range [][2]string{
+		{dev + ".deviceType", "cdrom-image"},
+		{dev + ".fileName", isoRef},
+		{dev + ".startConnected", "TRUE"},
+		{dev + ".present", "TRUE"},
+	} {
+		if err := w.patchVMXLine(ctx, vm.ID, kv[0], kv[1]); err != nil {
+			return fmt.Errorf("workstation: AttachISOToSlot: %w", err)
+		}
+	}
+	return nil
+}
+
+// DetachISOFromSlot empties CD slot. With the VM off it marks the drive not
+// present in the .vmx; with the VM running it disconnects the drive through
+// vmrun (see workstationDetachWhileRunning). An already empty slot is fine.
+func (w *Workstation) DetachISOFromSlot(ctx context.Context, vm VMRef, slot int) error {
+	dev, err := workstationCDDevice(slot)
+	if err != nil {
+		return err
+	}
+	state, err := w.Status(ctx, vm)
+	if err != nil {
+		return fmt.Errorf("workstation: DetachISOFromSlot: %w", err)
+	}
+	if state != PowerRunning {
+		if err := w.patchVMXLine(ctx, vm.ID, dev+".present", "FALSE"); err != nil {
+			return fmt.Errorf("workstation: DetachISOFromSlot: %w", err)
+		}
+		return nil
+	}
+	if !workstationDetachWhileRunning {
+		return fmt.Errorf("workstation: DetachISOFromSlot: the VM must be powered off to edit its .vmx")
+	}
+	script := fmt.Sprintf("\n$out = & '%s' -T ws disconnectNamedDevice '%s' '%s' 2>&1 | Out-String\n"+
+		"if ($LASTEXITCODE -ne 0 -and $out -notmatch 'not connected|already') { throw $out.Trim() }\n",
+		psLit(w.vmRun()), psLit(vm.ID), dev)
+	if _, err := w.runPS(ctx, script); err != nil {
+		return fmt.Errorf("workstation: DetachISOFromSlot: disconnect %s: %w", dev, err)
+	}
+	return nil
+}
+
+// DeleteISO deletes an uploaded ISO from the host. The path must be a file
+// directly under cfg.ISODir (what UploadISO and FindISO return).
+func (w *Workstation) DeleteISO(ctx context.Context, isoRef string) error {
+	if err := checkWinISORef(w.cfg.ISODir, isoRef); err != nil {
+		return fmt.Errorf("workstation: DeleteISO: %w", err)
+	}
+	if _, err := w.runPS(ctx, winDeleteISOScript(isoRef)); err != nil {
+		return fmt.Errorf("workstation: DeleteISO %q: %w", isoRef, err)
+	}
+	return nil
+}
+
 // SetBootFromCD sets the bios.bootOrder to "cdrom,hdd".
 // Note: EFI boot order on VMware Workstation is best-effort via bios.bootOrder.
 func (w *Workstation) SetBootFromCD(ctx context.Context, vm VMRef) error {
@@ -571,6 +624,10 @@ func (w *Workstation) Status(ctx context.Context, vm VMRef) (PowerState, error) 
 
 // Destroy stops the VM (ignoring errors) then calls vmrun deleteVM. It also
 // best-effort removes the VM directory via Remove-Item.
+//
+// The folder that holds the .vmx must resolve strictly under VMBaseDir (and
+// not be a reparse point) BEFORE vmrun deleteVM runs; otherwise nothing is
+// deleted and Destroy returns an error (see workstationDestroyScript).
 func (w *Workstation) Destroy(ctx context.Context, vm VMRef) error {
 	// Stop (ignore error — VM may already be off).
 	stopScript := fmt.Sprintf(`
@@ -578,15 +635,8 @@ func (w *Workstation) Destroy(ctx context.Context, vm VMRef) error {
 `, psLit(w.vmRun()), psLit(vm.ID))
 	_, _ = w.runPS(ctx, stopScript)
 
-	// Delete the VM via vmrun.
-	vmDir := vmxDir(vm.ID)
-	script := fmt.Sprintf(`
-$ErrorActionPreference = 'Stop'
-& '%s' -T ws deleteVM '%s'
-if (Test-Path '%s') {
-    Remove-Item -Path '%s' -Recurse -Force -ErrorAction SilentlyContinue
-}
-`, psLit(w.vmRun()), psLit(vm.ID), psLit(vmDir), psLit(vmDir))
+	// Delete the VM via vmrun, after the containment check.
+	script := workstationDestroyScript(w.vmRun(), vm.ID, w.cfg.VMBaseDir)
 	if _, err := w.runPS(ctx, script); err != nil {
 		return fmt.Errorf("workstation: Destroy VM %s: %w", vm.ID, err)
 	}
@@ -598,6 +648,9 @@ if (Test-Path '%s') {
 
 	return nil
 }
+
+// vnetRe is the accepted form of WorkstationConfig.VNet.
+var vnetRe = regexp.MustCompile(`^vmnet\d+$`)
 
 // vmxDir returns the directory containing the .vmx file.
 func vmxDir(vmxPath string) string {

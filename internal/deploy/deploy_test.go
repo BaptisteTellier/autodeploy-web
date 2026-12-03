@@ -2,13 +2,18 @@ package deploy
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net"
+	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/BaptisteTellier/autodeploy-web/internal/hypervisor"
+	"github.com/BaptisteTellier/autodeploy-web/internal/logbus"
 )
 
 // mockHV records the calls made to it, in order, and hands out sequential VM IDs.
@@ -17,16 +22,46 @@ type mockHV struct {
 	mu        sync.Mutex
 	calls     []string
 	nextID    int
-	uploadErr string          // ISO path that should fail to upload ("" = none)
-	libISOs   map[string]bool // ISO names already present in the library
+	uploadErr string            // ISO path that should fail to upload ("" = none)
+	libISOs   map[string]bool   // ISO names already present in the library
+	ips       map[string]string // VM id -> guest IP reported by GetVMIP
+	typed     [][]string        // keys passed to SendKeys, in order
+
+	// Seed deploy (SeedCapable).
+	specs         []hypervisor.VMSpec // VMSpec of every CreateVM, in order
+	deleteErr     error               // DeleteISO fails with it (nil = succeeds)
+	uploadErrSeed bool                // UploadISO fails for seed copies (adw-*-seed.iso)
+	seedInLib     bool                // FindISO reports adw-* names as present
+	onUpload      func(path string)   // called at the start of UploadISO
+}
+
+var _ hypervisor.SeedCapable = (*mockHV)(nil)
+
+func (h *mockHV) AttachISOToSlot(_ context.Context, vm hypervisor.VMRef, slot int, ref string) error {
+	h.log(fmt.Sprintf("attach%d:%s:%s", slot, vm.ID, ref))
+	return nil
+}
+func (h *mockHV) DetachISOFromSlot(_ context.Context, vm hypervisor.VMRef, slot int) error {
+	h.log(fmt.Sprintf("detach%d:%s", slot, vm.ID))
+	return nil
+}
+func (h *mockHV) DeleteISO(_ context.Context, ref string) error {
+	h.log("delete:" + ref)
+	return h.deleteErr
 }
 
 func (h *mockHV) log(s string) { h.mu.Lock(); h.calls = append(h.calls, s); h.mu.Unlock() }
 
 func (h *mockHV) UploadISO(_ context.Context, p string, progress hypervisor.ProgressFunc) (string, error) {
 	h.log("upload:" + p)
+	if h.onUpload != nil {
+		h.onUpload(p)
+	}
 	if h.uploadErr != "" && p == h.uploadErr {
 		return "", fmt.Errorf("synthetic upload failure")
+	}
+	if h.uploadErrSeed && strings.HasPrefix(filepath.Base(p), "adw-") {
+		return "", fmt.Errorf("synthetic seed upload failure")
 	}
 	if progress != nil {
 		progress(50, 100) // exercise the progress path
@@ -36,13 +71,16 @@ func (h *mockHV) UploadISO(_ context.Context, p string, progress hypervisor.Prog
 }
 func (h *mockHV) FindISO(_ context.Context, name string) (string, error) {
 	h.log("findiso:" + name)
-	if h.libISOs[name] {
+	if h.libISOs[name] || (h.seedInLib && strings.HasPrefix(name, "adw-")) {
 		return "local:iso/" + name, nil
 	}
 	return "", nil
 }
 func (h *mockHV) SendKeys(_ context.Context, vm hypervisor.VMRef, keys []string) error {
 	h.log(fmt.Sprintf("sendkeys:%s:%d", vm.ID, len(keys)))
+	h.mu.Lock()
+	h.typed = append(h.typed, append([]string(nil), keys...))
+	h.mu.Unlock()
 	return nil
 }
 func (h *mockHV) CreateVM(_ context.Context, spec hypervisor.VMSpec) (hypervisor.VMRef, error) {
@@ -51,6 +89,9 @@ func (h *mockHV) CreateVM(_ context.Context, spec hypervisor.VMSpec) (hypervisor
 	id := fmt.Sprintf("%d", 100+h.nextID)
 	h.mu.Unlock()
 	h.log(fmt.Sprintf("create:%s:disks=%v", spec.Name, spec.Disks))
+	h.mu.Lock()
+	h.specs = append(h.specs, spec)
+	h.mu.Unlock()
 	return hypervisor.VMRef{ID: id, Node: "test"}, nil
 }
 func (h *mockHV) AttachISO(_ context.Context, vm hypervisor.VMRef, ref string) error {
@@ -88,8 +129,23 @@ func (h *mockHV) Destroy(_ context.Context, vm hypervisor.VMRef) error {
 	h.log("destroy:" + vm.ID)
 	return nil
 }
-func (h *mockHV) GetVMIP(_ context.Context, _ hypervisor.VMRef) (string, error) {
-	return "", nil
+func (h *mockHV) GetVMIP(_ context.Context, vm hypervisor.VMRef) (string, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.ips[vm.ID], nil
+}
+
+// noDial makes the static-IP pre-flight see every port as free without
+// touching the network.
+func noDial(context.Context, string, string) (net.Conn, error) {
+	return nil, context.DeadlineExceeded
+}
+
+// newTestManager returns an in-memory Manager whose pre-flight never dials.
+func newTestManager() *Manager {
+	m := NewManager(nil)
+	m.dial = noDial
+	return m
 }
 
 func waitDone(t *testing.T, d *Deployment) {
@@ -110,7 +166,7 @@ func twoNodes() []NodeDeploy {
 
 func TestDeploySequenceHappyPath(t *testing.T) {
 	hv := &mockHV{}
-	m := NewManager(nil)
+	m := newTestManager()
 	d, err := m.Start(Spec{
 		Label:   "vsa+proxy",
 		Nodes:   twoNodes(),
@@ -149,7 +205,7 @@ func TestDeploySequenceHappyPath(t *testing.T) {
 
 func TestDeployPowerOnInvokesBoot(t *testing.T) {
 	hv := &mockHV{}
-	m := NewManager(nil)
+	m := newTestManager()
 	d, _ := m.Start(Spec{Nodes: twoNodes(), HV: hv, PowerOn: true})
 	waitDone(t, d)
 	poweron := 0
@@ -165,7 +221,7 @@ func TestDeployPowerOnInvokesBoot(t *testing.T) {
 
 func TestDeployStopsOnNodeFailure(t *testing.T) {
 	hv := &mockHV{uploadErr: "/out/a/vsa.iso"} // first node's upload fails
-	m := NewManager(nil)
+	m := newTestManager()
 	d, _ := m.Start(Spec{Nodes: twoNodes(), HV: hv})
 	waitDone(t, d)
 	v := d.View()
@@ -196,7 +252,7 @@ func (w *mockWirer) Wire(_ context.Context, nodes []NodeDeploy, log func(string)
 
 func TestWirerRunsAfterDeployWhenPoweredOn(t *testing.T) {
 	w := &mockWirer{}
-	m := NewManager(nil)
+	m := newTestManager()
 	d, _ := m.Start(Spec{Nodes: twoNodes(), HV: &mockHV{}, PowerOn: true, Wirer: w})
 	waitDone(t, d)
 	if d.View().State != StateDone {
@@ -209,7 +265,7 @@ func TestWirerRunsAfterDeployWhenPoweredOn(t *testing.T) {
 
 func TestWirerSkippedWhenNotPoweredOn(t *testing.T) {
 	w := &mockWirer{}
-	m := NewManager(nil)
+	m := newTestManager()
 	d, _ := m.Start(Spec{Nodes: twoNodes(), HV: &mockHV{}, PowerOn: false, Wirer: w})
 	waitDone(t, d)
 	if w.called {
@@ -219,7 +275,7 @@ func TestWirerSkippedWhenNotPoweredOn(t *testing.T) {
 
 func TestWirerFailureMarksDeploymentFailed(t *testing.T) {
 	w := &mockWirer{err: fmt.Errorf("boom")}
-	m := NewManager(nil)
+	m := newTestManager()
 	d, _ := m.Start(Spec{Nodes: twoNodes(), HV: &mockHV{}, PowerOn: true, Wirer: w})
 	waitDone(t, d)
 	v := d.View()
@@ -229,7 +285,7 @@ func TestWirerFailureMarksDeploymentFailed(t *testing.T) {
 }
 
 func TestStartValidation(t *testing.T) {
-	m := NewManager(nil)
+	m := newTestManager()
 	if _, err := m.Start(Spec{Nodes: nil, HV: &mockHV{}}); err == nil {
 		t.Error("Start should reject an empty node list")
 	}
@@ -246,7 +302,7 @@ func TestStartValidation(t *testing.T) {
 
 func TestKickstartFlow(t *testing.T) {
 	hv := &mockHV{libISOs: map[string]bool{"via.iso": true}} // VIA ISO already in library
-	m := NewManager(nil)
+	m := newTestManager()
 	nodes := []NodeDeploy{
 		{Name: "vsa-01", Role: "VSA", KSUrl: "http://h/media/output/a/vbr-ks.cfg/content", BaseISOPath: "/data/iso/vsa.iso", Disks: []int{256, 256}},
 		{Name: "hr-01", Role: "VIA-HR", KSUrl: "http://h/media/output/b/hr-ks.cfg/content", BaseISOPath: "/data/iso/via.iso", Disks: []int{128}},
@@ -276,7 +332,7 @@ func TestKickstartFlow(t *testing.T) {
 
 func TestRemoveDestroysCreatedVMs(t *testing.T) {
 	hv := &mockHV{}
-	m := NewManager(nil)
+	m := newTestManager()
 	d, err := m.Start(Spec{Label: "vsa+proxy", Nodes: twoNodes(), HV: hv, VM: hypervisor.VMSpec{Bridge: "vmbr0"}})
 	if err != nil {
 		t.Fatalf("Start: %v", err)
@@ -313,7 +369,7 @@ func TestRemoveDestroysCreatedVMs(t *testing.T) {
 
 func TestRetryRelaunchesSameSpec(t *testing.T) {
 	hv := &mockHV{}
-	m := NewManager(nil)
+	m := newTestManager()
 	d, err := m.Start(Spec{Label: "vsa+proxy", Nodes: twoNodes(), HV: hv, VM: hypervisor.VMSpec{Bridge: "vmbr0"}})
 	if err != nil {
 		t.Fatalf("Start: %v", err)
@@ -395,17 +451,20 @@ func TestBootCommandRoleSpecific(t *testing.T) {
 
 func TestIPKernelArgStatic(t *testing.T) {
 	// DHCP: empty ip yields ip=dhcp.
-	if got := ipKernelArg("", "", "", ""); got != "ip=dhcp" {
+	if got := ipKernelArg(false, "", "", "", ""); got != "ip=dhcp" {
 		t.Errorf("ipKernelArg(\"\",…) = %q, want \"ip=dhcp\"", got)
 	}
 	// Static: full dracut/anaconda format.
 	want := "ip=192.168.1.29::192.168.1.1:255.255.255.0:via-proxy::none"
-	if got := ipKernelArg("192.168.1.29", "192.168.1.1", "255.255.255.0", "via-proxy"); got != want {
+	if got := ipKernelArg(true, "192.168.1.29", "192.168.1.1", "255.255.255.0", "via-proxy"); got != "ip=dhcp" {
+		t.Errorf("ipKernelArg(dhcp=true) = %q, want ip=dhcp", got)
+	}
+	if got := ipKernelArg(false, "192.168.1.29", "192.168.1.1", "255.255.255.0", "via-proxy"); got != want {
 		t.Errorf("ipKernelArg static = %q, want %q", got, want)
 	}
 	// BootCommandText with a static ip= must contain the static form and must not
 	// contain ip=dhcp.
-	staticArg := ipKernelArg("192.168.1.29", "192.168.1.1", "255.255.255.0", "via-proxy")
+	staticArg := ipKernelArg(false, "192.168.1.29", "192.168.1.1", "255.255.255.0", "via-proxy")
 	txt := BootCommandText("VIA-Proxy", "http://h/k", staticArg, false)
 	if !strings.Contains(txt, "ip=192.168.1.29::") {
 		t.Errorf("BootCommandText missing static ip= arg: %s", txt)
@@ -431,3 +490,200 @@ func TestNodeStatusLineRoundTrip(t *testing.T) {
 		t.Error("ParseNodeStatusLine matched a plain log line")
 	}
 }
+
+// recWirer records the node IPs it was asked to wire.
+type recWirer struct {
+	mu   sync.Mutex
+	seen [][]string
+}
+
+func (w *recWirer) Wire(_ context.Context, nodes []NodeDeploy, _ func(string)) error {
+	ips := make([]string, len(nodes))
+	for i, n := range nodes {
+		ips[i] = n.IP
+	}
+	w.mu.Lock()
+	w.seen = append(w.seen, ips)
+	w.mu.Unlock()
+	return nil
+}
+
+func TestRetryDHCPNodeTypesDHCPAndKeepsOriginal(t *testing.T) {
+	hv := &mockHV{ips: map[string]string{"101": "10.9.9.1", "102": "10.9.9.2"}}
+	w := &recWirer{}
+	m := newTestManager()
+	ks := "http://h/ks/job1/vbr-ks.cfg"
+	nodes := []NodeDeploy{{Name: "vsa-01", Role: "VSA", KSUrl: ks, BaseISOPath: "/data/iso/vsa.iso", Disks: []int{256}, DHCP: true}}
+	d, err := m.Start(Spec{Label: "ks", Nodes: nodes, HV: hv, PowerOn: true, Wirer: w, BootWait: time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitDone(t, d)
+	if v := d.View(); v.State != StateDone || v.Nodes[0].IP != "10.9.9.1" {
+		t.Fatalf("first run: %+v", v)
+	}
+	if nodes[0].IP != "" || nodes[0].Ref.ID != "" {
+		t.Fatalf("caller's node slice was mutated: %+v", nodes[0])
+	}
+	if _, err := m.Remove(context.Background(), d.ID); err != nil {
+		t.Fatal(err)
+	}
+	before := d.View()
+
+	d2, err := m.Retry(d.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitDone(t, d2)
+	if v := d2.View(); v.State != StateDone || v.Nodes[0].IP != "10.9.9.2" {
+		t.Fatalf("retry: %+v", v)
+	}
+	want := strings.Join(BootCommandKeys("VSA", ks, "ip=dhcp", false), " ")
+	if len(hv.typed) != 2 || strings.Join(hv.typed[1], " ") != want {
+		t.Fatalf("retry must type ip=dhcp; typed=%d", len(hv.typed))
+	}
+	if len(w.seen) != 2 || w.seen[1][0] != "10.9.9.2" {
+		t.Fatalf("second wiring saw %v", w.seen)
+	}
+	after := d.View()
+	if fmt.Sprint(before.Nodes) != fmt.Sprint(after.Nodes) || before.State != after.State {
+		t.Fatalf("original record changed by the retry:\n%+v\n%+v", before, after)
+	}
+}
+
+type fakeConn struct{ net.Conn }
+
+func (fakeConn) Close() error { return nil }
+
+func TestPreflightRefusesUsedStaticIP(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{{"accepted", nil}, {"refused", syscall.ECONNREFUSED}} {
+		t.Run(tc.name, func(t *testing.T) {
+			hv := &mockHV{}
+			m := newTestManager()
+			var mu sync.Mutex
+			var dialed []string
+			m.dial = func(_ context.Context, _, addr string) (net.Conn, error) {
+				mu.Lock()
+				dialed = append(dialed, addr)
+				mu.Unlock()
+				if strings.HasPrefix(addr, "10.0.0.2:") {
+					if tc.err != nil {
+						return nil, &net.OpError{Op: "dial", Err: tc.err}
+					}
+					return fakeConn{}, nil
+				}
+				return nil, context.DeadlineExceeded
+			}
+			d, err := m.Start(Spec{Label: "x", Nodes: twoNodes(), HV: hv})
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitDone(t, d)
+			v := d.View()
+			if v.State != StateFailed || !strings.Contains(v.Error, "IP in use") || !strings.Contains(v.Error, "10.0.0.2:22") {
+				t.Fatalf("state %s err %q", v.State, v.Error)
+			}
+			if len(hv.calls) != 0 {
+				t.Fatalf("no VM must be created: %v", hv.calls)
+			}
+
+			// SkipIPCheck proceeds.
+			d2, _ := m.Start(Spec{Label: "x", Nodes: twoNodes(), HV: hv, SkipIPCheck: true})
+			waitDone(t, d2)
+			if d2.View().State != StateDone {
+				t.Fatalf("skip: %+v", d2.View())
+			}
+			// A retry never dials.
+			mu.Lock()
+			dialed = nil
+			mu.Unlock()
+			d3, err := m.Retry(d2.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitDone(t, d3)
+			mu.Lock()
+			n := len(dialed)
+			mu.Unlock()
+			if n != 0 || d3.View().State != StateDone {
+				t.Fatalf("retry dialed %d times, state %s", n, d3.View().State)
+			}
+		})
+	}
+}
+
+func TestPreflightNeverDialsDHCPNodes(t *testing.T) {
+	m := newTestManager()
+	called := false
+	m.dial = func(context.Context, string, string) (net.Conn, error) {
+		called = true
+		return nil, context.DeadlineExceeded
+	}
+	nodes := []NodeDeploy{{Name: "a", Role: "VSA", ISOPath: "/x.iso", DHCP: true, IP: "10.0.0.5"}, {Name: "b", Role: "VSA", ISOPath: "/y.iso"}}
+	d, _ := m.Start(Spec{Label: "x", Nodes: nodes, HV: &mockHV{}})
+	waitDone(t, d)
+	if called {
+		t.Fatal("DHCP / IP-less nodes must not be probed")
+	}
+}
+
+func TestProbePortsClassifies(t *testing.T) {
+	dial := func(_ context.Context, _, addr string) (net.Conn, error) {
+		switch {
+		case strings.HasSuffix(addr, ":1"):
+			return fakeConn{}, nil
+		case strings.HasSuffix(addr, ":2"):
+			return nil, &net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}
+		}
+		return nil, errors.New("timeout")
+	}
+	acc, ref := ProbePorts(context.Background(), dial, "10.0.0.1", []int{1, 2, 3})
+	if fmt.Sprint(acc) != "[1]" || fmt.Sprint(ref) != "[2]" {
+		t.Fatalf("accepted=%v refused=%v", acc, ref)
+	}
+}
+
+func TestRetryWireOnRemovedReturnsErrRemoved(t *testing.T) {
+	hv := &mockHV{}
+	m := newTestManager()
+	d, _ := m.Start(Spec{Label: "x", Nodes: twoNodes(), HV: hv, Wirer: &recWirer{}})
+	waitDone(t, d)
+	if _, err := m.Remove(context.Background(), d.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.RetryWire(d.ID, 0); !errors.Is(err, ErrRemoved) {
+		t.Fatalf("got %v, want ErrRemoved", err)
+	}
+}
+
+func TestDeploymentFanOutNoPanic(t *testing.T) {
+	defer func() {
+		if r := recover(); r != nil {
+			t.Fatalf("panic: %v", r)
+		}
+	}()
+	for round := 0; round < 20; round++ {
+		d := &Deployment{log: newTestBus(), done: make(chan struct{})}
+		var wg sync.WaitGroup
+		for g := 0; g < 20; g++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for i := 0; i < 50; i++ {
+					d.AppendLine("x")
+					d.emit("y")
+					_, _, cancel := d.Subscribe(1)
+					cancel()
+				}
+			}()
+		}
+		wg.Add(1)
+		go func() { defer wg.Done(); d.closeSubs() }()
+		wg.Wait()
+	}
+}
+
+func newTestBus() *logbus.Bus[string] { return logbus.New[string](maxBufferedLines, nil) }

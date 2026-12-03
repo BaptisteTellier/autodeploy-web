@@ -282,6 +282,14 @@ func DiscoverVSphere(ctx context.Context, cfg VSphereConnConfig) (map[string][]O
 		result["vs_datacenter"] = dcOpts
 	}
 
+	// A lone datacenter (always the case on a standalone ESXi: "ha-datacenter")
+	// is the only possible choice, so cascade into it straight away. Otherwise
+	// the form preselects it without re-fetching and the datastore pickers stay
+	// empty.
+	if cfg.Datacenter == "" && len(dcOpts) == 1 {
+		cfg.Datacenter = dcOpts[0].Value
+	}
+
 	// Cascade: scope remaining resources to the chosen datacenter.
 	if cfg.Datacenter == "" {
 		return result, nil
@@ -357,19 +365,28 @@ func DiscoverVSphere(ctx context.Context, cfg VSphereConnConfig) (map[string][]O
 				}
 			}
 		}
-		var opts []Option
+		// A datastore no connected host mounts stays listed, marked and last, so
+		// the picker never comes back empty when vCenter has lost its host.
+		var opts, unreachable []Option
 		for _, ds := range datastores {
 			n := ds.Name()
 			if n == "" {
 				continue
 			}
 			opt := Option{Value: n}
-			if s, ok := summaries[ds.Reference()]; ok && s.Capacity > 0 {
+			s, ok := summaries[ds.Reference()]
+			if ok && s.Capacity > 0 {
 				opt.Label = fmt.Sprintf("%s — %s free / %s", n,
 					humanBytes(s.FreeSpace), humanBytes(s.Capacity))
 			}
+			if ok && !s.Accessible {
+				opt.Label = n + " — not accessible"
+				unreachable = append(unreachable, opt)
+				continue
+			}
 			opts = append(opts, opt)
 		}
+		opts = append(opts, unreachable...)
 		if len(opts) > 0 {
 			result["vs_datastore"] = opts
 			result["vs_iso_datastore"] = opts

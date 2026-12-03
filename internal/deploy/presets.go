@@ -6,10 +6,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/BaptisteTellier/autodeploy-web/internal/config"
 )
 
 // PresetStore persists named deploy templates (FormSnapshot) on disk — one
@@ -23,11 +24,9 @@ type PresetStore struct {
 
 // NewPresetStore returns a store rooted at dir (created if absent).
 func NewPresetStore(dir string) *PresetStore {
-	_ = os.MkdirAll(dir, 0o755)
+	_ = os.MkdirAll(dir, 0o700)
 	return &PresetStore{dir: dir}
 }
-
-var presetNameRe = regexp.MustCompile(`^[A-Za-z0-9_.\- ]{1,64}$`)
 
 // PresetInfo is one entry returned by List.
 type PresetInfo struct {
@@ -36,7 +35,7 @@ type PresetInfo struct {
 }
 
 func (s *PresetStore) path(name string) (string, error) {
-	if !presetNameRe.MatchString(name) {
+	if !config.ValidName.MatchString(name) {
 		return "", errors.New("invalid template name (allowed: alphanumeric, space, dash, dot, underscore — up to 64 chars)")
 	}
 	return filepath.Join(s.dir, name+".json"), nil
@@ -100,7 +99,7 @@ func (s *PresetStore) Save(name string, snap FormSnapshot) error {
 		return err
 	}
 	tmp := p + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
 		return err
 	}
 	return os.Rename(tmp, p)

@@ -3,7 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>autodeploy-web · {{.Version}}{{if .Commit}}+{{.Commit}}{{end}}</title>
+{{- $tab := printf "%v" .TabState -}}
+<title>{{if eq $tab "done"}}✓ {{else if eq $tab "failed"}}✗ {{end}}{{if .TabTitle}}{{.TabTitle}} · {{end}}autodeploy-web · {{.Version}}{{if .Commit}}+{{.Commit}}{{end}}</title>
+<link rel="icon" id="favicon" type="image/svg+xml" href="/static/{{if eq $tab "done"}}favicon-done.svg{{else if eq $tab "failed"}}favicon-failed.svg{{else}}favicon.svg{{end}}">
 
 <link rel="stylesheet" href="/static/tailwind.css">
 <script src="/static/tailwind.js"></script>
@@ -30,6 +32,16 @@
 
 <link rel="stylesheet" href="/static/fonts.css">
 
+<script>
+  // Texts used by the shared dialogs of app.js (adwConfirm / adwAlert).
+  window.ADW_MSG = {ok: {{tjs "common.ok"}}, cancel: {{tjs "common.cancel"}}, confirm: {{tjs "common.confirm"}},
+    methodSwitch: {{tjs "form.method_switch_confirm"}},
+    nameRequired: {{tjs "js.name_required"}}, selectFirst: {{tjs "js.select_first"}},
+    deleteNamed: {{tjs "js.delete_named"}}, saveFailed: {{tjs "js.save_failed"}},
+    deleteFailed: {{tjs "js.delete_failed"}}, invalidJSON: {{tjs "js.invalid_json"}},
+    jsonForLegacy: {{tjs "js.json_for_legacy"}}, jsonForSeed: {{tjs "js.json_for_seed"}},
+    uploadFailed: {{tjs "js.upload_failed"}}, networkError: {{tjs "js.network_error"}}};
+</script>
 <script src="/static/htmx.min.js" defer></script>
 <script src="/static/app.js" defer></script>
 <script src="/static/search.js" defer></script>
@@ -235,6 +247,11 @@
   .ad-log-title{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#7E8794;display:inline-flex;align-items:center;gap:7px;}
   .ad-log-title .dot{width:7px;height:7px;border-radius:999px;background:var(--vg);animation:adpulse 1.6s ease-in-out infinite;}
   .ad-log-auto{font-size:11px;color:#7E8794;display:inline-flex;align-items:center;gap:6px;cursor:pointer;}
+  .ad-log-tools button{display:inline-flex;align-items:center;justify-content:center;width:26px;height:24px;border:none;border-radius:5px;background:transparent;color:#7E8794;cursor:pointer;}
+  .ad-log-tools button:hover{color:#E6E9EB;background:#2A3137;}
+  .adw-need{outline:2px solid #E0A800;outline-offset:1px;}
+  /* Modal overlays: x-show drops the inline display:flex when it shows them. */
+  .adw-overlay{display:flex;align-items:center;justify-content:center;}
   .ad-log pre{margin:0;padding:14px 16px;max-height:300px;overflow:auto;font-family:var(--font-mono);font-size:12px;line-height:1.65;color:#9BE7B4;white-space:pre-wrap;}
 
   /* sticky right rail */
@@ -282,17 +299,10 @@
       </div>
 
       <div class="ad-group">
-        <div class="ad-group-label">{{t "shell.group.build"}}</div>
-        <a href="/mode/expert" class="ad-navrow{{if eq .NavSection "newjob"}} active{{end}}">
-          <span class="mi">note_add</span><span>{{t "shell.nav.new_job"}}</span>
+        <div class="ad-group-label">{{t "shell.group.create"}}</div>
+        <a href="/wizard" class="ad-navrow{{if or (eq .NavSection "wizard") (eq .NavSection "newjob")}} active{{end}}">
+          <span class="mi">auto_awesome</span><span>{{t "shell.nav.build_media"}}</span>
         </a>
-        <a href="/wizard" class="ad-navrow{{if eq .NavSection "wizard"}} active{{end}}">
-          <span class="mi">auto_awesome</span><span>{{t "shell.nav.wizard"}}</span>
-        </a>
-      </div>
-
-      <div class="ad-group">
-        <div class="ad-group-label">{{t "shell.group.deploy"}}</div>
         <a href="/deploy" class="ad-navrow{{if eq .NavSection "deploy"}} active{{end}}">
           <span class="mi">lan</span><span>{{t "shell.nav.deploy"}}</span>
         </a>
@@ -302,22 +312,28 @@
       </div>
 
       <div class="ad-group">
-        <div class="ad-group-label">{{t "shell.group.library"}}</div>
-        <a href="/media/workspace" class="ad-navrow{{if eq .NavSection "workspace"}} active{{end}}">
-          <span class="mi">folder_open</span><span>{{t "shell.nav.workspace"}}</span>
+        <div class="ad-group-label">{{t "shell.group.inventory"}}</div>
+        <a href="/deployments" class="ad-navrow{{if eq .NavSection "deployments"}} active{{end}}">
+          <span class="mi">rocket_launch</span><span>{{t "shell.nav.deployments"}}</span>
         </a>
-        <a href="/media/output" class="ad-navrow{{if eq .NavSection "output"}} active{{end}}">
-          <span class="mi">inventory_2</span><span>{{t "shell.nav.output"}}</span>
+        <a href="/builds" class="ad-navrow{{if eq .NavSection "builds"}} active{{end}}">
+          <span class="mi">history</span><span>{{t "shell.nav.builds"}}</span>
         </a>
-        <a href="/media/license" class="ad-navrow{{if eq .NavSection "license"}} active{{end}}">
-          <span class="mi">key</span><span>{{t "shell.nav.licenses"}}</span>
+        <a href="/media/workspace" class="ad-navrow{{if or (eq .NavSection "workspace") (eq .NavSection "output")}} active{{end}}">
+          <span class="mi">perm_media</span><span>{{t "shell.nav.media"}}</span>
         </a>
       </div>
 
       <div class="ad-group">
-        <div class="ad-group-label">{{t "shell.group.history"}}</div>
-        <a href="/jobs" class="ad-navrow{{if eq .NavSection "jobs"}} active{{end}}">
-          <span class="mi">history</span><span>{{t "shell.nav.jobs"}}</span>
+        <div class="ad-group-label">{{t "shell.group.library"}}</div>
+        <a href="/media/license" class="ad-navrow{{if eq .NavSection "license"}} active{{end}}">
+          <span class="mi">key</span><span>{{t "shell.nav.licenses"}}</span>
+        </a>
+        <a href="/library/templates" class="ad-navrow{{if eq .NavSection "templates"}} active{{end}}">
+          <span class="mi">bookmarks</span><span>{{t "shell.nav.templates"}}</span>
+        </a>
+        <a href="/library/connections" class="ad-navrow{{if eq .NavSection "connections"}} active{{end}}">
+          <span class="mi">cable</span><span>{{t "shell.nav.connections"}}</span>
         </a>
       </div>
     </nav>
@@ -343,9 +359,12 @@
     <header class="ad-topbar">
       <div style="display:flex;flex-direction:column;gap:1px;min-width:0;">
         <div class="ad-crumb">
-          <a href="/" onclick="localStorage.setItem('dashMode','launch')" style="display:inline-flex;align-items:center;color:inherit;text-decoration:none;"><span class="mi">home</span></a>
+          <a href="/" style="display:inline-flex;align-items:center;color:inherit;text-decoration:none;"><span class="mi">home</span></a>
           <span class="mi sep">chevron_right</span>
-          <span class="here">{{t (printf "shell.crumb.%s" .NavSection)}}</span>
+          {{if .CrumbParent}}<a href="{{.CrumbParentURL}}" style="color:inherit;text-decoration:none;">{{t .CrumbParent}}</a>
+          <span class="mi sep">chevron_right</span>
+          <span class="here">{{.CrumbID}}</span>
+          {{else}}<span class="here">{{t (printf "shell.crumb.%s" .NavSection)}}</span>{{end}}
         </div>
         <div class="ad-pagetitle">{{t (printf "shell.title.%s" .NavSection)}}</div>
       </div>
@@ -392,13 +411,10 @@
           <span class="mi" style="font-size:18px;color:var(--faint);">expand_more</span>
         </button>
         <div x-show="p" x-cloak @click.outside="p=false" class="ad-menu">
-          {{if .AuthEnabled}}
+          <a href="/account/password" style="display:flex;align-items:center;gap:9px;width:100%;padding:8px 10px;border-radius:6px;font-size:13px;color:var(--body);text-decoration:none;white-space:nowrap;font-family:var(--font-ui);" onmouseover="this.style.background='var(--sunken)'" onmouseout="this.style.background='transparent'"><span class="mi">key</span>{{t "account.menu"}}</a>
           <form method="POST" action="/logout" style="margin:0;">
             <button type="submit" style="display:flex;align-items:center;gap:9px;width:100%;padding:8px 10px;border:none;background:transparent;border-radius:6px;font-size:13px;color:var(--body);cursor:pointer;font-family:var(--font-ui);text-align:left;white-space:nowrap;" onmouseover="this.style.background='var(--sunken)'" onmouseout="this.style.background='transparent'"><span class="mi">logout</span>{{t "auth.logout"}}</button>
           </form>
-          {{else}}
-          <div style="padding:8px 10px;font-size:12px;color:var(--faint);white-space:nowrap;">{{t "shell.no_session"}}</div>
-          {{end}}
         </div>
       </div>
     </header>
@@ -406,6 +422,19 @@
     <!-- page scroll area -->
     <div class="ad-scroll">
       <div class="ad-page">
+{{if or .SeedScriptTooOld .SeedKeysUnverified .SeedKeysMismatch}}
+        <div role="alert" id="seed-gate-banner" style="display:flex;align-items:flex-start;gap:11px;margin-bottom:16px;padding:12px 16px;border-radius:8px;background:#FCF4E2;border:1px solid #F0DDB0;color:#8A5A00;font-size:13px;line-height:1.45;">
+          <span class="mi" style="font-size:20px;flex-shrink:0;">warning</span>
+          <div style="min-width:0;">
+            <div style="font-weight:700;">{{t "seed.banner_title"}}</div>
+            <div>{{if .SeedScriptTooOld}}{{tf "seed.banner_old" .SeedScriptVersion .SeedScriptMin}}{{else if .SeedKeysUnverified}}{{t "seed.banner_unverified"}}{{else}}{{tf "seed.banner_mismatch" .SeedKeysDetail}}{{end}}</div>
+            {{if .SeedKeysNote}}<div style="margin-top:4px;">{{tf "seed.banner_note" .SeedKeysNote}}</div>{{end}}
+            <a href="/admin" style="color:#8A5A00;font-weight:700;">{{t "seed.banner_settings"}}</a>
+          </div>
+        </div>
+{{else if .SeedKeysNote}}
+        <div role="status" id="seed-gate-note" style="margin-bottom:16px;padding:8px 14px;border-radius:8px;background:var(--sunken);border:1px solid var(--bd2);color:var(--muted);font-size:12.5px;">{{tf "seed.banner_note" .SeedKeysNote}}</div>
+{{end}}
 {{template "content" .}}
       </div>
     </div>

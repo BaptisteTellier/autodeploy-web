@@ -4,6 +4,7 @@ package config
 // autodeploy.ps1 applies when a JSON key is absent. Kept aligned with v2.8.
 func Defaults() Config {
 	return Config{
+		LegacyISOPatch:  true,
 		SourceISO:       "",
 		OutputISO:       "",
 		ApplianceType:   "VSA",
@@ -53,9 +54,6 @@ func Defaults() Config {
 		VCSPUrl:        "",
 		VCSPLogin:      "",
 		VCSPPassword:   "",
-
-		RestoreConfig:    false,
-		ConfigPasswordSo: "",
 
 		VIASingleDisk: false,
 		Debug:         false,

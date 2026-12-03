@@ -2,10 +2,8 @@ package hypervisor
 
 import (
 	"context"
-	"encoding/base64"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -36,10 +34,16 @@ type HyperV struct {
 	cfg    HyperVConfig
 	mu     sync.Mutex
 	client *winrm.Client // lazily initialised; guarded by mu
+
+	// runner, when set, replaces the WinRM call (tests only).
+	runner func(ctx context.Context, script string) (string, error)
 }
 
-// compile-time assertion that *HyperV satisfies the interface.
-var _ Hypervisor = (*HyperV)(nil)
+// compile-time assertions that *HyperV satisfies the interfaces.
+var (
+	_ Hypervisor  = (*HyperV)(nil)
+	_ SeedCapable = (*HyperV)(nil)
+)
 
 // NewHyperV builds a Hyper-V (WinRM) client from cfg.
 func NewHyperV(cfg HyperVConfig) (*HyperV, error) {
@@ -77,10 +81,9 @@ func (h *HyperV) getClient() (*winrm.Client, error) {
 		nil, nil, nil, // no custom CA/cert/key
 		0, // use library default 60 s timeout
 	)
-	// Raise the WinRM envelope from the 150 KB default so the chunked ISO upload's
-	// per-command payload isn't truncated client-side. The server still caps at
-	// its MaxEnvelopeSizekb (default 500 KB), which is why UploadISO keeps chunks
-	// small.
+	// Raise the WinRM envelope from the 150 KB default. The server still caps
+	// at its MaxEnvelopeSizekb (default 500 KB), which is why winrmUpload keeps
+	// each stdin Send request around 256 KB.
 	params := winrm.NewParameters("PT60S", "en-US", 1024*1024)
 	c, err := winrm.NewClientWithParameters(ep, h.cfg.Username, h.cfg.Password, params)
 	if err != nil {
@@ -98,11 +101,22 @@ func (h *HyperV) getClient() (*winrm.Client, error) {
 // On a non-zero exit code the stderr output is included in the returned error
 // so callers get actionable diagnostics.
 func (h *HyperV) runPS(ctx context.Context, script string) (string, error) {
+	return h.runPSInput(ctx, script, nil)
+}
+
+// runPSInput is runPS with the script's stdin fed from stdin (nil for none).
+func (h *HyperV) runPSInput(ctx context.Context, script string, stdin io.Reader) (string, error) {
+	if h.runner != nil {
+		if stdin != nil {
+			_, _ = io.Copy(io.Discard, stdin)
+		}
+		return h.runner(ctx, script)
+	}
 	c, err := h.getClient()
 	if err != nil {
 		return "", err
 	}
-	stdout, stderr, code, err := c.RunPSWithContext(ctx, script)
+	stdout, stderr, code, err := runWinRMPS(ctx, c, script, stdin)
 	if err != nil {
 		return "", fmt.Errorf("hyperv: winrm transport: %w", err)
 	}
@@ -112,91 +126,17 @@ func (h *HyperV) runPS(ctx context.Context, script string) (string, error) {
 	return strings.TrimSpace(stdout), nil
 }
 
-// UploadISO transfers a local ISO to the host's ISOPath via WinRM by streaming
-// the file in base64-encoded chunks (~2 MiB each). The first chunk creates (or
-// truncates) the destination file; subsequent chunks append. The ProgressFunc is
-// called after each chunk so the deploy UI progress bar stays live.
+// UploadISO transfers a local ISO to the host's ISOPath over WinRM: the file
+// is streamed as base64 lines on the remote command's stdin (see
+// winrmUpload) into "<name>.partial", then moved to its final name.
 //
-// NOTE: Streaming a 15–20 GiB Veeam ISO over WinRM with base64 encoding is
-// slow (typically 35–60 min on a LAN). Administrators are strongly encouraged
-// to pre-stage ISOs directly at cfg.ISOPath on the Windows host; FindISO will
-// then short-circuit and skip the upload entirely.
+// NOTE: streaming a 15–20 GiB Veeam ISO over WinRM is slow. Administrators are
+// strongly encouraged to pre-stage ISOs directly at cfg.ISOPath on the Windows
+// host; FindISO will then short-circuit and skip the upload entirely.
 func (h *HyperV) UploadISO(ctx context.Context, localPath string, progress ProgressFunc) (string, error) {
-	// 64 KiB raw → ~235 KB per WinRM command (base64 + UTF-16 EncodedCommand),
-	// well under the server's default 500 KB MaxEnvelopeSizekb (a 2 MiB chunk
-	// produced a ~2.7 MB command → HTTP 413). ISO upload over WinRM is slow
-	// regardless — pre-stage the ISO to skip it.
-	const chunkSize = 64 * 1024
-
-	name := filepath.Base(localPath)
-	destPath := h.cfg.ISOPath + `\` + name
-
-	f, err := os.Open(localPath)
-	if err != nil {
-		return "", fmt.Errorf("hyperv: UploadISO: open %q: %w", localPath, err)
-	}
-	defer func() { _ = f.Close() }()
-
-	st, err := f.Stat()
-	if err != nil {
-		return "", fmt.Errorf("hyperv: UploadISO: stat %q: %w", localPath, err)
-	}
-	total := st.Size()
-
-	buf := make([]byte, chunkSize)
-	var done int64
-	first := true
-
-	for {
-		if ctx.Err() != nil {
-			return "", fmt.Errorf("hyperv: UploadISO: %w", ctx.Err())
-		}
-
-		n, readErr := f.Read(buf)
-		if n > 0 {
-			chunk := buf[:n]
-			b64 := base64.StdEncoding.EncodeToString(chunk)
-
-			var script string
-			if first {
-				// Create (or truncate) the destination file with the first chunk.
-				script = fmt.Sprintf(`
-$bytes = [Convert]::FromBase64String('%s')
-$dest  = '%s'
-$dir   = Split-Path $dest
-if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
-[IO.File]::WriteAllBytes($dest, $bytes)
-`, psLit(b64), psLit(destPath))
-				first = false
-			} else {
-				// Append via a FileStream so the remote host never buffers the full file.
-				script = fmt.Sprintf(`
-$bytes = [Convert]::FromBase64String('%s')
-$fs = [IO.File]::Open('%s', [IO.FileMode]::Append, [IO.FileAccess]::Write, [IO.FileShare]::None)
-try { $fs.Write($bytes, 0, $bytes.Length) } finally { $fs.Close() }
-`, psLit(b64), psLit(destPath))
-			}
-
-			if _, err := h.runPS(ctx, script); err != nil {
-				return "", fmt.Errorf("hyperv: UploadISO: write chunk at offset %d: %w", done, err)
-			}
-
-			done += int64(n)
-			if progress != nil {
-				progress(done, total)
-			}
-		}
-
-		if readErr != nil {
-			if readErr == io.EOF {
-				break
-			}
-			return "", fmt.Errorf("hyperv: UploadISO: read %q: %w", localPath, readErr)
-		}
-	}
-
-	if progress != nil {
-		progress(total, total) // guarantee 100 %
+	destPath := h.cfg.ISOPath + `\` + filepath.Base(localPath)
+	if err := winrmUpload(ctx, h.runPSInput, localPath, partialName(destPath), destPath, progress); err != nil {
+		return "", fmt.Errorf("hyperv: UploadISO: %w", err)
 	}
 	return destPath, nil
 }
@@ -247,6 +187,14 @@ func (h *HyperV) CreateVM(ctx context.Context, spec VMSpec) (VMRef, error) {
 				"Add-VMHardDiskDrive -VM $vm -Path $vhd -ControllerType SCSI\n",
 			i, sizeBytes,
 		)
+	}
+	if spec.MAC != "" {
+		// Seed deploy: the configuration disk names the adapter by this MAC.
+		mac, err := hypervStaticMAC(spec.MAC)
+		if err != nil {
+			return VMRef{}, fmt.Errorf("hyperv: CreateVM %q: %w", spec.Name, err)
+		}
+		fmt.Fprintf(&diskPS, "Set-VMNetworkAdapter -VM $vm -StaticMacAddress '%s'\n", mac)
 	}
 
 	script := fmt.Sprintf(`
@@ -344,6 +292,90 @@ if ($dvd) {
 	return nil
 }
 
+// hypervDVDsSorted is the PowerShell prologue of the SeedCapable methods: the
+// VM's DVD drives ordered by controller then location, so slot N is index N.
+// The classic AttachISO/DetachISO keep their own unsorted "-First 1" scripts.
+const hypervDVDsSorted = `$dvds = @(Get-VMDvdDrive -VMName '%s' -ErrorAction SilentlyContinue | Sort-Object ControllerNumber, ControllerLocation)`
+
+// AttachISOToSlot mounts isoRef on DVD drive slot (0 = installer, 1 = seed).
+// A missing drive is added with Add-VMDvdDrive (the next free SCSI location);
+// slot 1 needs slot 0 to exist first.
+//
+// LAB-DEPENDENT (design open question 6): two SCSI DVD drives on a Generation
+// 2 VM next to the data disks. Only the installer drive is placed in the
+// firmware boot order (SetBootDiskThenCD takes the first DVD).
+func (h *HyperV) AttachISOToSlot(ctx context.Context, vm VMRef, slot int, isoRef string) error {
+	if slot != SlotInstaller && slot != SlotSeed {
+		return fmt.Errorf("hyperv: unknown CD slot %d", slot)
+	}
+	name, err := h.vmName(ctx, vm)
+	if err != nil {
+		return fmt.Errorf("hyperv: AttachISOToSlot: %w", err)
+	}
+	script := fmt.Sprintf("\n$ErrorActionPreference = 'Stop'\n"+hypervDVDsSorted+"\n"+
+		"if ($dvds.Count -gt %d) {\n"+
+		"    $dvd = $dvds[%d]\n"+
+		"    Set-VMDvdDrive -VMName '%s' -ControllerNumber $dvd.ControllerNumber -ControllerLocation $dvd.ControllerLocation -Path '%s'\n"+
+		"} elseif ($dvds.Count -eq %d) {\n"+
+		"    Add-VMDvdDrive -VMName '%s' -Path '%s'\n"+
+		"} else { throw 'DVD slot %d needs the lower slots first' }\n",
+		psLit(name), slot, slot, psLit(name), psLit(isoRef), slot, psLit(name), psLit(isoRef), slot)
+	if _, err := h.runPS(ctx, script); err != nil {
+		return fmt.Errorf("hyperv: AttachISOToSlot VM %s slot %d: %w", vm.ID, slot, err)
+	}
+	return nil
+}
+
+// DetachISOFromSlot empties DVD drive slot (the drive stays; works while the VM
+// runs on Generation 2). A slot without a drive is not an error.
+func (h *HyperV) DetachISOFromSlot(ctx context.Context, vm VMRef, slot int) error {
+	if slot != SlotInstaller && slot != SlotSeed {
+		return fmt.Errorf("hyperv: unknown CD slot %d", slot)
+	}
+	name, err := h.vmName(ctx, vm)
+	if err != nil {
+		return fmt.Errorf("hyperv: DetachISOFromSlot: %w", err)
+	}
+	script := fmt.Sprintf("\n$ErrorActionPreference = 'Stop'\n"+hypervDVDsSorted+"\n"+
+		"if ($dvds.Count -gt %d) {\n"+
+		"    $dvd = $dvds[%d]\n"+
+		"    Set-VMDvdDrive -VMName '%s' -ControllerNumber $dvd.ControllerNumber -ControllerLocation $dvd.ControllerLocation -Path $null\n"+
+		"}\n",
+		psLit(name), slot, slot, psLit(name))
+	if _, err := h.runPS(ctx, script); err != nil {
+		return fmt.Errorf("hyperv: DetachISOFromSlot VM %s slot %d: %w", vm.ID, slot, err)
+	}
+	return nil
+}
+
+// DeleteISO deletes an uploaded ISO from the host. The path must be a file
+// directly under cfg.ISOPath (the value UploadISO/FindISO return), never a
+// reparse point, so a forged reference cannot delete anything else.
+func (h *HyperV) DeleteISO(ctx context.Context, isoRef string) error {
+	if err := checkWinISORef(h.cfg.ISOPath, isoRef); err != nil {
+		return fmt.Errorf("hyperv: DeleteISO: %w", err)
+	}
+	if _, err := h.runPS(ctx, winDeleteISOScript(isoRef)); err != nil {
+		return fmt.Errorf("hyperv: DeleteISO %q: %w", isoRef, err)
+	}
+	return nil
+}
+
+// hypervStaticMAC turns a colon or dash separated MAC into the 12 hex digits
+// Set-VMNetworkAdapter -StaticMacAddress takes.
+func hypervStaticMAC(mac string) (string, error) {
+	s := strings.NewReplacer(":", "", "-", "").Replace(mac)
+	if len(s) != 12 {
+		return "", fmt.Errorf("invalid MAC address %q", mac)
+	}
+	for _, c := range s {
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return "", fmt.Errorf("invalid MAC address %q", mac)
+		}
+	}
+	return strings.ToUpper(s), nil
+}
+
 // SetBootFromCD places the DVD drive first in the Gen 2 firmware boot order so
 // the ISO boots on the next power-on.
 func (h *HyperV) SetBootFromCD(ctx context.Context, vm VMRef) error {
@@ -354,9 +386,9 @@ func (h *HyperV) SetBootFromCD(ctx context.Context, vm VMRef) error {
 	script := fmt.Sprintf(`
 $ErrorActionPreference = 'Stop'
 $dvd = Get-VMDvdDrive -VMName '%s' | Select-Object -First 1
-if (-not $dvd) { throw "no DVD drive on VM '%s'" }
+if (-not $dvd) { throw ('no DVD drive on VM {0}' -f '%s') }
 Set-VMFirmware -VMName '%s' -FirstBootDevice $dvd
-`, psLit(name), name, psLit(name))
+`, psLit(name), psLit(name), psLit(name))
 	if _, err := h.runPS(ctx, script); err != nil {
 		return fmt.Errorf("hyperv: SetBootFromCD VM %s: %w", vm.ID, err)
 	}
@@ -373,9 +405,9 @@ func (h *HyperV) SetBootFromDisk(ctx context.Context, vm VMRef) error {
 	script := fmt.Sprintf(`
 $ErrorActionPreference = 'Stop'
 $disk = Get-VMHardDiskDrive -VMName '%s' | Select-Object -First 1
-if (-not $disk) { throw "no hard disk on VM '%s'" }
+if (-not $disk) { throw ('no hard disk on VM {0}' -f '%s') }
 Set-VMFirmware -VMName '%s' -FirstBootDevice $disk
-`, psLit(name), name, psLit(name))
+`, psLit(name), psLit(name), psLit(name))
 	if _, err := h.runPS(ctx, script); err != nil {
 		return fmt.Errorf("hyperv: SetBootFromDisk VM %s: %w", vm.ID, err)
 	}
@@ -461,45 +493,16 @@ func (h *HyperV) Status(ctx context.Context, vm VMRef) (PowerState, error) {
 // Destroy hard-stops the VM (tolerating already-off), removes it, deletes its
 // VHDX files, and removes the VM's dedicated folder under VMPath so a later
 // re-create doesn't fall back to a "-2" suffixed name.
+//
+// Every disk and folder is deleted only when it resolves strictly under VMPath
+// and is not a reparse point (see hypervDestroyScript). Disks outside VMPath
+// are skipped and logged, not treated as an error.
 func (h *HyperV) Destroy(ctx context.Context, vm VMRef) error {
-	script := fmt.Sprintf(`
-$ErrorActionPreference = 'Stop'
-$base = '%s'
-$vm = Get-VM -Id '%s' -ErrorAction SilentlyContinue
-if (-not $vm) { return }
-# Capture name / folder / disks BEFORE the VM object is destroyed.
-$vmName = $vm.Name
-$vmDir  = $vm.Path
-$vhds   = @(Get-VMHardDiskDrive -VM $vm | Select-Object -ExpandProperty Path)
-# Hard-stop; ignore errors if already off.
-if ($vm.State -ne 'Off') {
-    Stop-VM -VM $vm -TurnOff -Force -ErrorAction SilentlyContinue
-}
-Remove-VM -VM $vm -Force
-# Delete the VHDX files.
-foreach ($v in $vhds) {
-    if ($v -and (Test-Path $v)) { Remove-Item -Path $v -Force -ErrorAction SilentlyContinue }
-}
-# Remove a folder only when it is STRICTLY inside $base (never the shared VMPath
-# root — protects older flat-layout VMs). Retry briefly: vmms may still hold
-# file locks for a moment right after Remove-VM.
-$root = [IO.Path]::GetFullPath($base).TrimEnd('\')
-function Remove-VMFolder($p) {
-    if (-not $p) { return }
-    $full = [IO.Path]::GetFullPath($p).TrimEnd('\')
-    if (-not $full.StartsWith($root + '\', [System.StringComparison]::OrdinalIgnoreCase)) { return }
-    for ($i = 0; $i -lt 5 -and (Test-Path $full); $i++) {
-        try { Remove-Item -Path $full -Recurse -Force -ErrorAction Stop; break }
-        catch { Start-Sleep -Milliseconds 500 }
-    }
-}
-# Both the path Hyper-V reports and the folder we create at <base>\<name>.
-Remove-VMFolder $vmDir
-Remove-VMFolder (Join-Path $base $vmName)
-`, psLit(h.cfg.VMPath), psLit(vm.ID))
-	if _, err := h.runPS(ctx, script); err != nil {
+	out, err := h.runPS(ctx, hypervDestroyScript(h.cfg.VMPath, vm.ID))
+	if err != nil {
 		return fmt.Errorf("hyperv: Destroy VM %s: %w", vm.ID, err)
 	}
+	logSkipped("hyperv", vm.ID, out)
 	return nil
 }
 

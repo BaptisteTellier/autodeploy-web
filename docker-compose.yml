@@ -6,10 +6,8 @@
 #
 #   1. Copy your source Veeam ISO into  ./data/iso/
 #   2. (optional) Copy a .lic file into ./data/license/
-#   3. (optional) Copy unattended.xml + veeam_addsoconfpw.sh + conftoresto.bco
-#      into ./data/conf/ if you use the Restore Config feature
-#   4. docker compose up -d
-#   5. Open http://localhost:8080
+#   3. docker compose up -d
+#   4. Open http://localhost:8080
 #
 ###############################################################################
 
@@ -33,6 +31,9 @@ services:
 
     container_name: autodeploy-web
     restart: unless-stopped
+    # A configuration-disk deployment detaches and deletes its seed from the
+    # hypervisor when it ends, which can take up to 2 minutes at shutdown.
+    stop_grace_period: 3m
 
     ports:
       # Change left side to expose on a different host port, e.g. "9090:8080"
@@ -48,18 +49,17 @@ services:
       # Default: Europe/Paris.
       TZ: "${TZ:-Europe/Paris}"
       # ── Authentication ───────────────────────────────────────────────────
-      # Single-admin session auth is ON by default: on first load you set an
-      # admin password (/setup), then sign in. It protects the ISO-build,
-      # deploy and script-upload actions. Do NOT expose this app to untrusted
-      # networks without it.
-      #   AUTH_DISABLED=true       → turn auth off (only if bound to localhost
-      #                              or behind your own authenticating proxy).
+      # Single-admin session auth is always on: on first load you set an
+      # admin password (/setup), then sign in. Until a password exists, /setup
+      # is open to the first visitor, so keep port 8080 firewalled until then
+      # or pre-provision the password here.
       #   ADMIN_PASSWORD_HASH=...  → pre-provision headlessly with a bcrypt hash
       #                              (skips the /setup screen).
       #   ADMIN_PASSWORD=...       → pre-provision with a plaintext password
-      #                              (hashed at startup; less safe than the hash).
-      AUTH_DISABLED: "${AUTH_DISABLED:-false}"
+      #                              (hashed at startup, at most 72 bytes).
+      # Changing either value and restarting signs every session out.
       ADMIN_PASSWORD_HASH: "${ADMIN_PASSWORD_HASH:-}"
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:-}"
 
     volumes:
       # ── Persistent data root ──────────────────────────────────────────────
@@ -71,11 +71,12 @@ services:
       #   ./data/iso/      ← PUT YOUR VEEAM SOURCE ISOs HERE (15–20 GB each)
       #   ./data/output/   ← generated customised ISOs (downloadable from the UI)
       #   ./data/license/  ← Veeam .lic files (LicenseVBRTune / wiring install)
-      #   ./data/conf/     ← unattended config-restore files (RestoreConfig)
       #   ./data/configs/  ← named JSON presets saved from the UI
       #   ./data/jobs.db   ← SQLite job history (survives restarts)
-      #   ./data/auth.json ← admin login (bcrypt hash + session secret);
-      #                       delete this file + restart to reset the password
+      #   ./data/auth.json ← admin login (bcrypt hash + session secret).
+      #                       To reset a lost password, set ADMIN_PASSWORD and
+      #                       restart. Deleting auth.json re-opens /setup to the
+      #                       first visitor: only do it with port 8080 firewalled.
       - ./data:/data
 
 ###############################################################################
@@ -88,7 +89,6 @@ services:
 #     iso/        ← PUT YOUR VEEAM SOURCE ISOs HERE
 #     output/     ← customised ISOs land here
 #     license/    ← optional: .lic files
-#     conf/       ← optional: restore config files
 #     configs/    ← UI presets (auto-managed)
 #     jobs.db     ← SQLite job history (survives restarts)
 ###############################################################################

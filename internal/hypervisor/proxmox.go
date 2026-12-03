@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/luthermonson/go-proxmox"
@@ -68,8 +69,33 @@ type Proxmox struct {
 	client *proxmox.Client
 }
 
-// compile-time assertion that *Proxmox satisfies the interface.
-var _ Hypervisor = (*Proxmox)(nil)
+// compile-time assertions that *Proxmox satisfies the interfaces.
+var (
+	_ Hypervisor  = (*Proxmox)(nil)
+	_ SeedCapable = (*Proxmox)(nil)
+)
+
+// CD drive keys per slot. Slot 0 (the installer) is ide2, as the classic
+// AttachISO has always used. Slot 1 (the cloud-init seed) is proxmoxSeedCDKey.
+//
+// LAB-DEPENDENT (design open question 12): a q35 machine may refuse a fourth
+// IDE device on some Proxmox versions. If the lab shows ide3 does not start,
+// change proxmoxSeedCDKey to "sata1": nothing else needs to change.
+const (
+	proxmoxInstallerCDKey = "ide2"
+	proxmoxSeedCDKey      = "ide3"
+)
+
+// proxmoxCDKey maps a SeedCapable slot to its Proxmox config key.
+func proxmoxCDKey(slot int) (string, error) {
+	switch slot {
+	case SlotInstaller:
+		return proxmoxInstallerCDKey, nil
+	case SlotSeed:
+		return proxmoxSeedCDKey, nil
+	}
+	return "", fmt.Errorf("proxmox: unknown CD slot %d", slot)
+}
 
 // NewProxmox builds a Proxmox client from cfg. It does not perform any network
 // call; the first request happens on the first operation.
@@ -175,6 +201,9 @@ func (p *Proxmox) UploadISO(ctx context.Context, localPath string, progress Prog
 		return "", fmt.Errorf("proxmox: stat ISO %q: %w", name, err)
 	}
 	size := st.Size()
+	if err := proxmoxUploadRoom(name, size, n.RootFS.Total, n.RootFS.Avail, store.Name, store.Total, store.Avail); err != nil {
+		return "", err
+	}
 
 	body := io.Reader(f)
 	if progress != nil {
@@ -184,7 +213,7 @@ func (p *Proxmox) UploadISO(ctx context.Context, localPath string, progress Prog
 	var upid proxmox.UPID
 	uploadPath := fmt.Sprintf("/nodes/%s/storage/%s/upload", store.Node, store.Name)
 	if err := p.client.UploadReader(uploadPath, map[string]string{"content": "iso"}, name, body, size, &upid); err != nil {
-		return "", fmt.Errorf("proxmox: upload ISO %q: %w", name, err)
+		return "", fmt.Errorf("proxmox: upload ISO %q: %w%s", name, err, proxmoxUploadHint(err))
 	}
 	// ISOs can be large; allow a generous ceiling for the server-side import.
 	if err := waitTask(ctx, proxmox.NewTask(upid, p.client), 2*time.Hour); err != nil {
@@ -211,6 +240,41 @@ func (p *Proxmox) UploadISO(ctx context.Context, localPath string, progress Prog
 		progress(size, size) // ensure the bar lands on 100%
 	}
 	return ref, nil
+}
+
+// proxmoxUploadSlack is kept free on top of the ISO size: pveproxy and the
+// node itself need some room while the upload is staged.
+const proxmoxUploadSlack = 1 << 30
+
+// proxmoxCopyHint tells how to get a large ISO onto Proxmox without the API.
+const proxmoxCopyHint = "copy the ISO to the node yourself (for example scp it to /var/lib/vz/template/iso/ for the \"local\" storage), then pick it under \"On the hypervisor\""
+
+// proxmoxUploadRoom refuses an upload that cannot fit before sending any byte.
+// Proxmox stages an API upload in /var/tmp on the node's root disk, then moves
+// it to the ISO storage: both need room for the whole file. A zero total means
+// the figure is unknown (no Sys.Audit right) and is not checked.
+func proxmoxUploadRoom(name string, size int64, rootTotal, rootAvail uint64, storage string, storeTotal, storeAvail uint64) error {
+	need := uint64(size) + proxmoxUploadSlack
+	if rootTotal > 0 && rootAvail < need {
+		return fmt.Errorf("proxmox: cannot upload ISO %q (%s): Proxmox stages uploads in /var/tmp on the node's root disk, which has only %s free. Free space there, or %s",
+			name, humanBytes(size), humanBytes(int64(rootAvail)), proxmoxCopyHint)
+	}
+	if storeTotal > 0 && storeAvail < uint64(size) {
+		return fmt.Errorf("proxmox: cannot upload ISO %q (%s): storage %q has only %s free",
+			name, humanBytes(size), storage, humanBytes(int64(storeAvail)))
+	}
+	return nil
+}
+
+// proxmoxUploadHint adds advice to the errors a too-large upload produces:
+// "write to temporary file failed" when /var/tmp fills up, then a broken pipe
+// on the next attempt while pveproxy still holds the partial file.
+func proxmoxUploadHint(err error) string {
+	msg := err.Error()
+	if strings.Contains(msg, "temporary file") || strings.Contains(msg, "broken pipe") || strings.Contains(msg, "connection reset") {
+		return " — the node probably ran out of room in /var/tmp (Proxmox stages uploads on its root disk). Free space there, or " + proxmoxCopyHint
+	}
+	return ""
 }
 
 // FindISO looks for an ISO by filename in the ISO storage and returns its
@@ -270,6 +334,10 @@ func (p *Proxmox) CreateVM(ctx context.Context, spec VMSpec) (VMRef, error) {
 	}
 
 	net0 := fmt.Sprintf("virtio,bridge=%s", spec.Bridge)
+	if spec.MAC != "" {
+		// Seed deploy: the configuration disk names the adapter by this MAC.
+		net0 = fmt.Sprintf("virtio=%s,bridge=%s", spec.MAC, spec.Bridge)
+	}
 	if spec.VLAN > 0 {
 		net0 += fmt.Sprintf(",tag=%d", spec.VLAN)
 	}
@@ -338,6 +406,48 @@ func (p *Proxmox) AttachISO(ctx context.Context, vm VMRef, isoRef string) error 
 // DetachISO ejects the CD-ROM (keeps the empty drive).
 func (p *Proxmox) DetachISO(ctx context.Context, vm VMRef) error {
 	return p.configVM(ctx, vm, proxmox.VirtualMachineOption{Name: "ide2", Value: "none,media=cdrom"})
+}
+
+// AttachISOToSlot mounts isoRef on the CD drive of slot (0 = installer, 1 =
+// seed). Slot 0 writes the same ide2 key as AttachISO.
+func (p *Proxmox) AttachISOToSlot(ctx context.Context, vm VMRef, slot int, isoRef string) error {
+	key, err := proxmoxCDKey(slot)
+	if err != nil {
+		return err
+	}
+	return p.configVM(ctx, vm, proxmox.VirtualMachineOption{Name: key, Value: isoRef + ",media=cdrom"})
+}
+
+// DetachISOFromSlot empties the CD drive of slot (the empty drive is kept, so
+// detaching twice is harmless).
+func (p *Proxmox) DetachISOFromSlot(ctx context.Context, vm VMRef, slot int) error {
+	key, err := proxmoxCDKey(slot)
+	if err != nil {
+		return err
+	}
+	return p.configVM(ctx, vm, proxmox.VirtualMachineOption{Name: key, Value: "none,media=cdrom"})
+}
+
+// DeleteISO removes an uploaded ISO ("<storage>:iso/<name>") from the ISO
+// storage. LAB-DEPENDENT (open question 4): the API token needs the
+// Datastore.Allocate privilege; without it the caller records delete-failed.
+func (p *Proxmox) DeleteISO(ctx context.Context, isoRef string) error {
+	n, err := p.node(ctx)
+	if err != nil {
+		return err
+	}
+	store, err := n.Storage(ctx, p.cfg.isoStorage())
+	if err != nil {
+		return fmt.Errorf("proxmox: get storage %q: %w", p.cfg.isoStorage(), err)
+	}
+	task, err := store.DeleteContent(ctx, isoRef)
+	if err != nil {
+		return fmt.Errorf("proxmox: delete %q: %w", isoRef, err)
+	}
+	if err := waitTask(ctx, task, 5*time.Minute); err != nil {
+		return fmt.Errorf("proxmox: delete %q: %w", isoRef, err)
+	}
+	return nil
 }
 
 // SetBootFromCD makes the VM boot the CD-ROM first, then the disk.

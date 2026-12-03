@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -44,8 +46,11 @@ type XCPng struct {
 	httpClient *http.Client // shared client used for ISO upload
 }
 
-// compile-time assertion that *XCPng satisfies the interface.
-var _ Hypervisor = (*XCPng)(nil)
+// compile-time assertions that *XCPng satisfies the interfaces.
+var (
+	_ Hypervisor  = (*XCPng)(nil)
+	_ SeedCapable = (*XCPng)(nil)
+)
 
 // NewXCPng builds a XenAPI client from cfg.
 func NewXCPng(cfg XCPngConfig) (*XCPng, error) {
@@ -458,11 +463,14 @@ func (x *XCPng) CreateVM(ctx context.Context, spec VMSpec) (VMRef, error) {
 	}
 
 	// Create a single VIF on cfg.Network.
+	// Seed deploy: the configuration disk names the adapter by this MAC (XenAPI
+	// wants it lower-case). Empty (the classic path) lets XAPI generate one.
+	vifMAC := strings.ToLower(spec.MAC)
 	_, err = c.VIF.Create(sess, xenapi.VIFRecord{
 		Device:             "0",
 		Network:            network,
 		VM:                 vmRef,
-		MAC:                "", // auto-generate
+		MAC:                vifMAC, // "" = auto-generate
 		MTU:                1500,
 		OtherConfig:        map[string]string{},
 		QosAlgorithmType:   "",
@@ -536,6 +544,174 @@ func (x *XCPng) DetachISO(ctx context.Context, vm VMRef) error {
 	}
 	if err := c.VBD.Eject(sess, cdVBD); err != nil {
 		return fmt.Errorf("xcpng: eject CD from VM %s: %w", vm.ID, err)
+	}
+	return nil
+}
+
+// xcpngMaxEmulatedUserdevice is the highest VBD userdevice an HVM guest sees
+// through the emulated IDE controller before any PV driver loads (hda-hdd, so
+// 0 to 3). The Veeam installer runs without PV drivers, so a CD above it is
+// invisible to it.
+//
+// LAB-DEPENDENT (design open question 6): with the usual VSA layout (two data
+// disks at userdevice 0 and 1) the installer CD sits at 2 and the seed at 3.
+// A VM with more disks pushes the seed past this limit; AttachISOToSlot then
+// refuses instead of attaching a CD the installer cannot read. Raise the
+// constant only if the lab shows the installer sees higher devices.
+const xcpngMaxEmulatedUserdevice = 3
+
+// cdVBDsSorted returns the VM's CD-type VBDs ordered by numeric userdevice, so
+// slot N is index N. (The classic findCDVBD keeps returning the first CD VBD.)
+func (x *XCPng) cdVBDsSorted(c *xenapi.Client, sess xenapi.SessionRef, vmRef xenapi.VMRef) ([]xenapi.VBDRef, map[xenapi.VBDRef]int, error) {
+	vbdRefs, err := c.VM.GetVBDs(sess, vmRef)
+	if err != nil {
+		return nil, nil, fmt.Errorf("xcpng: list VBDs: %w", err)
+	}
+	var cds []xenapi.VBDRef
+	dev := make(map[xenapi.VBDRef]int)
+	for _, ref := range vbdRefs {
+		ud, err := c.VBD.GetUserdevice(sess, ref)
+		n, convErr := strconv.Atoi(ud)
+		if err != nil || convErr != nil {
+			continue
+		}
+		dev[ref] = n
+		if t, err := c.VBD.GetType(sess, ref); err == nil && t == xenapi.VbdTypeCD {
+			cds = append(cds, ref)
+		}
+	}
+	sort.SliceStable(cds, func(i, j int) bool { return dev[cds[i]] < dev[cds[j]] })
+	return cds, dev, nil
+}
+
+// AttachISOToSlot inserts isoRef (a VDI UUID) into the CD VBD of slot (0 =
+// installer, 1 = seed). A missing seed drive is created empty on the first free
+// userdevice, then the ISO is inserted. Attach before the first power-on.
+func (x *XCPng) AttachISOToSlot(ctx context.Context, vm VMRef, slot int, isoRef string) error {
+	if slot != SlotInstaller && slot != SlotSeed {
+		return fmt.Errorf("xcpng: unknown CD slot %d", slot)
+	}
+	c, sess, err := x.ensureSession()
+	if err != nil {
+		return err
+	}
+	vmRef, err := x.resolveVM(c, sess, vm.ID)
+	if err != nil {
+		return err
+	}
+	cds, dev, err := x.cdVBDsSorted(c, sess, vmRef)
+	if err != nil {
+		return err
+	}
+	var vdiRef xenapi.VDIRef
+	if xenIsUUID(isoRef) {
+		vdiRef, err = c.VDI.GetByUUID(sess, isoRef)
+	} else {
+		var refs []xenapi.VDIRef
+		refs, err = c.VDI.GetByNameLabel(sess, isoRef)
+		if err == nil && len(refs) == 0 {
+			err = fmt.Errorf("no VDI named %q", isoRef)
+		}
+		if err == nil {
+			vdiRef = refs[0]
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("xcpng: resolve ISO VDI %q: %w", isoRef, err)
+	}
+
+	var cdVBD xenapi.VBDRef
+	switch {
+	case slot < len(cds):
+		cdVBD = cds[slot]
+	case slot == len(cds):
+		used := make(map[int]bool, len(dev))
+		for _, n := range dev {
+			used[n] = true
+		}
+		free := 0
+		for used[free] {
+			free++
+		}
+		if free > xcpngMaxEmulatedUserdevice {
+			return fmt.Errorf("xcpng: VM %s has no free emulated device for CD slot %d (first free userdevice %d, limit %d)",
+				vm.ID, slot, free, xcpngMaxEmulatedUserdevice)
+		}
+		cdVBD, err = c.VBD.Create(sess, xenapi.VBDRecord{
+			VM:                 vmRef,
+			VDI:                "", // empty drive, ISO inserted below
+			Userdevice:         strconv.Itoa(free),
+			Bootable:           false,
+			Mode:               xenapi.VbdModeRO,
+			Type:               xenapi.VbdTypeCD,
+			Unpluggable:        true,
+			Empty:              true,
+			OtherConfig:        map[string]string{},
+			QosAlgorithmType:   "",
+			QosAlgorithmParams: map[string]string{},
+		})
+		if err != nil {
+			return fmt.Errorf("xcpng: create CD VBD for slot %d on VM %s: %w", slot, vm.ID, err)
+		}
+	default:
+		return fmt.Errorf("xcpng: VM %s has no CD drive for slot %d yet", vm.ID, slot-1)
+	}
+	if err := c.VBD.Insert(sess, cdVBD, vdiRef); err != nil {
+		return fmt.Errorf("xcpng: insert ISO into CD slot %d on VM %s: %w", slot, vm.ID, err)
+	}
+	return nil
+}
+
+// DetachISOFromSlot ejects the ISO of slot's CD VBD (the drive stays; works
+// while the VM runs). A missing or already empty drive is not an error.
+func (x *XCPng) DetachISOFromSlot(ctx context.Context, vm VMRef, slot int) error {
+	if slot != SlotInstaller && slot != SlotSeed {
+		return fmt.Errorf("xcpng: unknown CD slot %d", slot)
+	}
+	c, sess, err := x.ensureSession()
+	if err != nil {
+		return err
+	}
+	vmRef, err := x.resolveVM(c, sess, vm.ID)
+	if err != nil {
+		return err
+	}
+	cds, _, err := x.cdVBDsSorted(c, sess, vmRef)
+	if err != nil {
+		return err
+	}
+	if slot >= len(cds) {
+		return nil
+	}
+	if empty, err := c.VBD.GetEmpty(sess, cds[slot]); err == nil && empty {
+		return nil
+	}
+	if err := c.VBD.Eject(sess, cds[slot]); err != nil {
+		return fmt.Errorf("xcpng: eject CD slot %d from VM %s: %w", slot, vm.ID, err)
+	}
+	return nil
+}
+
+// DeleteISO destroys the uploaded ISO's VDI (isoRef is its UUID) and rescans the
+// ISO SR. LAB-DEPENDENT: some ISO SR types refuse VDI.destroy; the caller then
+// records delete-failed and the user removes the file by hand.
+func (x *XCPng) DeleteISO(ctx context.Context, isoRef string) error {
+	if !xenIsUUID(isoRef) {
+		return fmt.Errorf("xcpng: delete ISO: %q is not a VDI UUID", isoRef)
+	}
+	c, sess, err := x.ensureSession()
+	if err != nil {
+		return err
+	}
+	vdiRef, err := c.VDI.GetByUUID(sess, isoRef)
+	if err != nil {
+		return fmt.Errorf("xcpng: delete ISO %s: %w", isoRef, err)
+	}
+	if err := c.VDI.Destroy(sess, vdiRef); err != nil {
+		return fmt.Errorf("xcpng: delete ISO %s: %w", isoRef, err)
+	}
+	if isoSR, err := x.resolveSR(c, sess, x.cfg.ISOSR); err == nil {
+		_ = c.SR.Scan(sess, isoSR) // best effort: refresh the SR index
 	}
 	return nil
 }

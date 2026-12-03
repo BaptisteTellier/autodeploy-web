@@ -68,7 +68,68 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// 3. Deployed VMs (deploy.Manager)
+	// 3. Deployments by id (the short id shown everywhere in the UI).
+	if s.deps.DeployManager != nil {
+		for _, d := range s.deps.DeployManager.List() {
+			if !strings.HasPrefix(strings.ToLower(d.ID), q) {
+				continue
+			}
+			results = append(results, searchResult{
+				Type:     "deployment",
+				Icon:     "rocket_launch",
+				Label:    d.ID[:min(8, len(d.ID))] + " · " + d.Kind,
+				Sublabel: translate(lang, "search.type.deployment") + " · " + string(d.State),
+				URL:      "/deploy/" + d.ID,
+			})
+			if len(results) >= 25 {
+				writeJSON(w, results)
+				return
+			}
+		}
+	}
+
+	// 4. Builds: by id prefix, hostname or appliance type. Running and failed
+	// jobs come from the job manager; finished outputs from the output folders.
+	seen := map[string]bool{}
+	addBuild := func(id, appliance, hostname, net string) bool {
+		if id == "" || seen[id] {
+			return false
+		}
+		if !strings.HasPrefix(strings.ToLower(id), q) && !contains(hostname) {
+			return false
+		}
+		seen[id] = true
+		var parts []string
+		for _, p := range []string{appliance, hostname, net} {
+			if p = strings.TrimSpace(p); p != "" {
+				parts = append(parts, p)
+			}
+		}
+		results = append(results, searchResult{
+			Type:     "build",
+			Icon:     "history",
+			Label:    id[:min(8, len(id))] + " · " + strings.Join(parts, " - "),
+			Sublabel: translate(lang, "search.type.build"),
+			URL:      "/jobs/" + id,
+		})
+		return len(results) >= 25
+	}
+	for _, o := range s.listOutputs() {
+		if addBuild(o.JobID, o.Appliance, o.Hostname, o.Network) {
+			writeJSON(w, results)
+			return
+		}
+	}
+	if s.deps.JobManager != nil {
+		for _, j := range s.deps.JobManager.List() {
+			if addBuild(j.ID, j.Appliance, j.Hostname, "") {
+				writeJSON(w, results)
+				return
+			}
+		}
+	}
+
+	// 5. Deployed VMs (deploy.Manager)
 	if s.deps.DeployManager != nil {
 		for _, d := range s.deps.DeployManager.List() {
 			for _, n := range d.Nodes {
@@ -96,7 +157,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// 4. Workspace ISOs
+	// 6. Workspace ISOs
 	for _, name := range listDir(filepath.Join(s.deps.DataDir, "iso"), []string{".iso"}) {
 		if contains(name) {
 			results = append(results, searchResult{
@@ -113,7 +174,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// 5. License files
+	// 7. License files
 	for _, name := range listDir(filepath.Join(s.deps.DataDir, "license"), []string{".lic"}) {
 		if contains(name) {
 			results = append(results, searchResult{

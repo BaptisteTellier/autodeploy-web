@@ -15,16 +15,16 @@ debian:bookworm-slim  (+ PowerShell 7.4 from the official GitHub tarball)
   ├── /usr/local/bin/cmd                 shim: `cmd /c <cmd>` → bash  (fallback, same as above)
   ├── /opt/autodeploy/                   pinned clone of upstream repo
   │     ├── autodeploy.ps1
-  │     ├── conf/
   │     └── powershell/
   └── /data/                             volume(s) — mount the whole /data
         ├── iso/            source ISOs
         ├── output/         generated ISOs + per-job .cfg/kickstart files
         ├── license/        .lic files
-        ├── conf/           unattended.xml, .bco, ...
         ├── configs/        saved ISO-form presets
         ├── deploy-presets/ saved Deploy topologies
         ├── craft-presets/  saved Craft-API topologies
+        ├── connections/    saved hypervisor / Veeam connections (mode 0600)
+        ├── secrets.key     AES-256 key that seals saved passwords (mode 0600)
         ├── work/           transient build staging (cleared on start)
         ├── jobs.db         ISO-build job history (SQLite)
         ├── deployments.db  deployment history (SQLite)
@@ -89,20 +89,34 @@ browser fetches /jobs/<id>/download → ISO (http.ServeContent, sendfile)
 
 ## Security notes
 
-- **Single-admin authentication is on by default.** A bcrypt-hashed password
+- **Single-admin authentication is always on.** A bcrypt-hashed password
   and a random HMAC secret live in `/data/auth.json` (mode 0600); sessions are
-  stateless signed cookies (`SameSite=Strict`, 30-day absolute lifetime).
-  State-changing requests are protected by a same-origin check + session-derived
-  CSRF token. Opt out with `AUTH_DISABLED=true` only behind your own proxy /
-  localhost. See the README "Authentication" section.
+  stateless signed cookies (`SameSite=Strict`, 30-day absolute lifetime). When
+  `ADMIN_PASSWORD` / `ADMIN_PASSWORD_HASH` is set, the signing key is derived from
+  the secret and that value, so changing it signs every session out.
+- **Saved connections.** `internal/deploy/connections.go` keeps the identity
+  fields of a hypervisor or Veeam connection (an allow-list per provider) in
+  `/data/connections/<name>.json`. A password is stored only when the user ticks
+  *Save password*: `internal/secretbox` seals it with AES-256-GCM and
+  `/data/secrets.key` (created on first use, 0600), with the provider, field,
+  host and user as additional data. No route returns it: the server fills an
+  empty password field itself (`fillSavedSecrets`) when the request names the
+  connection and still targets the same host and user, so an edited URL or user
+  never receives it. Losing `secrets.key` only loses the saved passwords.
+- **Request gate.** Every request goes through: log, recover, `pathGuard` (400 on
+  encoded `/`, `\`, NUL or dot segments), security headers (`no-store`,
+  `nosniff`, `DENY`, `frame-ancestors 'none'`, `Referrer-Policy: same-origin`), Go's
+  `http.CrossOriginProtection` (`Sec-Fetch-Site`, else `Origin` vs `Host`), then
+  `requireAuth`, which decides from the route pattern the mux will actually serve.
+  Only exact public patterns skip the session check; unknown paths return 404.
 - **One route is intentionally unauthenticated:** `GET /ks/<output-id>/<file>.cfg`.
-  A netbooting appliance (Anaconda `inst.ks=`) cannot sign in, so this capability
-  URL serves *only* `.cfg` files under the unguessable job UUID and refuses the
-  credential-bearing config snapshot. The authenticated `/media/output/.../content`
-  route is for humans; `/ks/` is for the installer.
+  A netbooting appliance (Anaconda `inst.ks=`) cannot sign in. The `.cfg` holds
+  clear-text secrets, so it is only served while a remote-kickstart deployment of
+  that output is pending/running, for 15 minutes after it succeeds, or for
+  15 minutes after an admin opens it by hand. It never serves the config snapshot.
 - Passwords / MFA secrets pass through the PS1 unmodified. The Go runner
-  scrubs them from captured log lines via regex before they reach SSE or
-  the log buffer.
+  scrubs them from captured log lines (by value, then by regex) before they
+  reach SSE or the log buffer.
 - Values interpolated into PowerShell single-quoted literals are escaped
   (`psLit`) to prevent command injection via config fields.
 - Saved presets and job configs are unencrypted JSON on disk — treat `/data`

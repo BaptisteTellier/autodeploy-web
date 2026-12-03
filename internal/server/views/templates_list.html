@@ -1,0 +1,46 @@
+{{define "views/templates_list.html"}}{{template "layout.html" .}}{{end}}
+
+{{define "content"}}
+<script>
+async function deleteTemplate(url, name) {
+  if (!(await adwConfirm('{{t "tpl.delete_confirm"}} "' + name + '"?', { danger: true }))) return;
+  const res = await fetch(url, { method: 'DELETE' });
+  if (res.ok) { location.reload(); }
+  else { adwAlert('{{t "tpl.delete_failed"}} ' + (await res.text())); }
+}
+</script>
+
+<div class="ad-card">
+  <div class="ad-card-head">
+    <span class="ad-card-ico"><span class="mi">bookmarks</span></span>
+    <span class="ad-card-title">{{t "tpl.title"}}</span>
+    <span style="font-size:12px;color:var(--muted);background:var(--sunken);padding:2px 9px;border-radius:999px;">{{len .Templates}}</span>
+  </div>
+  <div class="ad-sunken" style="font-size:12px;color:var(--muted);">{{t "tpl.intro"}}</div>
+  {{if .Templates}}
+  <table class="ad-table sortable">
+    <thead><tr>
+      <th>{{t "tpl.th_type"}}</th>
+      <th>{{t "tpl.th_name"}}</th>
+      <th>{{t "tpl.th_updated"}}</th>
+      <th data-nosort style="text-align:right;">{{t "th.actions"}}</th>
+    </tr></thead>
+    <tbody>
+    {{range .Templates}}
+    <tr>
+      <td><span class="ad-tag">{{t (printf "tpl.kind_%s" .Kind)}}</span>{{if .Example}} <span class="ad-tag" style="background:var(--vg-tint);color:var(--vg-deep);">{{t "tpl.example"}}</span>{{end}}</td>
+      <td><a href="{{.OpenURL}}" class="ad-btn-link">{{.Name}}</a></td>
+      <td class="mono" style="font-size:11.5px;color:var(--muted);">{{if not .UpdatedAt.IsZero}}{{shortTime .UpdatedAt}}{{else}}—{{end}}</td>
+      <td style="text-align:right;white-space:nowrap;">
+        <a href="{{.OpenURL}}" class="ad-iconbtn" title="{{t "tpl.open"}}" aria-label="{{t "tpl.open"}}" style="display:inline-flex;color:var(--body);"><span class="mi">open_in_new</span></a>
+        {{if not .Example}}<button type="button" class="ad-del" title="{{t "tpl.delete"}}" aria-label="{{t "tpl.delete"}}" style="display:inline-flex;vertical-align:middle;" onclick="deleteTemplate('{{.DeleteURL}}', '{{.Name}}')"><span class="mi">delete</span></button>{{end}}
+      </td>
+    </tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{else}}
+  <div style="padding:22px 18px;font-size:13px;color:var(--faint);">{{t "tpl.none"}}</div>
+  {{end}}
+</div>
+{{end}}

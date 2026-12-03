@@ -14,6 +14,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/BaptisteTellier/autodeploy-web/internal/deploy"
+	"net"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -148,6 +150,12 @@ func (s *Server) handleConsoleOpen(w http.ResponseWriter, r *http.Request) {
 	}
 
 	view := dep.View()
+	if view.State == deploy.StateRemoved {
+		// The VMs were destroyed: the recorded IP may now belong to another host,
+		// so the admin password must not be sent there (NV-17).
+		http.Error(w, translate(lang, "deploy.err_removed"), http.StatusConflict)
+		return
+	}
 
 	// Find the primary VSA node (first node whose role starts with "VSA").
 	vsaIdx := -1
@@ -165,6 +173,10 @@ func (s *Server) handleConsoleOpen(w http.ResponseWriter, r *http.Request) {
 	// The node's IP comes from NodeStatus.IP (set when the VM boots and reports its
 	// address). If empty the VSA is not yet reachable.
 	vsaIP := view.Nodes[vsaIdx].IP
+	if vsaIP != "" && net.ParseIP(vsaIP) == nil {
+		http.Error(w, "VSA node IP is not a valid address", http.StatusUnprocessableEntity)
+		return
+	}
 	if vsaIP == "" {
 		http.Error(w, "VSA node IP not yet known — wait for the VM to boot and report its IP", http.StatusUnprocessableEntity)
 		return
@@ -188,7 +200,7 @@ func (s *Server) handleConsoleOpen(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	baseURL := "https://" + vsaIP + ":9419"
+	baseURL := "https://" + net.JoinHostPort(vsaIP, "9419")
 	client := veeam.New(veeam.Config{
 		BaseURL:  baseURL,
 		Username: "veeamadmin",
