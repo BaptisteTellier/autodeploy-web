@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/luthermonson/go-proxmox"
@@ -200,6 +201,9 @@ func (p *Proxmox) UploadISO(ctx context.Context, localPath string, progress Prog
 		return "", fmt.Errorf("proxmox: stat ISO %q: %w", name, err)
 	}
 	size := st.Size()
+	if err := proxmoxUploadRoom(name, size, n.RootFS.Total, n.RootFS.Avail, store.Name, store.Total, store.Avail); err != nil {
+		return "", err
+	}
 
 	body := io.Reader(f)
 	if progress != nil {
@@ -209,7 +213,7 @@ func (p *Proxmox) UploadISO(ctx context.Context, localPath string, progress Prog
 	var upid proxmox.UPID
 	uploadPath := fmt.Sprintf("/nodes/%s/storage/%s/upload", store.Node, store.Name)
 	if err := p.client.UploadReader(uploadPath, map[string]string{"content": "iso"}, name, body, size, &upid); err != nil {
-		return "", fmt.Errorf("proxmox: upload ISO %q: %w", name, err)
+		return "", fmt.Errorf("proxmox: upload ISO %q: %w%s", name, err, proxmoxUploadHint(err))
 	}
 	// ISOs can be large; allow a generous ceiling for the server-side import.
 	if err := waitTask(ctx, proxmox.NewTask(upid, p.client), 2*time.Hour); err != nil {
@@ -236,6 +240,41 @@ func (p *Proxmox) UploadISO(ctx context.Context, localPath string, progress Prog
 		progress(size, size) // ensure the bar lands on 100%
 	}
 	return ref, nil
+}
+
+// proxmoxUploadSlack is kept free on top of the ISO size: pveproxy and the
+// node itself need some room while the upload is staged.
+const proxmoxUploadSlack = 1 << 30
+
+// proxmoxCopyHint tells how to get a large ISO onto Proxmox without the API.
+const proxmoxCopyHint = "copy the ISO to the node yourself (for example scp it to /var/lib/vz/template/iso/ for the \"local\" storage), then pick it under \"On the hypervisor\""
+
+// proxmoxUploadRoom refuses an upload that cannot fit before sending any byte.
+// Proxmox stages an API upload in /var/tmp on the node's root disk, then moves
+// it to the ISO storage: both need room for the whole file. A zero total means
+// the figure is unknown (no Sys.Audit right) and is not checked.
+func proxmoxUploadRoom(name string, size int64, rootTotal, rootAvail uint64, storage string, storeTotal, storeAvail uint64) error {
+	need := uint64(size) + proxmoxUploadSlack
+	if rootTotal > 0 && rootAvail < need {
+		return fmt.Errorf("proxmox: cannot upload ISO %q (%s): Proxmox stages uploads in /var/tmp on the node's root disk, which has only %s free. Free space there, or %s",
+			name, humanBytes(size), humanBytes(int64(rootAvail)), proxmoxCopyHint)
+	}
+	if storeTotal > 0 && storeAvail < uint64(size) {
+		return fmt.Errorf("proxmox: cannot upload ISO %q (%s): storage %q has only %s free",
+			name, humanBytes(size), storage, humanBytes(int64(storeAvail)))
+	}
+	return nil
+}
+
+// proxmoxUploadHint adds advice to the errors a too-large upload produces:
+// "write to temporary file failed" when /var/tmp fills up, then a broken pipe
+// on the next attempt while pveproxy still holds the partial file.
+func proxmoxUploadHint(err error) string {
+	msg := err.Error()
+	if strings.Contains(msg, "temporary file") || strings.Contains(msg, "broken pipe") || strings.Contains(msg, "connection reset") {
+		return " — the node probably ran out of room in /var/tmp (Proxmox stages uploads on its root disk). Free space there, or " + proxmoxCopyHint
+	}
+	return ""
 }
 
 // FindISO looks for an ISO by filename in the ISO storage and returns its
