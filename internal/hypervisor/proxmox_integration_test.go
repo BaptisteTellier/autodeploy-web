@@ -83,7 +83,7 @@ func skipIfUnreachable(t *testing.T, err error) {
 		"context deadline exceeded", "TLS handshake timeout", "network is unreachable",
 	} {
 		if strings.Contains(s, m) {
-			t.Skipf("proxmox host unreachable (%v) — skipping integration test", err)
+			t.Skipf("host unreachable (%v) — skipping integration test", err)
 		}
 	}
 }
