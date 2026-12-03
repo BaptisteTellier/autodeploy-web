@@ -127,6 +127,16 @@ func isVSA(role string) bool   { return strings.HasPrefix(role, "VSA") }
 func isHR(role string) bool    { return strings.Contains(role, "HR") }
 func isProxy(role string) bool { return strings.Contains(role, "Proxy") }
 
+// hasHR reports whether a hardened repository is among nodes.
+func hasHR(nodes []deploy.NodeDeploy) bool {
+	for _, n := range nodes {
+		if isHR(n.Role) {
+			return true
+		}
+	}
+	return false
+}
+
 func pairing(n deploy.NodeDeploy) string {
 	if n.PairingCode != "" {
 		return n.PairingCode
@@ -175,7 +185,7 @@ func (w *Wirer) Wire(ctx context.Context, nodes []deploy.NodeDeploy, log func(st
 		}
 		log("target VBR REST is up — authenticated.")
 		defer client.Logout(context.Background())
-		msID := w.resolveMountServer(ctx, client, log, w.cfg.TargetVBR.Address)
+		msID := w.resolveMountServer(ctx, client, log, vias, w.cfg.TargetVBR.Address)
 		log(deploy.StageLine(StageAppliances))
 		if _, err := w.wireVIANodes(ctx, client, vias, msID, log); err != nil {
 			return err
@@ -224,7 +234,7 @@ func (w *Wirer) Wire(ctx context.Context, nodes []deploy.NodeDeploy, log func(st
 	// Register VIA nodes and handle HA (normal VSA-present path).
 	// The VBR server IS the primary VSA (we're connected to it): pin it as the
 	// hardened-repo Linux mount server. Try its IP first, then its hostname.
-	msID := w.resolveMountServer(ctx, client, log, primary.IP, primary.Name)
+	msID := w.resolveMountServer(ctx, client, log, vias, primary.IP, primary.Name)
 	if len(vias) > 0 {
 		log(deploy.StageLine(StageAppliances))
 	}
@@ -265,7 +275,10 @@ func (w *Wirer) Wire(ctx context.Context, nodes []deploy.NodeDeploy, log func(st
 // hostname) and returns the first match. Returns "" with a warning when none
 // resolve — on 13.1 GA a hardened-repo create then fails with an HTTP 400
 // "Linux mount server requires a RHEL or Rocky operating system".
-func (w *Wirer) resolveMountServer(ctx context.Context, client *veeam.Client, log func(string), candidates ...string) string {
+func (w *Wirer) resolveMountServer(ctx context.Context, client *veeam.Client, log func(string), vias []deploy.NodeDeploy, candidates ...string) string {
+	if !hasHR(vias) {
+		return "" // only hardened repositories need a mount server
+	}
 	for _, cand := range candidates {
 		if cand == "" {
 			continue
