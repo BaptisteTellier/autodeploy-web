@@ -26,6 +26,9 @@ func (s *Server) handleHypervisorISOs(w http.ResponseWriter, r *http.Request) {
 	if provider == hypervisor.ProviderProxmox && strings.TrimSpace(r.FormValue("pve_storage")) == "" {
 		r.Form.Set("pve_storage", r.FormValue("pve_iso_storage"))
 	}
+	if provider == hypervisor.ProviderVSphere && strings.TrimSpace(r.FormValue("vs_datastore")) == "" {
+		r.Form.Set("vs_datastore", r.FormValue("vs_iso_datastore"))
+	}
 	hv, err := buildHypervisor(provider, r)
 	if err != nil {
 		writeJSONStatus(w, http.StatusOK, result{Message: err.Error(), ISOs: []string{}})

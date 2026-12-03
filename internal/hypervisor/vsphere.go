@@ -55,8 +55,14 @@ var (
 
 // NewVSphere builds a vSphere client from cfg.
 func NewVSphere(cfg VSphereConfig) (*VSphere, error) {
-	if cfg.URL == "" || cfg.Username == "" || cfg.Datastore == "" {
-		return nil, fmt.Errorf("vsphere: URL, Username and Datastore are required")
+	var missing []string
+	for _, f := range []struct{ v, name string }{{cfg.URL, "vCenter URL"}, {cfg.Username, "user"}, {cfg.Datastore, "datastore (VM disks)"}} {
+		if strings.TrimSpace(f.v) == "" {
+			missing = append(missing, f.name)
+		}
+	}
+	if len(missing) > 0 {
+		return nil, fmt.Errorf("vsphere: missing %s", strings.Join(missing, ", "))
 	}
 	return &VSphere{cfg: cfg}, nil
 }

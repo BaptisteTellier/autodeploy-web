@@ -166,6 +166,7 @@
         $watch('wire', function(v){ if(v) powerOn=true; });
         $watch('ks',   function(v){ if(v) powerOn=true; });
         $watch('anySeed', function(v){ if(v) ks=false; });
+        $watch('anyLegacy', function(v){ if(!v) ks=false; });
         /* The ISO list follows the ISO storage picked after Connect. */
         $watch('isoStoreKey', function(){
           if (disco.state==='ok' && showBaseISO) $nextTick(function(){ loadISOs(); });
@@ -280,6 +281,8 @@
                 disco:{busy:false,state:'',msg:'',resources:{}},
                 /* Installer ISOs: those on the hypervisor (listed on demand) and the local media. */
                 hvISOs:{busy:false,state:'',msg:'',list:[]},
+                /* Reads this.provider so the plan follows a provider change. */
+                get providerLabel(){ const sel=document.getElementById('deploy-provider'), p=this.provider; const o=sel && [...sel.options].find(x=>x.value===p); return (o && o.textContent.trim()) || p; },
                 get isoStoreKey(){ return [this.res.vs_iso_datastore,this.res.vs_datastore,this.res.pve_iso_storage].join('|'); },
                 localISOs:[{{range .WorkspaceISOs}}{{jsonStr .}},{{end}}],
                 async loadISOs(){
@@ -328,6 +331,8 @@
                 get pickedCount(){ return this.roles.filter((r,i)=> this.summ(i)).length; },
                 get seedCount(){ return this.roles.filter((r,i)=> this.summ(i) && this.summ(i).seed).length; },
                 get anySeed(){ return this.seedCount > 0; },
+                // A legacy (patched-ISO) output is selected: the only case remote kickstart applies to.
+                get anyLegacy(){ return this.roles.some((r,i)=> this.summ(i) && !this.summ(i).seed); },
                 get seedMixed(){ return this.anySeed && this.seedCount < this.pickedCount; },
                 get seedUnsupported(){ return this.anySeed && !this.seedCapable; },
                 get showBaseISO(){ return (this.ks && this.ksCapable) || this.anySeed; },
@@ -1329,12 +1334,12 @@ Set-NetFirewallRule -Name "WINRM-HTTP-In-TCP" -RemoteAddress &lt;docker-host-ip&
         <div class="ad-card-body flex flex-col gap-[14px]">
 
           <!-- Remote kickstart unavailable on this provider (Nutanix AHV / XCP-ng) -->
-          <div x-show="roles.length && !ksCapable && !anySeed" x-cloak style="background:var(--sunken);border:1px solid var(--bd2);color:var(--body);font-size:12px;border-radius:8px;padding:11px 14px;">
+          <div x-show="anyLegacy && !ksCapable && !anySeed" x-cloak style="background:var(--sunken);border:1px solid var(--bd2);color:var(--body);font-size:12px;border-radius:8px;padding:11px 14px;">
             {{t "deploy.ks_unsupported_note"}}
           </div>
 
           <!-- Remote kickstart (boot the ORIGINAL ISO + inject inst.ks= via GRUB) -->
-          <template x-if="(!roles.length || ksCapable) && !anySeed">
+          <template x-if="anyLegacy && ksCapable && !anySeed">
             <label style="display:flex;align-items:flex-start;gap:10px;cursor:pointer;padding:12px 14px;border:1px solid var(--bd2);border-radius:8px;">
               <input type="checkbox" name="remote_ks" x-model="ks"class="ad-check" style="margin-top:2px;">
               <span>
@@ -1651,7 +1656,7 @@ Set-NetFirewallRule -Name "WINRM-HTTP-In-TCP" -RemoteAddress &lt;docker-host-ip&
             <span style="color:var(--muted);">{{t "review.totals"}}</span>
             <span style="font-weight:600;font-family:var(--font-mono);" x-text="reviewTotals.cpu+' vCPU · '+Math.round(reviewTotals.mem/1024)+' GiB · '+reviewTotals.disk+' GiB'"></span>
           </div>
-          <div style="display:flex;justify-content:space-between;padding:9px 0 3px;font-size:12.5px;"><span style="color:var(--muted);">{{t "deploy.plan_provider"}}</span><span style="font-weight:600;" x-text="document.querySelector('[name=provider] option:checked')?.textContent || provider"></span></div>
+          <div style="display:flex;justify-content:space-between;padding:9px 0 3px;font-size:12.5px;"><span style="color:var(--muted);">{{t "deploy.plan_provider"}}</span><span style="font-weight:600;" x-text="providerLabel"></span></div>
           <div style="display:flex;justify-content:space-between;padding:5px 0;font-size:12.5px;"><span style="color:var(--muted);">{{t "deploy.plan_boot_mode"}}</span><span style="font-weight:600;" x-text="anySeed ? {{tjs "deploy.boot_mode_seed"}} : (ks ? {{tjs "deploy.boot_mode_ks"}} : {{tjs "deploy.boot_mode_iso"}})"></span></div>
           <div style="display:flex;justify-content:space-between;padding:5px 0;font-size:12.5px;"><span style="color:var(--muted);">{{t "deploy.plan_rest_wiring"}}</span><span :style="'font-weight:600;' + (wire ? 'color:var(--vg-deep);' : 'color:var(--muted);')" x-text="wire ? {{tjs "deploy.on"}} : {{tjs "deploy.off"}}"></span></div>
           <div x-show="wire" x-cloak style="font-size:11.5px;padding:0 0 4px;"><a href="#rest-preview" @click.prevent="jump('rest-preview')" class="ad-btn-link" style="font-size:11.5px;">{{t "review.rest_steps"}}</a></div>
@@ -1689,7 +1694,7 @@ Set-NetFirewallRule -Name "WINRM-HTTP-In-TCP" -RemoteAddress &lt;docker-host-ip&
         <span class="mi" style="font-size:21px;">rocket_launch</span>{{t "deploy.launch"}}
       </button>
       <div x-show="roles.length" x-cloak style="font-size:12px;color:var(--body);text-align:center;font-weight:600;"
-           x-text="{{tjs "review.creates"}}.replace('{n}', roles.length).replace('{target}', document.querySelector('[name=provider] option:checked')?.textContent || provider)"></div>
+           x-text="{{tjs "review.creates"}}.replace('{n}', roles.length).replace('{target}', providerLabel)"></div>
       <div style="font-size:11.5px;color:var(--faint);text-align:center;line-height:1.5;">{{t "deploy.plan_footnote"}}</div>
     </div>
   </div>
