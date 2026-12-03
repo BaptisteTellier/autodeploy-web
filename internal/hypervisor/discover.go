@@ -364,6 +364,9 @@ func DiscoverVSphere(ctx context.Context, cfg VSphereConnConfig) (map[string][]O
 				continue
 			}
 			opt := Option{Value: n}
+			if s, ok := summaries[ds.Reference()]; ok && !s.Accessible {
+				continue // no connected host mounts it: VMs and ISOs cannot use it
+			}
 			if s, ok := summaries[ds.Reference()]; ok && s.Capacity > 0 {
 				opt.Label = fmt.Sprintf("%s — %s free / %s", n,
 					humanBytes(s.FreeSpace), humanBytes(s.Capacity))

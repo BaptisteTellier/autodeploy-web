@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/vmware/govmomi/vim25/mo"
 	"github.com/vmware/govmomi/vim25/types"
 )
 
@@ -61,6 +62,10 @@ func (v *VSphere) ListISOs(ctx context.Context) ([]string, error) {
 	ds, err := v.isoDatastore(ctx)
 	if err != nil {
 		return nil, err
+	}
+	var props mo.Datastore
+	if err := ds.Properties(ctx, ds.Reference(), []string{"summary"}, &props); err == nil && !props.Summary.Accessible {
+		return nil, fmt.Errorf("vsphere: ISO datastore %q is not accessible from any connected host: pick another ISO datastore", ds.Name())
 	}
 	b, err := ds.Browser(ctx)
 	if err != nil {
