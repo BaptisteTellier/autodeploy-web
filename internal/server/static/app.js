@@ -775,6 +775,8 @@ function wizardApp(initialIsos = [], msgs = {}) {
   // from msgs.adv (passed in from the template so they stay translatable). The
   // configuration disk has no node exporter, syslog or VCSP, and adds users.
   const ADV_KEYS = METHOD === 'seed' ? ['ntp', 'ha', 'lic', 'users'] : ['ntp', 'ha', 'mon', 'lic', 'vcsp'];
+  // VSA-only advanced features: a VIA appliance offers only NTP (and users).
+  const ADV_VSA_ONLY = ['ha', 'mon', 'lic', 'vcsp'];
 
   return {
     // --- State ---------------------------------------------------------------
@@ -851,9 +853,18 @@ function wizardApp(initialIsos = [], msgs = {}) {
     },
 
     // Advanced toggle rows (used by both phase A list and phase B cards).
+    // Unselect the VSA-only features when the appliance is not a VSA, so their
+    // hidden fields are not submitted.
+    init() {
+      this.$watch('cfg.ApplianceType', t => {
+        if (t !== 'VSA') ADV_VSA_ONLY.forEach(k => { this.advSel[k] = false; });
+      });
+    },
+
     get advToggles() {
       const meta = msgs.adv || {};
-      return ADV_KEYS.map(key => ({
+      const keys = this.cfg.ApplianceType === 'VSA' ? ADV_KEYS : ADV_KEYS.filter(k => !ADV_VSA_ONLY.includes(k));
+      return keys.map(key => ({
         key,
         icon:  (meta[key] && meta[key].icon)  || 'tune',
         label: (meta[key] && meta[key].label) || key,
