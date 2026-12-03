@@ -22,12 +22,12 @@
 
   <!-- actions -->
   <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
-    <a id="output-btn"
+    {{- /* once done, the "Next step" card below carries these two actions */}}
+    {{if not $done}}<a id="output-btn"
        href="/media/output/{{.Job.ID}}"
-       class="ad-btn ad-btn-primary {{if ne (printf "%s" .Job.State) "done"}}opacity-40 pointer-events-none{{end}}">
+       class="ad-btn ad-btn-primary opacity-40 pointer-events-none">
        <span class="mi">folder_open</span>{{t "job.view_outputs"}}
-    </a>
-    {{if $done}}<a href="/deploy?output={{.Job.ID}}" class="ad-btn ad-btn-primary"><span class="mi">rocket_launch</span>{{t "journey.deploy_this"}}</a>{{end}}
+    </a>{{end}}
     <a href="/new?import={{.Job.ID}}" class="ad-btn ad-btn-secondary"><span class="mi">download</span>{{t "job.import_config"}}</a>
     <a href="/builds" class="ad-btn ad-btn-secondary"><span class="mi">list</span>{{t "job.all_jobs"}}</a>
     {{if or (eq (printf "%s" .Job.State) "pending") (eq (printf "%s" .Job.State) "running")}}
@@ -92,7 +92,7 @@
     stateEl.innerHTML = '<span class="dot"></span>';
     stateEl.append(e.data);
     if (e.data === 'done') {
-      outputBtn.classList.remove('opacity-40', 'pointer-events-none');
+      if (outputBtn) outputBtn.classList.remove('opacity-40', 'pointer-events-none');
       // Show the next-step card and the "Deploy this" button rendered by the server.
       setTimeout(() => location.reload(), 600);
     }
