@@ -265,6 +265,22 @@
                 res:{pve_node:'',pve_storage:'',pve_iso_storage:'',vm_bridge:'',vs_datacenter:'',vs_cluster:'',vs_resource_pool:'',vs_datastore:'',vs_iso_datastore:'',vs_network:'',vs_folder:'',hv_switch:'',hv_vm_path:'',ws_install_dir:'',ws_vnet:''},
                 manual:{},
                 disco:{busy:false,state:'',msg:'',resources:{}},
+                /* Installer ISOs: those on the hypervisor (listed on demand) and the local media. */
+                hvISOs:{busy:false,state:'',msg:'',list:[]},
+                localISOs:[{{range .WorkspaceISOs}}{{jsonStr .}},{{end}}],
+                async loadISOs(){
+                  this.hvISOs={busy:true,state:'',msg:'',list:this.hvISOs.list};
+                  try{
+                    const fd=new FormData(document.getElementById('deploy-form'));
+                    fd.set('provider',this.provider);
+                    const d=await (await fetch('/deploy/hypervisor/isos',{method:'POST',body:fd})).json();
+                    this.hvISOs={busy:false,state:d.ok?'ok':'err',msg:d.message||'',list:d.ok?(d.isos||[]):[]};
+                  }catch(e){this.hvISOs={busy:false,state:'err',msg:String(e),list:[]};}
+                },
+                isoGroups(cur){
+                  const hv=this.hvISOs.list, loc=this.localISOs.filter(n=>!hv.includes(n));
+                  return {hv:hv, loc:loc, other:(cur && !hv.includes(cur) && !this.localISOs.includes(cur)) ? [cur] : []};
+                },
                 async connectLoad(provider){
                   this.disco={busy:true,state:'',msg:'',resources:this.disco.resources};
                   try{
@@ -275,6 +291,7 @@
                     const got=d.resources||{};
                     this.disco={busy:false,state:d.ok?'ok':'err',msg:d.message||'',resources:got};
                     if(!d.ok) return;
+                    if(this.showBaseISO) this.loadISOs();
                     // Reconcile: if the current value for a field is non-empty but
                     // is no longer in the returned options, reset to '' so the
                     // placeholder shows instead of submitting a stale default.
@@ -1316,15 +1333,38 @@ Set-NetFirewallRule -Name "WINRM-HTTP-In-TCP" -RemoteAddress &lt;docker-host-ip&
             <label x-show="hasVSA" class="block"><span class="ad-flabel">{{t "deploy.base_iso_vsa"}}</span>
               <select name="vsa_base_iso" x-model="vsaISO" class="ad-select mono">
                 <option value="">{{t "form.select_iso"}}</option>
-                {{range .WorkspaceISOs}}<option value="{{.}}">{{.}}</option>{{end}}
+                <optgroup x-show="isoGroups(vsaISO).hv.length" label="{{t "deploy.iso_group_hv"}}">
+                  <template x-for="n in isoGroups(vsaISO).hv" :key="'h'+n"><option :value="n" :selected="n===vsaISO" x-text="n"></option></template>
+                </optgroup>
+                <optgroup x-show="isoGroups(vsaISO).loc.length" label="{{t "deploy.iso_group_local"}}">
+                  <template x-for="n in isoGroups(vsaISO).loc" :key="'l'+n"><option :value="n" :selected="n===vsaISO" x-text="n"></option></template>
+                </optgroup>
+                <optgroup x-show="isoGroups(vsaISO).other.length" label="{{t "deploy.iso_group_other"}}">
+                  <template x-for="n in isoGroups(vsaISO).other" :key="'o'+n"><option :value="n" :selected="n===vsaISO" x-text="n"></option></template>
+                </optgroup>
               </select>
             </label>
             <label x-show="hasVIA" class="block"><span class="ad-flabel">{{t "deploy.base_iso_via"}}</span>
               <select name="via_base_iso" x-model="viaISO" class="ad-select mono">
                 <option value="">{{t "form.select_iso"}}</option>
-                {{range .WorkspaceISOs}}<option value="{{.}}">{{.}}</option>{{end}}
+                <optgroup x-show="isoGroups(viaISO).hv.length" label="{{t "deploy.iso_group_hv"}}">
+                  <template x-for="n in isoGroups(viaISO).hv" :key="'h'+n"><option :value="n" :selected="n===viaISO" x-text="n"></option></template>
+                </optgroup>
+                <optgroup x-show="isoGroups(viaISO).loc.length" label="{{t "deploy.iso_group_local"}}">
+                  <template x-for="n in isoGroups(viaISO).loc" :key="'l'+n"><option :value="n" :selected="n===viaISO" x-text="n"></option></template>
+                </optgroup>
+                <optgroup x-show="isoGroups(viaISO).other.length" label="{{t "deploy.iso_group_other"}}">
+                  <template x-for="n in isoGroups(viaISO).other" :key="'o'+n"><option :value="n" :selected="n===viaISO" x-text="n"></option></template>
+                </optgroup>
               </select>
             </label>
+            <div class="sm:col-span-2" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+              <button type="button" @click="loadISOs()" :disabled="hvISOs.busy" class="ad-btn ad-btn-secondary" style="height:28px;padding:0 10px;font-size:11.5px;"><span class="mi" style="font-size:16px;">refresh</span>{{t "deploy.iso_load"}}</button>
+              <span x-show="hvISOs.busy" x-cloak style="font-size:11.5px;color:var(--muted);">…</span>
+              <span x-show="hvISOs.state==='ok'" x-cloak style="font-size:11.5px;color:var(--vg-deep);" x-text="{{tjs "deploy.iso_loaded"}}.replace('{n}', hvISOs.list.length)"></span>
+              <span x-show="hvISOs.state==='err'" x-cloak style="font-size:11.5px;color:#8C2A1F;word-break:break-all;" x-text="hvISOs.msg"></span>
+            </div>
+            <p class="sm:col-span-2" style="font-size:11px;color:var(--faint);margin:0;">{{t "deploy.iso_hint"}}</p>
             <p x-show="anySeed" x-cloak class="sm:col-span-2" style="font-size:11px;color:var(--faint);margin:0;">{{t "deploy.seed_base_iso_hint"}}</p>
             <p x-show="seedOldISO" x-cloak class="sm:col-span-2" style="color:#8A5A00;font-size:12px;margin:0;">{{t "deploy.warn_seed_old_iso"}}</p>
           </div>

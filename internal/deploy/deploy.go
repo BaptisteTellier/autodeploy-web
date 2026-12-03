@@ -1019,7 +1019,7 @@ func (m *Manager) deployNode(ctx context.Context, d *Deployment, i int, node Nod
 			d.AppendLine(fmt.Sprintf("[%s] base ISO %s not in library — uploading…", host, name))
 			isoRef, err = spec.HV.UploadISO(ctx, node.BaseISOPath, onProgress)
 			if err != nil {
-				return zero, fmt.Errorf("upload base ISO: %w", err)
+				return zero, baseISOUploadError(node.BaseISOPath, err)
 			}
 		} else {
 			d.AppendLine(fmt.Sprintf("[%s] base ISO already in library: %s", host, isoRef))

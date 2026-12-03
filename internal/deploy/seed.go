@@ -109,7 +109,7 @@ func (m *Manager) deploySeedNode(ctx context.Context, d *Deployment, i int, node
 		d.AppendLine(fmt.Sprintf("[%s] base ISO %s not in library — uploading…", host, name))
 		installerRef, err = spec.HV.UploadISO(ctx, node.BaseISOPath, d.uploadProgress(i, host))
 		if err != nil {
-			return zero, fmt.Errorf("upload base ISO: %w", err)
+			return zero, baseISOUploadError(node.BaseISOPath, err)
 		}
 	} else {
 		d.AppendLine(fmt.Sprintf("[%s] base ISO already in library: %s", host, installerRef))
@@ -481,4 +481,14 @@ func (m *Manager) MarkSeedCleared(id string) error {
 	d.AppendLine("Seed marked as deleted by the user.")
 	m.persist(d)
 	return nil
+}
+
+// baseISOUploadError explains a failed upload of the original Veeam ISO: when
+// the local copy is missing, the ISO is neither on the hypervisor (checked
+// before) nor in the media.
+func baseISOUploadError(local string, err error) error {
+	if _, statErr := os.Stat(local); statErr != nil {
+		return fmt.Errorf("base ISO %s is not on the hypervisor and not in the autodeploy-web media: put it in either", filepath.Base(local))
+	}
+	return fmt.Errorf("upload base ISO: %w", err)
 }

@@ -19,6 +19,12 @@ var seedDeployEN = map[string]string{
 	"deploy.warn_seed_ks":          "Remote kickstart cannot be combined with configuration disks.",
 	"deploy.warn_seed_old_iso":     "The ISO file name shows a build older than 13.2.0.193. Configuration disks need Veeam 13.2.0.193 or later; the install may not apply the configuration.",
 	"deploy.seed_base_iso_hint":    "The original Veeam ISO that installs the appliance. It is not modified.",
+	"deploy.iso_group_hv":          "On the hypervisor",
+	"deploy.iso_group_local":       "In the autodeploy-web media (copied to the hypervisor if missing)",
+	"deploy.iso_group_other":       "Not found",
+	"deploy.iso_load":              "List the hypervisor's ISOs",
+	"deploy.iso_loaded":            "{n} ISO(s) found on the hypervisor.",
+	"deploy.iso_hint":              "An ISO already on the hypervisor is used as is, so it does not need to be in the media. Connect & load lists them.",
 
 	// server-side refusals
 	"deploy.err_seed_mixed":       "A deployment uses either configuration disks or patched ISOs, not both.",
@@ -49,6 +55,12 @@ var seedDeployFR = map[string]string{
 	"deploy.warn_seed_ks":          "Le kickstart distant ne peut pas être combiné avec des disques de configuration.",
 	"deploy.warn_seed_old_iso":     "Le nom du fichier ISO indique un build antérieur à 13.2.0.193. Les disques de configuration demandent Veeam 13.2.0.193 ou plus récent ; l'installation risque de ne pas appliquer la configuration.",
 	"deploy.seed_base_iso_hint":    "L'ISO Veeam d'origine qui installe l'appliance. Il n'est pas modifié.",
+	"deploy.iso_group_hv":          "Sur l'hyperviseur",
+	"deploy.iso_group_local":       "Dans les médias autodeploy-web (copiée sur l'hyperviseur si absente)",
+	"deploy.iso_group_other":       "Introuvable",
+	"deploy.iso_load":              "Lister les ISO de l'hyperviseur",
+	"deploy.iso_loaded":            "{n} ISO trouvée(s) sur l'hyperviseur.",
+	"deploy.iso_hint":              "Une ISO déjà présente sur l'hyperviseur est utilisée telle quelle : inutile de l'avoir dans les médias. Connecter & charger les liste.",
 
 	"deploy.err_seed_mixed":       "Un déploiement utilise soit des disques de configuration, soit des ISO patchées, pas les deux.",
 	"deploy.err_seed_ks":          "Le kickstart distant ne peut pas être combiné avec des disques de configuration.",
