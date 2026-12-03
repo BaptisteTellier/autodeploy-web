@@ -1382,7 +1382,7 @@ Set-NetFirewallRule -Name "WINRM-HTTP-In-TCP" -RemoteAddress &lt;docker-host-ip&
               <div x-show="wireAdv" x-cloak class="flex flex-col gap-2">
 
                 <!-- node_exporter -->
-                <div style="border:1px solid var(--bd2);border-radius:8px;overflow:hidden;" :style="wireNodeExp ? 'border-color:var(--vg-100);' : ''">
+                <div :style="'border:1px solid var(--bd2);border-radius:8px;overflow:hidden;' + (wireNodeExp ? 'border-color:var(--vg-100);' : '')">
                   <label style="display:flex;align-items:center;gap:9px;cursor:pointer;padding:10px 12px;">
                     <input type="checkbox" name="wire_node_exporter" x-model="wireNodeExp" class="ad-check" style="flex-shrink:0;">
                     <span style="font-size:12.5px;font-weight:600;color:var(--ink);flex:1;">{{t "deploy.wire_node_exporter"}}</span>
@@ -1425,7 +1425,7 @@ Set-NetFirewallRule -Name "WINRM-HTTP-In-TCP" -RemoteAddress &lt;docker-host-ip&
                 </div>
 
                 <!-- S3 / object-storage repository -->
-                <div style="border:1px solid var(--bd2);border-radius:8px;overflow:hidden;" :style="wireS3 ? 'border-color:var(--vg-100);' : ''">
+                <div :style="'border:1px solid var(--bd2);border-radius:8px;overflow:hidden;' + (wireS3 ? 'border-color:var(--vg-100);' : '')">
                   <label style="display:flex;align-items:center;gap:9px;cursor:pointer;padding:10px 12px;">
                     <input type="checkbox" name="wire_s3" x-model="wireS3" class="ad-check" style="flex-shrink:0;">
                     <span style="font-size:12.5px;font-weight:600;color:var(--ink);flex:1;">{{t "deploy.wire_s3"}}</span>
@@ -1486,8 +1486,8 @@ Set-NetFirewallRule -Name "WINRM-HTTP-In-TCP" -RemoteAddress &lt;docker-host-ip&
                 <div style="margin-top:4px;" id="rest-preview">
                   <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap;">
                     <div style="display:flex;gap:2px;">
-                      <button type="button" @click="restTab='ps'" :style="restTab==='ps'?'font-weight:700;':'opacity:.6;'" class="ad-btn ad-btn-secondary" style="height:28px;padding:0 10px;font-size:11.5px;">{{t "craft.tab_ps"}}</button>
-                      <button type="button" @click="restTab='curl'" :style="restTab==='curl'?'font-weight:700;':'opacity:.6;'" class="ad-btn ad-btn-secondary" style="height:28px;padding:0 10px;font-size:11.5px;">{{t "craft.tab_curl"}}</button>
+                      <button type="button" @click="restTab='ps'" :style="'height:28px;padding:0 10px;font-size:11.5px;' + (restTab==='ps'?'font-weight:700;':'opacity:.6;')" class="ad-btn ad-btn-secondary">{{t "craft.tab_ps"}}</button>
+                      <button type="button" @click="restTab='curl'" :style="'height:28px;padding:0 10px;font-size:11.5px;' + (restTab==='curl'?'font-weight:700;':'opacity:.6;')" class="ad-btn ad-btn-secondary">{{t "craft.tab_curl"}}</button>
                     </div>
                     <button type="button" @click="refreshPreview()" :disabled="restBusy" class="ad-btn ad-btn-secondary" style="height:28px;padding:0 10px;font-size:11.5px;">
                       <span class="mi" style="font-size:14px;" x-text="restBusy?'hourglass_empty':'sync'"></span>{{t "deploy.rest_preview_refresh"}}</button>
@@ -1575,7 +1575,7 @@ Set-NetFirewallRule -Name "WINRM-HTTP-In-TCP" -RemoteAddress &lt;docker-host-ip&
           <template x-for="r in reviewRows" :key="r.idx">
             <div style="padding:6px 0;font-size:12px;border-bottom:1px solid var(--line);">
               <div style="display:flex;align-items:center;gap:8px;">
-                <span style="width:7px;height:7px;border-radius:999px;flex-shrink:0;" :style="'background:'+roleDot(r.role)"></span>
+                <span :style="'width:7px;height:7px;border-radius:999px;flex-shrink:0;' + ('background:'+roleDot(r.role))"></span>
                 <span style="font-family:var(--font-mono);color:var(--ink);" x-text="r.host || r.role"></span>
                 <span style="margin-left:auto;font-family:var(--font-mono);color:var(--muted);" x-text="r.ip || '—'"></span>
               </div>
@@ -1589,12 +1589,12 @@ Set-NetFirewallRule -Name "WINRM-HTTP-In-TCP" -RemoteAddress &lt;docker-host-ip&
           </div>
           <div style="display:flex;justify-content:space-between;padding:9px 0 3px;font-size:12.5px;"><span style="color:var(--muted);">{{t "deploy.plan_provider"}}</span><span style="font-weight:600;" x-text="document.querySelector('[name=provider] option:checked')?.textContent || provider"></span></div>
           <div style="display:flex;justify-content:space-between;padding:5px 0;font-size:12.5px;"><span style="color:var(--muted);">{{t "deploy.plan_boot_mode"}}</span><span style="font-weight:600;" x-text="anySeed ? {{tjs "deploy.boot_mode_seed"}} : (ks ? {{tjs "deploy.boot_mode_ks"}} : {{tjs "deploy.boot_mode_iso"}})"></span></div>
-          <div style="display:flex;justify-content:space-between;padding:5px 0;font-size:12.5px;"><span style="color:var(--muted);">{{t "deploy.plan_rest_wiring"}}</span><span style="font-weight:600;" :style="wire ? 'color:var(--vg-deep);' : 'color:var(--muted);'" x-text="wire ? {{tjs "deploy.on"}} : {{tjs "deploy.off"}}"></span></div>
+          <div style="display:flex;justify-content:space-between;padding:5px 0;font-size:12.5px;"><span style="color:var(--muted);">{{t "deploy.plan_rest_wiring"}}</span><span :style="'font-weight:600;' + (wire ? 'color:var(--vg-deep);' : 'color:var(--muted);')" x-text="wire ? {{tjs "deploy.on"}} : {{tjs "deploy.off"}}"></span></div>
           <div x-show="wire" x-cloak style="font-size:11.5px;padding:0 0 4px;"><a href="#rest-preview" @click.prevent="jump('rest-preview')" class="ad-btn-link" style="font-size:11.5px;">{{t "review.rest_steps"}}</a></div>
           <div style="display:flex;justify-content:space-between;align-items:center;padding:5px 0;font-size:12.5px;">
             <span style="color:var(--muted);">{{t "review.connection"}}</span>
             <span style="display:flex;align-items:center;gap:6px;">
-              <span style="font-weight:600;" :style="disco.state==='ok' ? 'color:var(--vg-deep);' : (disco.state==='err' ? 'color:#8C2A1F;' : 'color:var(--muted);')"
+              <span :style="'font-weight:600;' + (disco.state==='ok' ? 'color:var(--vg-deep);' : (disco.state==='err' ? 'color:#8C2A1F;' : 'color:var(--muted);'))"
                     x-text="!testable ? {{tjs "review.test_na"}} : (disco.busy ? '…' : (disco.state==='ok' ? {{tjs "review.test_ok"}} : (disco.state==='err' ? {{tjs "review.test_err"}} : {{tjs "review.test_none"}})))"></span>
               <button type="button" x-show="testable" x-cloak @click="connectLoad(provider)" :disabled="disco.busy" class="ad-btn ad-btn-secondary" style="height:26px;padding:0 8px;font-size:11px;">{{t "review.test"}}</button>
             </span>
@@ -1606,8 +1606,8 @@ Set-NetFirewallRule -Name "WINRM-HTTP-In-TCP" -RemoteAddress &lt;docker-host-ip&
         </div>
         <div x-show="warnings.length" x-cloak id="review-warnings" style="border-top:1px solid var(--line);">
           <template x-for="(w, i) in warnings" :key="i">
-            <a href="#" @click.prevent="jump(w.anchor)" style="display:flex;align-items:flex-start;gap:8px;padding:8px 16px;font-size:11.5px;text-decoration:none;border-bottom:1px solid var(--line);"
-               :style="w.level==='blocking' ? 'background:#FCEEEC;color:#8C2A1F;' : 'background:#FDF4E3;color:#8A5A00;'">
+            <a href="#" @click.prevent="jump(w.anchor)"
+               :style="'display:flex;align-items:flex-start;gap:8px;padding:8px 16px;font-size:11.5px;text-decoration:none;border-bottom:1px solid var(--line);' + (w.level==='blocking' ? 'background:#FCEEEC;color:#8C2A1F;' : 'background:#FDF4E3;color:#8A5A00;')">
               <span class="mi" style="font-size:15px;" x-text="w.level==='blocking' ? 'error' : 'warning'"></span><span x-text="w.text"></span>
             </a>
           </template>

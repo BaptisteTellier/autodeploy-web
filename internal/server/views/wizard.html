@@ -45,8 +45,8 @@
       <div style="display:flex;align-items:flex-start;flex:1;">
         <div x-show="i > 0" style="flex:1;height:2px;margin:14px 5px 0;border-radius:2px;"
              :style="'background:'+(st.n <= step ? 'var(--vg)' : '#DFE3E6')+';'"></div>
-        <div style="display:flex;flex-direction:column;align-items:center;width:56px;flex-shrink:0;"
-             :style="canJump(st.n) ? 'cursor:pointer;' : 'cursor:not-allowed;'"
+        <div
+             :style="'display:flex;flex-direction:column;align-items:center;width:56px;flex-shrink:0;' + (canJump(st.n) ? 'cursor:pointer;' : 'cursor:not-allowed;')"
              @click="goTo(st.n)">
           <div :style="bubbleStyle(st.n)">
             <span x-show="st.n < step" style="font-family:var(--mi);font-size:17px;">check</span>
@@ -175,7 +175,7 @@
                 <span x-text="isoProgress+'%'"></span>
               </div>
               <div style="width:100%;background:#E9EDF0;border-radius:999px;height:8px;overflow:hidden;">
-                <div style="background:var(--vg);height:8px;border-radius:999px;transition:width 300ms;" :style="'width:'+isoProgress+'%'"></div>
+                <div :style="'background:var(--vg);height:8px;border-radius:999px;transition:width 300ms;' + ('width:'+isoProgress+'%')"></div>
               </div>
             </div>
             <div x-show="isoStatus==='error'" class="ad-warn" style="margin:0;" x-text="{{tjs "wiz.iso_error"}} + isoError"></div>
