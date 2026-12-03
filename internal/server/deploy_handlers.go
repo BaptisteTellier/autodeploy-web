@@ -284,6 +284,7 @@ func (s *Server) handleDeployPage(w http.ResponseWriter, r *http.Request) {
 	// holds this appliance and put the output on that role's first slot.
 	outputID := strings.TrimSpace(r.URL.Query().Get("output"))
 	outputBanner := ""
+	outputLabel := outputDisplayLabel(outputs, outputID)
 	if outputID != "" && prefillJSON == "null" {
 		if snap, ok := outputPrefill(outputs, outputID); ok {
 			if b, err := json.Marshal(snap); err == nil {
@@ -313,6 +314,7 @@ func (s *Server) handleDeployPage(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, "views/deploy.html", map[string]any{
 		"OutputID":         outputID,
 		"OutputBanner":     outputBanner,
+		"OutputLabel":      outputLabel,
 		"RecentDeps":       recentDeps,
 		"RecentOutputs":    s.recentOutputs(outputs, 5),
 		"Kinds":            catalogViews(lang),
@@ -366,6 +368,30 @@ func outputPrefill(outputs []outputSummary, id string) (deploy.FormSnapshot, boo
 		}, true
 	}
 	return deploy.FormSnapshot{}, false
+}
+
+// outputDisplayLabel names a build the way users recognise it:
+// "<appliance> - <hostname> - <ip or DHCP>", skipping empty parts.
+// Falls back to the short build id when the output is unknown.
+func outputDisplayLabel(outputs []outputSummary, id string) string {
+	for _, o := range outputs {
+		if o.JobID != id {
+			continue
+		}
+		var parts []string
+		for _, p := range []string{o.Appliance, o.Hostname, o.Network} {
+			if p = strings.TrimSpace(p); p != "" {
+				parts = append(parts, p)
+			}
+		}
+		if len(parts) > 0 {
+			return strings.Join(parts, " - ")
+		}
+	}
+	if len(id) > 8 {
+		return id[:8]
+	}
+	return id
 }
 
 // recentOutputs returns up to n built media, most recent first (by the

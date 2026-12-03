@@ -15,7 +15,7 @@
 {{if eq .OutputBanner "unknown"}}
 <div class="ad-warn" style="margin-bottom:14px;"><span class="mi">info</span>{{t "journey.output_unknown"}} <code>{{.OutputID}}</code></div>
 {{else if and .OutputID (not .PresetName)}}
-<div class="ad-card" style="padding:10px 14px;margin-bottom:14px;font-size:13px;"><span class="mi" style="font-size:16px;vertical-align:-3px;color:var(--vg-deep);">check_circle</span> {{t "journey.output_prefill"}} <a href="/jobs/{{.OutputID}}" class="mono">{{short8 .OutputID}}</a></div>
+<div class="ad-card" style="padding:10px 14px;margin-bottom:14px;font-size:13px;"><span class="mi" style="font-size:16px;vertical-align:-3px;color:var(--vg-deep);">check_circle</span> {{t "journey.output_prefill"}} <a href="/jobs/{{.OutputID}}" class="mono">{{.OutputLabel}}</a></div>
 {{end}}
 
 
@@ -188,6 +188,7 @@
           }
           wireNodeExp = !!(p.checks && p.checks.wire_node_exporter);
           wireS3       = !!(p.checks && p.checks.wire_s3);
+          wireSyslog   = !!(p.text && p.text.wire_syslog_server);
           wireS3Compat = !!(p.checks && p.checks.wire_s3_compatible);
           wireS3Overwrite = !!(p.checks && p.checks.wire_s3_overwrite);
           targetInsecure = !!(p.checks && p.checks.target_insecure);
@@ -219,7 +220,7 @@
           if(k && DEPLOY_CATALOG[k]) kind=k;
         }
       "
-      x-data="{ kind:'', sel:{}, ks:false, wire:false, wireAdv:false, wireNodeExp:false, wireS3:false, wireS3Compat:false, wireS3Overwrite:false, s3MountNode:'', ksbase:'{{.KSBaseURL}}', adv:{}, bootcmd:{}, edited:{}, provider:'proxmox', powerOn:false, licenseFile:'', bootWait:10, vsaISO:'', viaISO:'',
+      x-data="{ kind:'', sel:{}, ks:false, wire:false, wireAdv:false, wireSyslog:false, wireNodeExp:false, wireS3:false, wireS3Compat:false, wireS3Overwrite:false, s3MountNode:'', ksbase:'{{.KSBaseURL}}', adv:{}, bootcmd:{}, edited:{}, provider:'proxmox', powerOn:false, licenseFile:'', bootWait:10, vsaISO:'', viaISO:'',
                 targetDeployID:'', targetInsecure:true,
                 tick:0,
                 /* Review panel (Component 4): reads the plain sizing inputs by name;
@@ -1449,19 +1450,27 @@ Set-NetFirewallRule -Name "WINRM-HTTP-In-TCP" -RemoteAddress &lt;docker-host-ip&
                   </div>
                 </div>
 
-                <!-- syslog -->
-                <div style="border:1px solid var(--bd2);border-radius:8px;padding:12px;" class="grid grid-cols-1 sm:grid-cols-4 gap-2">
-                  <label class="sm:col-span-2 block"><span class="ad-flabel">{{t "deploy.wire_syslog"}}</span>
-                    <input name="wire_syslog_server" placeholder="syslog.lab.local" class="ad-input mono">
+                <!-- syslog. Unticked, its inputs are disabled so the browser does not
+                     submit them (x-show only hides them). -->
+                <div :style="'border:1px solid var(--bd2);border-radius:8px;overflow:hidden;' + (wireSyslog ? 'border-color:var(--vg-100);' : '')">
+                  <label style="display:flex;align-items:center;gap:9px;cursor:pointer;padding:10px 12px;">
+                    <input type="checkbox" x-model="wireSyslog" class="ad-check" style="flex-shrink:0;">
+                    <span style="font-size:12.5px;font-weight:600;color:var(--ink);flex:1;">{{t "deploy.wire_syslog_enable"}}</span>
+                    <span class="mi" style="font-size:18px;color:var(--faint);" x-text="wireSyslog ? 'expand_less' : 'expand_more'"></span>
                   </label>
-                  <label class="block"><span class="ad-flabel">{{t "deploy.wire_syslog_port"}}</span>
-                    <input name="wire_syslog_port" type="number" value="514" class="ad-input">
-                  </label>
-                  <label class="block"><span class="ad-flabel">{{t "deploy.wire_syslog_proto"}}</span>
-                    <select name="wire_syslog_protocol" class="ad-select">
-                      <option>Udp</option><option>Tcp</option><option>Tls</option>
-                    </select>
-                  </label>
+                  <div x-show="wireSyslog" x-cloak style="padding:12px;border-top:1px solid var(--vg-100);background:var(--vg-tint);" class="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                    <label class="sm:col-span-2 block"><span class="ad-flabel">{{t "deploy.wire_syslog"}}</span>
+                      <input name="wire_syslog_server" placeholder="syslog.lab.local" class="ad-input mono" :disabled="!wireSyslog">
+                    </label>
+                    <label class="block"><span class="ad-flabel">{{t "deploy.wire_syslog_port"}}</span>
+                      <input name="wire_syslog_port" type="number" value="514" class="ad-input" :disabled="!wireSyslog">
+                    </label>
+                    <label class="block"><span class="ad-flabel">{{t "deploy.wire_syslog_proto"}}</span>
+                      <select name="wire_syslog_protocol" class="ad-select" :disabled="!wireSyslog">
+                        <option>Udp</option><option>Tcp</option><option>Tls</option>
+                      </select>
+                    </label>
+                  </div>
                 </div>
 
                 <!-- S3 / object-storage repository -->
