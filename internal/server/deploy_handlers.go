@@ -71,12 +71,15 @@ func catalogViews(lang string) []kindView {
 
 // outputSummary describes a built output folder for the picker + summary card.
 type outputSummary struct {
-	JobID       string `json:"job_id"`
-	Name        string `json:"name"`
-	ISOFile     string `json:"iso_file"`
-	CfgFile     string `json:"cfg_file"`
-	Seed        bool   `json:"seed"`      // configuration disk output (cloud-init seed)
-	SeedFile    string `json:"seed_file"` // <Hostname>_seed.iso
+	JobID    string `json:"job_id"`
+	Name     string `json:"name"`
+	ISOFile  string `json:"iso_file"`
+	CfgFile  string `json:"cfg_file"`
+	Seed     bool   `json:"seed"`      // configuration disk output (cloud-init seed)
+	SeedFile string `json:"seed_file"` // <Hostname>_seed.iso
+	// LiveIn is the short id of a deployment where this seed output is still live
+	// ("" = none). The form warns about it; it does not block the launch.
+	LiveIn      string `json:"live_in,omitempty"`
 	Appliance   string `json:"appliance"`
 	Hostname    string `json:"hostname"`
 	Network     string `json:"network"`
@@ -251,6 +254,14 @@ func (s *Server) handleDeployPage(w http.ResponseWriter, r *http.Request) {
 		deployments = s.deps.DeployManager.List()
 	}
 	outputs := s.listOutputs()
+	if s.deps.DeployManager != nil {
+		users := s.deps.DeployManager.SeedOutputUsers()
+		for i := range outputs {
+			if id := users[outputs[i].JobID]; id != "" {
+				outputs[i].LiveIn = id[:min(8, len(id))]
+			}
+		}
+	}
 	// A nil slice marshals to `null`, and the form does OUTPUTS.map(...) without a
 	// guard — so on a fresh install with no ISO built yet, the whole Alpine
 	// component threw on load and the Deploy page rendered dead: no dropdowns, no
@@ -1091,7 +1102,9 @@ func (s *Server) handleDeployStart(w http.ResponseWriter, r *http.Request) {
 	d, err := s.deps.DeployManager.Start(spec)
 	var inUse *deploy.SeedInUseError
 	if errors.As(err, &inUse) { // D16: this seed output is live in another deployment
-		http.Error(w, err.Error(), http.StatusConflict)
+		// The form shows this text inline and links the header's deployment.
+		w.Header().Set("X-Deploy-Conflict", inUse.DeploymentID)
+		http.Error(w, strings.ReplaceAll(translate(lang, "deploy.err_seed_in_use"), "{id}", inUse.DeploymentID[:min(8, len(inUse.DeploymentID))]), http.StatusConflict)
 		return
 	}
 	if err != nil {

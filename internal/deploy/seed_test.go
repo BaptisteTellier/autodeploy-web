@@ -552,7 +552,7 @@ func TestSeedFirstFailureCancelsOthers(t *testing.T) {
 	}
 }
 
-func TestSeedD16RefusesLiveOutputAndRetry(t *testing.T) {
+func TestSeedD16WarnsOnLiveOutputRefusesRetry(t *testing.T) {
 	for _, tc := range []struct{ name, mac, ifn string }{
 		{"mac", "02:aa:bb:cc:dd:01", ""},
 		{"ifname-no-mac", "", "enp6s18"},
@@ -573,13 +573,20 @@ func TestSeedD16RefusesLiveOutputAndRetry(t *testing.T) {
 			}
 			waitDone(t, d)
 
-			var inUse *SeedInUseError
-			if _, err := m.Start(mk()); !errors.As(err, &inUse) || inUse.DeploymentID != d.ID {
-				t.Fatalf("second start = %v, want SeedInUseError for %s", err, d.ID)
+			// D16 is advisory for a new launch: the form is told, the launch runs.
+			if got := m.SeedOutputUsers()["outA"]; got != d.ID {
+				t.Fatalf("SeedOutputUsers[outA] = %q, want %s", got, d.ID)
 			}
+			second, err := m.Start(mk())
+			if err != nil {
+				t.Fatalf("second start of a live seed output refused: %v", err)
+			}
+			waitDone(t, second)
 			if err := (&SeedInUseError{DeploymentID: d.ID}).Error(); err != "Remove deployment "+short8(d.ID)+" first" {
 				t.Errorf("message = %q", err)
 			}
+			// A retry still refuses while the run's own VM exists.
+			var inUse *SeedInUseError
 			if _, err := m.Retry(d.ID); !errors.As(err, &inUse) {
 				t.Fatalf("Retry before Remove = %v, want SeedInUseError", err)
 			}
@@ -624,10 +631,8 @@ func TestSeedD16SurvivesRestart(t *testing.T) {
 
 	// A new Manager on the same store: Spec is gone, NodeStatus.OutputID is not.
 	m2 := NewManager(store)
-	spec2 := seedSpec(hv, seedNode(t, "vsa-01", "outA", "10.0.0.1"))
-	var inUse *SeedInUseError
-	if _, err := m2.Start(spec2); !errors.As(err, &inUse) {
-		t.Fatalf("after a restart a live seed output must stay refused: %v", err)
+	if got := m2.SeedOutputUsers()["outA"]; got != d.ID {
+		t.Fatalf("after a restart the live seed output must still be reported: %q", got)
 	}
 	got, ok := m2.Get(d.ID)
 	if !ok || got.View().Nodes[0].OutputID != "outA" || got.View().Nodes[0].SeedState != SeedDeleted {
@@ -643,14 +648,9 @@ func TestSeedD16SurvivesRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	// ...which is the user's word that the VM is gone (D16).
-	m2.dial = m.dial
-	m2.SetWorkDir(t.TempDir())
-	m2.seedPoll, m2.seedSettle = 2*time.Millisecond, 10*time.Millisecond
-	d3, err := m2.Start(spec2)
-	if err != nil {
-		t.Fatalf("after Remove the output is free again: %v", err)
+	if got := m2.SeedOutputUsers()["outA"]; got != "" {
+		t.Fatalf("after Remove the output must be free again, still held by %q", got)
 	}
-	waitDone(t, d3)
 }
 
 func TestSeedStartValidation(t *testing.T) {
@@ -715,4 +715,32 @@ func TestClassicAndKickstartNeverTouchSeedMethods(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = fmt.Sprint()
+}
+
+// A run that failed before creating any VM (here: the base ISO upload) and left
+// no seed on the storage does not hold its seed output: a new Start and a Retry
+// of that run are both allowed without removing it first.
+func TestSeedD16FailedBeforeVMDoesNotHold(t *testing.T) {
+	hv := &mockHV{uploadErr: "/data/iso/vsa.iso"}
+	m := seedManager(t, "10.0.0.1")
+	spec := seedSpec(hv, seedNode(t, "vsa-01", "outA", "10.0.0.1"))
+	spec.Ready = okReady
+	d, err := m.Start(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitDone(t, d)
+	if v := d.View(); v.State != StateFailed || v.Nodes[0].VMID != "" || v.Nodes[0].SeedState == SeedPending {
+		t.Fatalf("first run = %s, node %+v; want failed with no VM and no seed left", v.State, v.Nodes[0])
+	}
+	again := seedSpec(hv, seedNode(t, "vsa-01", "outA", "10.0.0.1"))
+	again.Ready = okReady
+	d2, err := m.Start(again)
+	if err != nil {
+		t.Fatalf("new Start after a run that left nothing: %v", err)
+	}
+	waitDone(t, d2)
+	if _, err := m.Retry(d.ID); err != nil {
+		t.Fatalf("Retry of a run that left nothing: %v", err)
+	}
 }

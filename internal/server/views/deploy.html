@@ -152,7 +152,7 @@
   };
   const REVIEW_MSG = {
     missing_output: {{tjs "review.missing_output"}}, role_mismatch: {{tjs "deploy.role_mismatch"}},
-    grub: {{tjs "deploy.warn_grub_bootwait"}}, ha_disabled: {{tjs "deploy.warn_ha_disabled"}}, ha_single: {{tjs "review.ha_single"}},
+    grub: {{tjs "deploy.warn_grub_bootwait"}}, ha_disabled: {{tjs "deploy.warn_ha_disabled"}}, ha_single: {{tjs "review.ha_single"}}, seed_live: {{tjs "review.seed_live"}},
     seed_mixed: {{tjs "deploy.warn_seed_mixed"}}, seed_unsupported: {{tjs "deploy.warn_seed_unsupported"}},
     ip_conflict: {{tjs "deploy.ip_conflict"}}, license: {{tjs "deploy.wiring_needs_license"}}, seed_old: {{tjs "deploy.warn_seed_old_iso"}},
     test_unavailable: {{tjs "deploy.test_unavailable"}}, test_failed: {{tjs "review.test_failed"}}, test_missing: {{tjs "review.test_missing"}},
@@ -161,10 +161,15 @@
 </script>
 
 <form id="deploy-form" method="POST" action="/deploy" @input="tick++" @change="tick++"
+      @submit.prevent="submitDeploy($el)"
       x-init="
         $watch('wire', function(v){ if(v) powerOn=true; });
         $watch('ks',   function(v){ if(v) powerOn=true; });
         $watch('anySeed', function(v){ if(v) ks=false; });
+        /* The ISO list follows the ISO storage picked after Connect. */
+        $watch('isoStoreKey', function(){
+          if (disco.state==='ok' && showBaseISO) $nextTick(function(){ loadISOs(); });
+        });
         if (DEPLOY_PREFILL) {
           const p = DEPLOY_PREFILL;
           if (p.kind && DEPLOY_CATALOG[p.kind]) kind = p.kind;
@@ -220,7 +225,13 @@
           if(k && DEPLOY_CATALOG[k]) kind=k;
         }
       "
-      x-data="{ kind:'', sel:{}, ks:false, wire:false, wireAdv:false, wireSyslog:false, wireNodeExp:false, wireS3:false, wireS3Compat:false, wireS3Overwrite:false, s3MountNode:'', ksbase:'{{.KSBaseURL}}', adv:{}, bootcmd:{}, edited:{}, provider:'proxmox', powerOn:false, licenseFile:'', bootWait:10, vsaISO:'', viaISO:'',
+      x-data="{ kind:'', sel:{}, ks:false, wire:false, wireAdv:false, wireSyslog:false, submitting:false, submitErr:'', conflictID:'',
+        submitDeploy(f){ this.submitting=true; this.submitErr=''; this.conflictID='';
+          fetch(f.action,{method:'POST',body:new URLSearchParams(new FormData(f)),credentials:'same-origin'})
+            .then(async r=>{ if(r.ok){ window.location.href=r.url; return; }
+              this.conflictID=r.headers.get('X-Deploy-Conflict')||'';
+              this.submitErr=(await r.text()).trim()||('HTTP '+r.status); this.submitting=false; })
+            .catch(e=>{ this.submitErr=String(e); this.submitting=false; }); }, wireNodeExp:false, wireS3:false, wireS3Compat:false, wireS3Overwrite:false, s3MountNode:'', ksbase:'{{.KSBaseURL}}', adv:{}, bootcmd:{}, edited:{}, provider:'proxmox', powerOn:false, licenseFile:'', bootWait:10, vsaISO:'', viaISO:'',
                 targetDeployID:'', targetInsecure:true,
                 tick:0,
                 /* Review panel (Component 4): reads the plain sizing inputs by name;
@@ -249,6 +260,7 @@
                     if(this.ks && (o.grub_timeout||0) <= this.bootWait) add('advisory', label+' — '+REVIEW_MSG.grub, 'node-'+idx);
                     if(this.roles[idx].startsWith('VSA') && this.isHA && !o.ha) add('advisory', label+' — '+REVIEW_MSG.ha_disabled, 'node-'+idx);
                     if(this.roles[idx].startsWith('VSA') && !this.isHA && o.ha) add('advisory', label+' — '+REVIEW_MSG.ha_single, 'node-'+idx);
+                    if(o.seed && o.live_in) add('advisory', label+' — '+REVIEW_MSG.seed_live.replace('{id}', o.live_in), 'node-'+idx);
                   });
                   if(this.seedMixed) add('blocking', REVIEW_MSG.seed_mixed, 'deploy-provider');
                   if(this.seedUnsupported) add('blocking', REVIEW_MSG.seed_unsupported, 'deploy-provider');
@@ -268,6 +280,7 @@
                 disco:{busy:false,state:'',msg:'',resources:{}},
                 /* Installer ISOs: those on the hypervisor (listed on demand) and the local media. */
                 hvISOs:{busy:false,state:'',msg:'',list:[]},
+                get isoStoreKey(){ return [this.res.vs_iso_datastore,this.res.vs_datastore,this.res.pve_iso_storage].join('|'); },
                 localISOs:[{{range .WorkspaceISOs}}{{jsonStr .}},{{end}}],
                 async loadISOs(){
                   this.hvISOs={busy:true,state:'',msg:'',list:this.hvISOs.list};
@@ -292,7 +305,6 @@
                     const got=d.resources||{};
                     this.disco={busy:false,state:d.ok?'ok':'err',msg:d.message||'',resources:got};
                     if(!d.ok) return;
-                    if(this.showBaseISO) this.loadISOs();
                     // Reconcile: if the current value for a field is non-empty but
                     // is no longer in the returned options, reset to '' so the
                     // placeholder shows instead of submitting a stale default.
@@ -304,6 +316,9 @@
                         this.res[f]='';
                       }
                     }.bind(this));
+                    // List the ISOs once the reconciled pickers are in the form.
+                    await this.$nextTick();
+                    if(this.showBaseISO) this.loadISOs();
                   }catch(e){this.disco={busy:false,state:'err',msg:String(e),resources:{}};}
                 },
                 gLabels:{vsa:'{{t "deploy.group_vsa"}}',proxy:'{{t "deploy.group_proxy"}}',hr:'{{t "deploy.group_hr"}}'},
@@ -1663,7 +1678,13 @@ Set-NetFirewallRule -Name "WINRM-HTTP-In-TCP" -RemoteAddress &lt;docker-host-ip&
         </div>
       </div>
 
-      <button type="submit" :disabled="blocking"
+      <div x-show="submitErr" x-cloak role="alert" class="ad-warn" style="background:#FCEEEC;color:#8C2A1F;border-color:#F3C9C2;">
+        <span class="mi">error</span>
+        <span><span x-text="submitErr"></span>
+          <template x-if="conflictID"><a :href="'/deploy/'+conflictID" style="margin-left:6px;font-weight:600;">{{t "deploy.open_conflict"}}</a></template>
+        </span>
+      </div>
+      <button type="submit" :disabled="blocking || submitting"
               class="ad-btn ad-btn-primary ad-btn-lg ad-btn-hero ad-btn-block">
         <span class="mi" style="font-size:21px;">rocket_launch</span>{{t "deploy.launch"}}
       </button>

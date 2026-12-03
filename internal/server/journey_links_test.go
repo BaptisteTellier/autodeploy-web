@@ -150,7 +150,7 @@ func TestJourneyStripRendered(t *testing.T) {
 func TestDeployReviewPanel(t *testing.T) {
 	s, h := newSeedServer(t)
 	body := getPage(t, s, h, "/deploy", "")
-	for _, want := range []string{`id="review-warnings"`, `:disabled="blocking"`, "REVIEW_MSG", `id="rest-preview"`, `id="deploy-provider"`} {
+	for _, want := range []string{`id="review-warnings"`, `:disabled="blocking || submitting"`, "REVIEW_MSG", `id="rest-preview"`, `id="deploy-provider"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("deploy page: %s missing", want)
 		}

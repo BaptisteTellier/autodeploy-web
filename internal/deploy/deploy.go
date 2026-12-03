@@ -785,17 +785,11 @@ func (m *Manager) Start(spec Spec) (*Deployment, error) {
 		}
 	}
 
+	// D16 is advisory for a new launch: the same seed build may run in several
+	// deployments (a DHCP build has no fixed address; a static one is caught by
+	// the IP-in-use check). The form warns through SeedOutputUsers. Only Retry
+	// still refuses while the run's own VMs exist.
 	m.mu.Lock()
-	if len(seedOutputs) > 0 {
-		// D16: a static seed fixes the appliance identity, so one seed output may be
-		// live in one deployment only. The check reads the persisted
-		// NodeStatus.OutputID (Spec is empty after a restart) and the new
-		// deployment is inserted under the same lock, so two launches cannot both pass.
-		if other := m.seedOutputInUseLocked(seedOutputs); other != "" {
-			m.mu.Unlock()
-			return nil, &SeedInUseError{DeploymentID: other}
-		}
-	}
 	m.deployments[d.ID] = d
 	m.mu.Unlock()
 
@@ -806,25 +800,32 @@ func (m *Manager) Start(spec Spec) (*Deployment, error) {
 	return d, nil
 }
 
-// seedOutputInUseLocked returns the id of a deployment that is not removed and
-// has a node from one of outputs ("" = none). MUST be called with m.mu held.
-func (m *Manager) seedOutputInUseLocked(outputs map[string]bool) string {
+// SeedOutputUsers maps each seed output still live somewhere (a deployment
+// running, or one whose VM or seed still exists on its hypervisor) to the id of
+// one such deployment. The deploy form shows it as a warning.
+func (m *Manager) SeedOutputUsers() map[string]string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := map[string]string{}
 	for id, d := range m.deployments {
 		d.mu.Lock()
-		removed := d.State == StateRemoved
-		used := false
 		for _, n := range d.Nodes {
-			if n.OutputID != "" && outputs[n.OutputID] {
-				used = true
-				break
+			if n.OutputID != "" && out[n.OutputID] == "" && m.holdsLocked(d, n) {
+				out[n.OutputID] = id
 			}
 		}
 		d.mu.Unlock()
-		if used && !removed {
-			return id
-		}
 	}
-	return ""
+	return out
+}
+
+// holdsLocked reports whether node n of d still uses its seed output. d.mu held.
+func (m *Manager) holdsLocked(d *Deployment, n NodeStatus) bool {
+	if d.State == StateRemoved {
+		return false
+	}
+	finished := d.State == StateDone || d.State == StateFailed || d.State == StateCanceled
+	return !finished || n.VMID != "" || n.seedLeft()
 }
 
 // run executes the deployment sequence node by node.
@@ -1361,12 +1362,19 @@ func (m *Manager) Retry(id string) (*Deployment, error) {
 	spec := d.spec
 	spec.Nodes = cloneNodes(d.spec.Nodes)
 	notRemoved := d.State != StateRemoved
+	leftovers := false // a VM or a seed of this run still exists on the hypervisor
+	for _, n := range d.Nodes {
+		if n.VMID != "" || n.seedLeft() {
+			leftovers = true
+			break
+		}
+	}
 	d.mu.Unlock()
 	if spec.HV == nil || len(spec.Nodes) == 0 {
 		return nil, fmt.Errorf("deploy: deployment %q cannot be retried (no stored spec)", id)
 	}
 	// A seed deployment fixes the appliance identity (D16): its VMs must be gone first.
-	if hasSeedNodes(spec.Nodes) && notRemoved {
+	if hasSeedNodes(spec.Nodes) && notRemoved && leftovers {
 		return nil, &SeedInUseError{DeploymentID: id}
 	}
 	// A retry creates new VMs: drop the old refs and any DHCP address the old
