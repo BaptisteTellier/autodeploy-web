@@ -1,7 +1,7 @@
 {{define "journey_strip"}}
 {{- $cur := .Current -}}{{- $next := .NextURL -}}
-{{- $order := "configure build deploy wire" -}}
-<nav aria-label="{{t "journey.configure"}} / {{t "journey.build"}} / {{t "journey.deploy"}} / {{t "journey.wire"}}"
+{{- $order := "configure build deploy" -}}
+<nav aria-label="{{t "journey.configure"}} / {{t "journey.build"}} / {{t "journey.deploy"}}"
      style="display:flex;align-items:center;flex-wrap:wrap;gap:6px;font-size:12px;margin-bottom:14px;color:var(--muted);">
   {{- $past := true -}}
   {{- $nextDone := false -}}
@@ -9,14 +9,14 @@
     {{- if $i}}<span class="mi" style="font-size:14px;color:var(--faint);">chevron_right</span>{{end -}}
     {{- if eq $step $cur -}}
       {{- $past = false -}}
-      <span aria-current="step" style="padding:3px 10px;border-radius:999px;background:var(--vg-soft, #E6F4EA);color:var(--vg-deep);font-weight:700;">{{t (printf "journey.%s" $step)}}</span>
+      <a href="{{journeyURL $step}}" aria-current="step" style="padding:3px 10px;border-radius:999px;background:var(--vg-soft, #E6F4EA);color:var(--vg-deep);font-weight:700;text-decoration:none;">{{t (printf "journey.%s" $step)}}</a>
     {{- else if $past -}}
-      <span style="padding:3px 10px;"><span class="mi" style="font-size:13px;vertical-align:-2px;color:var(--vg-deep);">check</span> {{t (printf "journey.%s" $step)}}</span>
+      <a href="{{journeyURL $step}}" style="padding:3px 10px;color:inherit;text-decoration:none;"><span class="mi" style="font-size:13px;vertical-align:-2px;color:var(--vg-deep);">check</span> {{t (printf "journey.%s" $step)}}</a>
     {{- else if and $next (not $nextDone) -}}
       {{- $nextDone = true -}}
       <a href="{{$next}}" style="padding:3px 10px;border-radius:999px;border:1px solid var(--vg);color:var(--vg-deep);font-weight:600;text-decoration:none;">{{t (printf "journey.%s" $step)}} <span class="mi" style="font-size:13px;vertical-align:-2px;">arrow_forward</span></a>
     {{- else -}}
-      <span style="padding:3px 10px;color:var(--faint);">{{t (printf "journey.%s" $step)}}</span>
+      <a href="{{journeyURL $step}}" style="padding:3px 10px;color:var(--faint);text-decoration:none;">{{t (printf "journey.%s" $step)}}</a>
     {{- end -}}
   {{- end -}}
 </nav>

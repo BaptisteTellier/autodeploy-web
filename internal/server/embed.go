@@ -70,6 +70,10 @@ var baseFuncMap = template.FuncMap{
 	"journey": func(current, nextURL string) map[string]string {
 		return map[string]string{"Current": current, "NextURL": nextURL}
 	},
+	// journeyURL is where a step of the journey strip leads.
+	"journeyURL": func(step string) string {
+		return map[string]string{"configure": "/wizard", "build": "/builds", "deploy": "/deploy"}[step]
+	},
 	"split": func(s string) []string { return strings.Fields(s) },
 	"list":  func(items ...string) []string { return items },
 	// split3 splits "a:b:c" in three (a URL path holds no colon here).
