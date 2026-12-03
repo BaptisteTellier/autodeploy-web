@@ -136,6 +136,8 @@ var reskinEN = map[string]string{
 	"search.type.vm":              "Deployed VM",
 	"search.type.iso":             "Source ISO",
 	"search.type.license":         "License",
+	"search.type.deployment":      "Deployment",
+	"search.type.build":           "Build",
 	"search.no_results":           "No results",
 
 	// auth (login / first-run setup)
@@ -297,6 +299,8 @@ var reskinFR = map[string]string{
 	"search.type.vm":              "VM déployée",
 	"search.type.iso":             "ISO source",
 	"search.type.license":         "Licence",
+	"search.type.deployment":      "Déploiement",
+	"search.type.build":           "Construction",
 	"search.no_results":           "Aucun résultat",
 
 	// auth (login / first-run setup)
