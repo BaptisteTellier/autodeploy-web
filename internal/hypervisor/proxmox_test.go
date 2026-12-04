@@ -19,6 +19,7 @@ type fakePVE struct {
 	configs []map[string]any // bodies of POST .../qemu/{id}/config, in order
 	creates []map[string]any // bodies of POST .../qemu
 	deletes []string         // paths of DELETE requests
+	ide3    string           // last ide3 value written, returned by GET .../config
 }
 
 const fakeUPID = "UPID:pve:00000001:00000002:00000003:qmconfig:100:root@pam:"
@@ -47,6 +48,9 @@ func newFakePVE(t *testing.T) (*Proxmox, *fakePVE) {
 			reply(fakeUPID)
 		case r.Method == http.MethodPost && strings.HasSuffix(path, "/config"):
 			f.configs = append(f.configs, body)
+			if v, ok := body["ide3"].(string); ok {
+				f.ide3 = v
+			}
 			reply(fakeUPID)
 		case r.Method == http.MethodPost && path == "/nodes/pve/qemu":
 			f.creates = append(f.creates, body)
@@ -57,6 +61,12 @@ func newFakePVE(t *testing.T) (*Proxmox, *fakePVE) {
 			reply("100")
 		case strings.Contains(path, "/tasks/"):
 			reply(map[string]any{"status": "stopped", "exitstatus": "OK"})
+		case r.Method == http.MethodGet && strings.HasSuffix(path, "/config"):
+			cfg := map[string]any{}
+			if f.ide3 != "" {
+				cfg["ide3"] = f.ide3
+			}
+			reply(cfg)
 		case strings.HasSuffix(path, "/status/current"):
 			reply(map[string]any{"vmid": 100, "status": "stopped"})
 		default: // node status, VM config, storage status, cluster status
@@ -117,6 +127,17 @@ func TestProxmoxSeedSlots(t *testing.T) {
 	}
 	if got := f.lastConfig(t); len(got) != 1 || got["ide2"] != "none,media=cdrom" {
 		t.Fatalf("detach slot 0 sent %v", got)
+	}
+
+	// Seed attached: OVMF must see it, so it joins the boot order (last).
+	if err := p.AttachISOToSlot(ctx, vm, SlotSeed, "local:iso/seed.iso"); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.SetBootDiskThenCD(ctx, vm); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.lastConfig(t); got["boot"] != "order=scsi0;ide2;ide3" {
+		t.Fatalf("boot order with a seed sent %v", got)
 	}
 
 	if err := p.AttachISOToSlot(ctx, vm, 2, "x"); err == nil {

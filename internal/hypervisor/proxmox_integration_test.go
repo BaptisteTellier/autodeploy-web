@@ -263,6 +263,13 @@ func TestProxmoxSeedSlotsLab(t *testing.T) {
 	if err := hv.SetBootDiskThenCD(ctx, vm); err != nil {
 		t.Fatalf("SetBootDiskThenCD: %v", err)
 	}
+	// OVMF only exposes boot-order devices to GRUB: without the seed drive in
+	// the order, the installer stops at its menu instead of installing.
+	if v, err := hv.vm(ctx, vm); err != nil {
+		t.Fatalf("read VM config: %v", err)
+	} else if got := v.VirtualMachineConfig.Boot; got != "order=scsi0;ide2;"+proxmoxSeedCDKey {
+		t.Errorf("boot order %q, want the seed drive listed last", got)
+	}
 	for _, slot := range []int{SlotSeed, SlotInstaller} {
 		if err := hv.DetachISOFromSlot(ctx, vm, slot); err != nil {
 			t.Fatalf("detach slot %d: %v", slot, err)
