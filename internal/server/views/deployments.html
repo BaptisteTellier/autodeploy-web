@@ -3,7 +3,7 @@
 {{define "content"}}
 <script>
 async function deleteDeployment(id) {
-  if (!(await adwConfirm({{tjs "deploy.remove_history_q"}}.replace('{id}', id.slice(0, 8)), { danger: true, okLabel: {{tjs "deploy.remove_history"}} }))) return;
+  if (!(await adwConfirm({{tjs "deploy.remove_history_q"}}.replace('{id}', id.slice(0, 8)) + ' ' + {{tjs "hmc.delete.keys_note"}}, { danger: true, okLabel: {{tjs "deploy.remove_history"}} }))) return;
   const res = await fetch('/deploy/' + id, { method: 'DELETE' });
   if (res.ok) { location.reload(); }
   else { adwAlert({{tjs "js.delete_failed"}} + ' ' + (await res.text())); }

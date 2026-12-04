@@ -77,6 +77,9 @@ type outputSummary struct {
 	CfgFile  string `json:"cfg_file"`
 	Seed     bool   `json:"seed"`      // configuration disk output (cloud-init seed)
 	SeedFile string `json:"seed_file"` // <Hostname>_seed.iso
+	// HMC is true when the output carries the autodeploy-api user (a Host
+	// Management API key), so the deploy form offers the host settings.
+	HMC bool `json:"hmc,omitempty"`
 	// LiveIn is the short id of a deployment where this seed output is still live
 	// ("" = none). The form warns about it; it does not block the launch.
 	LiveIn      string `json:"live_in,omitempty"`
@@ -227,6 +230,7 @@ func (s *Server) listOutputs() []outputSummary {
 			CfgFile:      cfgFile,
 			Seed:         m == config.MethodSeed,
 			SeedFile:     seedFile,
+			HMC:          m == config.MethodSeed && config.AutomationOf(c).On,
 			Appliance:    c.ApplianceType,
 			Hostname:     c.Hostname,
 			Network:      net,
@@ -330,6 +334,7 @@ func (s *Server) handleDeployPage(w http.ResponseWriter, r *http.Request) {
 		"RecentOutputs":    s.recentOutputs(outputs, 5),
 		"Kinds":            catalogViews(lang),
 		"Outputs":          outputs,
+		"HMCTimezones":     hmcTimezones(),
 		"OutputsJSON":      template.JS(outputsJSON), //nolint:gosec — JSON of our own structs, rendered in a <script> JSON context
 		"Deployments":      deployments,
 		"WorkspaceISOs":    originalISOs(filepath.Join(s.deps.DataDir, "iso")),
@@ -991,6 +996,8 @@ func deployFormSnapshot(r *http.Request, n int) deploy.FormSnapshot {
 		"vm_bridge", "vm_vlan",
 		// wiring
 		"wire_timeout", "cluster_dns", "cluster_endpoint", "wire_license",
+		// host settings applied after boot (HMC API)
+		"hmc_timezone", "hmc_max_age",
 		// saved connections (names only; their passwords stay on the server)
 		"connection", "target_connection",
 		// target VBR (standalone kinds) — target_password deliberately excluded
@@ -1077,6 +1084,7 @@ func (s *Server) handleDeployDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.console.close(id) // drop any open REST console session
+	s.sweepHMCKeys()    // the deleted deployment's HMC key files
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -1291,6 +1299,11 @@ func (s *Server) buildDeploySpec(r *http.Request) (deploy.Spec, int, string) {
 		wirer = wiring.New(wireCfg)
 	}
 
+	hostSetup, herr := s.hostSetupFromForm(r, lang)
+	if herr != "" {
+		return deploy.Spec{}, http.StatusUnprocessableEntity, herr
+	}
+
 	snap := deployFormSnapshot(r, nodeCount)
 	return deploy.Spec{
 		Label:       string(kind),
@@ -1304,6 +1317,7 @@ func (s *Server) buildDeploySpec(r *http.Request) (deploy.Spec, int, string) {
 		Form:        snap,
 		SkipIPCheck: r.FormValue("skip_ip_check") != "",
 		Ready:       seedReadyHook(seedCfgs),
+		HostSetup:   hostSetup,
 	}, 0, ""
 }
 

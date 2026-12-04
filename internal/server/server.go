@@ -8,6 +8,7 @@ import (
 	"github.com/BaptisteTellier/autodeploy-web/internal/config"
 	"github.com/BaptisteTellier/autodeploy-web/internal/craftapi"
 	"github.com/BaptisteTellier/autodeploy-web/internal/deploy"
+	"github.com/BaptisteTellier/autodeploy-web/internal/hmc"
 	"github.com/BaptisteTellier/autodeploy-web/internal/job"
 )
 
@@ -25,6 +26,9 @@ type Deps struct {
 	DeployPresets *deploy.PresetStore
 	CraftPresets  *craftapi.PresetStore
 	Connections   *deploy.ConnectionStore // saved hypervisor and Veeam connections (may be nil)
+	// HMCKeys holds the Host Management API keys per deployment node (nil when
+	// the secret box is unavailable: pasting keys is then refused).
+	HMCKeys *hmc.KeyStore
 
 	// Auth (single-admin session auth, always on). The password may be
 	// pre-provisioned headlessly via AdminPasswordHash (bcrypt) or, less

@@ -331,6 +331,8 @@
                 get pickedCount(){ return this.roles.filter((r,i)=> this.summ(i)).length; },
                 get seedCount(){ return this.roles.filter((r,i)=> this.summ(i) && this.summ(i).seed).length; },
                 get anySeed(){ return this.seedCount > 0; },
+                /* A selected output carries the autodeploy-api user: offer the host settings applied after boot. */
+                get anyHMC(){ return this.roles.some((r,i)=> this.summ(i) && this.summ(i).hmc); },
                 // A legacy (patched-ISO) output is selected: the only case remote kickstart applies to.
                 get anyLegacy(){ return this.roles.some((r,i)=> this.summ(i) && !this.summ(i).seed); },
                 get seedMixed(){ return this.anySeed && this.seedCount < this.pickedCount; },
@@ -1398,6 +1400,26 @@ Set-NetFirewallRule -Name "WINRM-HTTP-In-TCP" -RemoteAddress &lt;docker-host-ip&
               <input name="boot_wait" type="number" min="3" value="10" x-model.number="bootWait" class="ad-input">
               <span style="font-size:11px;color:var(--faint);">{{t "deploy.boot_wait_hint"}}</span>
             </label>
+          </div>
+
+          <!-- Host settings applied after boot over the HMC API (outputs with the autodeploy-api user only) -->
+          <div x-show="anyHMC" x-cloak style="padding:12px 14px;border:1px solid var(--line);border-radius:8px;display:flex;flex-direction:column;gap:10px;">
+            <div>
+              <span style="font-size:13.5px;font-weight:600;color:var(--ink);">{{t "hmc.deploy.title"}}</span>
+              <span style="display:block;font-size:11.5px;color:var(--faint);margin-top:1px;">{{t "hmc.deploy.hint"}}</span>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label class="block"><span class="ad-flabel">{{t "hmc.deploy.timezone"}}</span>
+                <select name="hmc_timezone" class="ad-select" :disabled="!anyHMC">
+                  <option value="">{{t "hmc.deploy.keep"}}</option>
+                  {{range .HMCTimezones}}<option value="{{.Value}}">{{.Label}}</option>{{end}}
+                </select>
+              </label>
+              <label class="block"><span class="ad-flabel">{{t "hmc.deploy.max_age"}}</span>
+                <input name="hmc_max_age" type="number" min="-1" max="365" step="1" placeholder="{{t "hmc.deploy.keep"}}" class="ad-input mono" :disabled="!anyHMC">
+                <small style="display:block;color:var(--faint);font-size:11px;margin-top:3px;">{{t "hmc.deploy.max_age_hint"}}</small>
+              </label>
+            </div>
           </div>
 
           <!-- Wiring (register the topology into the VSA via Veeam REST) -->
