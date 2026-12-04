@@ -125,11 +125,12 @@ autodeploy-web is a **single-operator infrastructure tool**: by design it runs P
 | Saved hypervisor / Veeam connection passwords | `./data/connections/` | Only if you tick **Save password**. Encrypted with **AES-256-GCM** using `./data/secrets.key` (created on first use), bound to the host and user: a value copied to another connection does not decrypt. Never sent back to the browser. **Forget password** removes it. |
 | Deployment passwords (hypervisor, wiring) | memory only | Never written to disk. After a restart, Remove / Retry / Re-wire ask for them again, or use the saved connection. |
 | Veeam account passwords in a configuration disk | `./data/output/<id>/<hostname>_seed.iso` | **SHA-512 crypt** hashes, checked against the Veeam password policy before the build. |
+| Host management automation user (`autodeploy-api`): password and API key | configuration disk and `./data/output/<id>/job-config.json`; then `./data/hmc-keys/<deployment>/<node>.json` | Drawn fresh at every build, never saved in a template, never shown in a page. Clear text in the build output like the other build secrets below. Once a deployment uses the key it is copied to `hmc-keys/`, encrypted with `secrets.key` and bound to the deployment and node. A pasted key is stored the same way. Only the last 4 characters are ever shown. |
 | MFA keys, recovery token, API keys, domain one-time password, license | configuration disk and `./data/configs/*.json`, `./data/output/<id>/job-config.json` | Clear text, because the appliance needs the values themselves. Files `0600`, folders `0700` (tightened at start-up). The job-config snapshot is never listed nor downloadable. |
 
 - **The configuration disk is deleted from the hypervisor storage** once the appliance is installed. The copy under `./data/output/` stays downloadable after login: delete the build when the deployment is done.
 - **New build forms get random secrets** (Veeam passwords, MFA keys, recovery token) instead of public examples; building with a known example value needs an explicit confirmation. Secret fields are masked (eye button to show them).
-- **Keep `./data` on a protected volume**, and back up `secrets.key` together with `connections/`.
+- **Keep `./data` on a protected volume**, and back up `secrets.key` together with `connections/` and `hmc-keys/`.
 
 ### Network and threat model
 
@@ -143,6 +144,13 @@ autodeploy-web is a **single-operator infrastructure tool**: by design it runs P
   verification* (default on for self-signed lab certs). Connections to a freshly
   deployed VSA always skip verification. Hyper-V/Workstation WinRM over HTTP sends
   the Windows password with Basic auth in clear.
+- **Host Management API (port 10443).** With *Let autodeploy-web manage these
+  appliances*, the server calls each appliance's Host Management API on port
+  10443 with a bearer key, without TLS verification (self-signed certificates).
+  The key belongs to a Host Administrator: anyone who reads it can change host
+  settings, and reboot or shut down the appliance when the key has the `power`
+  scope. Deleting a deployment does not revoke its keys; they stay valid on the
+  appliance until they expire.
 - **Web fonts are self-hosted** (`static/fonts/`, no external CDN), so the UI works
   fully offline / air-gapped.
 
@@ -216,7 +224,8 @@ Everything lives under a single `./data:/data` mount, so all state survives a co
 | `configs/` | Saved ISO-build JSON presets (drop PS1-compatible JSONs here too) |
 | `deploy-presets/` | Saved Deploy / Craft templates |
 | `connections/` | Saved hypervisor and Veeam connections (passwords only if you tick *Save password*, encrypted) |
-| `secrets.key` | Key that encrypts the saved passwords (created on first use; back it up with `connections/`) |
+| `secrets.key` | Key that encrypts the saved passwords and Host Management keys (created on first use; back it up with `connections/` and `hmc-keys/`) |
+| `hmc-keys/` | Host Management API keys per deployment node, encrypted |
 | `jobs.db` | SQLite **ISO-job history** (survives restarts) |
 | `deployments.db` | SQLite **deployment history** (survives restarts) |
 | `settings.json` | App settings (history limit) |
@@ -392,6 +401,16 @@ On a deployment's **detail page** (`/deploy/{id}`), the header button **Open RES
 - **Self-cleaning** — sessions live in memory, expire after 30 min idle, and are dropped automatically when the deployment is removed or deleted.
 
 > ⚠️ This is a power/debug tool: it issues **authenticated** calls against the **live** VSA with **all** HTTP methods (including `DELETE`). Use with care.
+
+#### Host management (Veeam 13.2+, configuration-disk builds)
+
+Veeam 13.2 appliances serve a **Host Management API** on port 10443. autodeploy-web uses it in three places:
+
+1. **Build.** Tick **Let autodeploy-web manage these appliances** (form: seed options; wizard: *Options → Host management*). The build adds a Host Administrator named `autodeploy-api` with an API key valid 1 to 365 days (30 by default). A new key and password are drawn at every build; templates keep only the choice. **Allow reboot and shutdown** adds the `power` scope. This option is experimental: check on your appliance that the key works on first boot.
+2. **Deploy.** When a selected build has the option, the deploy form shows **Host settings applied after boot**: timezone and password maximum age (-1 = never, or 1 to 365 days; it applies to every account of the appliance). They are applied after the appliance is configured and before wiring, and read back. A failure is a warning on the node; it never fails the deployment.
+3. **Operate.** On the deployment page, each node built with the option has a **Host management** block. Opening it reads the appliance: version, time and NTP (with a note when the servers differ from the build), resources, volumes, password maximum age, syslog and Node Exporter status, services, support bundles, hardware report and recent events. Actions: NTP servers and sync, timezone, password maximum age, storage rescan, support bundle (created without the configuration database; download, delete), hardware report, and reboot or shutdown when the key allows it. Password maximum age, reboot and shutdown ask you to type the node's hostname.
+
+**Keys.** The block uses the build's key. When it expires, or for a node built without the option, create a key in the appliance's Host Management UI (**API keys**) and paste it in the block: it is checked before it is saved. **Forget key** revokes a pasted key on the appliance and deletes it. Each action and key change writes one line to the deployment log.
 
 ### 🔌 Wiring script (`/craft-api`)
 
