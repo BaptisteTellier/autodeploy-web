@@ -156,6 +156,17 @@ type hmcView struct {
 	Events      []hmcEvent
 	Bundles     []hmcBundle
 	HMCURL      string
+
+	// Write actions (stage 5).
+	Loaded        bool     // the probe passed and the cards were read
+	Timezones     []string // from the appliance, for the timezone form
+	CanPower      bool     // the key has the power scope
+	MaxAgeDays    string   // raw value for the form
+	NTPText       string   // servers for the NTP form, comma separated
+	BundleRunning bool     // a bundle is being created: the card polls
+	Hardware      string   // last hardware report state, "" = none
+	HardwareDone  bool     // a report can be downloaded
+	HardwareBusy  bool
 }
 
 type hmcVolume struct{ Name, Used, Total string }
@@ -224,6 +235,12 @@ func (s *Server) hmcLoad(ctx context.Context, v *hmcView) {
 	v.Expires = fmtUnix(info.ExpiresUtcUnix)
 	v.Scopes = append([]string(nil), info.Permission.Scopes...)
 	sort.Strings(v.Scopes)
+	v.Loaded = true
+	for _, sc := range v.Scopes {
+		if sc == "power" {
+			v.CanPower = true
+		}
+	}
 
 	rctx, cancel := context.WithTimeout(ctx, hmcRenderTimeout)
 	defer cancel()
@@ -264,6 +281,31 @@ func (s *Server) hmcLoad(ctx context.Context, v *hmcView) {
 		for _, srv := range n.Servers {
 			v.NTPServers = append(v.NTPServers, srv.Server)
 		}
+		v.NTPText = strings.Join(v.NTPServers, ", ")
+	})
+	run(func() {
+		tz, err := c.Timezones(rctx)
+		if err != nil {
+			fail("timezones", err)
+			return
+		}
+		v.Timezones = tz
+	})
+	run(func() {
+		h, err := c.HardwareReportStatus(rctx)
+		switch {
+		case errors.Is(err, hmc.ErrNotFound):
+			// no report yet
+		case err != nil:
+			fail("hardware", err)
+		default:
+			v.Hardware = h.State
+			v.HardwareDone = h.State == "Completed" && h.ErrorMessage == ""
+			v.HardwareBusy = h.State == "Pending" || h.State == "Running" || h.State == "Stopping"
+			if h.ErrorMessage != "" {
+				v.Hardware += ": " + h.ErrorMessage
+			}
+		}
 	})
 	run(func() {
 		st, err := c.NTPStatus(rctx)
@@ -280,6 +322,7 @@ func (s *Server) hmcLoad(ctx context.Context, v *hmcView) {
 			return
 		}
 		v.MaxAge = fmtMaxAge(v.Lang, d)
+		v.MaxAgeDays = strconv.Itoa(d)
 	})
 	run(func() {
 		u, err := c.ResourceUsage(rctx)
@@ -360,20 +403,7 @@ func (s *Server) hmcLoad(ctx context.Context, v *hmcView) {
 			v.Events = append(v.Events, hmcEvent{Time: fmtUnix(e.TimestampUtc), Severity: e.Severity, User: e.UserName, Text: text})
 		}
 	})
-	run(func() {
-		bs, err := c.SupportBundles(rctx)
-		if err != nil {
-			fail("bundles", err)
-			return
-		}
-		for _, b := range bs {
-			hb := hmcBundle{ID: b.ID, Status: b.Status, Finished: fmtUnix(b.FinishTimeUtc), Error: b.ErrorMessage}
-			if b.FileSize > 0 {
-				hb.Size = fmtBytes(b.FileSize)
-			}
-			v.Bundles = append(v.Bundles, hb)
-		}
-	})
+	run(func() { hmcReadBundles(rctx, c, v, fail) })
 	wg.Wait()
 
 	// Compare with the NTP servers of the build, when the output still exists.
@@ -532,5 +562,24 @@ func (s *Server) audit(t hmcTarget, what string) {
 	line := fmt.Sprintf("Host management · %s: %s.", t.Hostname, what)
 	if err := s.deps.DeployManager.AppendAudit(t.DeployID, line); err != nil {
 		log.Printf("hmc: audit %s: %v", t.DeployID, err)
+	}
+}
+
+// hmcReadBundles fills the support bundle card.
+func hmcReadBundles(ctx context.Context, c *hmc.Client, v *hmcView, fail func(string, error)) {
+	bs, err := c.SupportBundles(ctx)
+	if err != nil {
+		fail("bundles", err)
+		return
+	}
+	for _, b := range bs {
+		hb := hmcBundle{ID: b.ID, Status: b.Status, Finished: fmtUnix(b.FinishTimeUtc), Error: b.ErrorMessage}
+		if b.FileSize > 0 {
+			hb.Size = fmtBytes(b.FileSize)
+		}
+		if b.Status == "InProgress" {
+			v.BundleRunning = true
+		}
+		v.Bundles = append(v.Bundles, hb)
 	}
 }

@@ -1,7 +1,9 @@
 {{/* Host management block of one deployment node: answered by
      GET /deploy/{id}/nodes/{n}/host and by every action of the block. */}}
 {{define "hmc_node"}}
+{{$base := printf "/deploy/%s/nodes/%d/host" .T.DeployID .T.N}}{{$tgt := printf "#hmc-%d" .T.N}}
 <div class="hmc-node" id="hmc-{{.T.N}}" style="font-size:12.5px;display:flex;flex-direction:column;gap:10px;padding:8px 2px;">
+  <style>.hmc-act{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:4px;}.hmc-btn{padding:3px 9px !important;font-size:12px !important;}</style>
   {{if .Notice}}<div role="status" style="padding:7px 10px;border-radius:8px;background:{{if .NoticeOK}}#E8F6EE{{else}}#FFF4E0{{end}};color:{{if .NoticeOK}}var(--vg-deep){{else}}#8A5A00{{end}};">{{.Notice}}</div>{{end}}
 
   <!-- Key bar -->
@@ -34,7 +36,7 @@
 
   {{if .KeyErr}}
   <div style="padding:8px 10px;border-radius:8px;background:#FDECEA;color:#8C2A1F;"><span class="mi" style="font-size:15px;vertical-align:-3px;">error</span> {{.KeyErr}}</div>
-  {{else if .HasKey}}
+  {{else if .Loaded}}
   <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px;">
     {{template "hmc_card_open" (dict "Title" (t "hmc.card.appliance") "Err" (index .Errs "appliance"))}}
       {{if .Product}}<div>{{.Product}} <span class="mono">{{.Version}}</span></div>
@@ -47,6 +49,15 @@
       {{if .LocalTime}}<div style="color:var(--faint);">{{t "hmc.card.local_time"}} {{.LocalTime}}</div>{{end}}
       <div>NTP: <span class="mono">{{range $i, $s := .NTPServers}}{{if $i}}, {{end}}{{$s}}{{else}}-{{end}}</span></div>
       {{if .NTPDiffers}}<div style="color:#8A5A00;"><span class="mi" style="font-size:14px;vertical-align:-3px;">info</span> {{t "hmc.card.ntp_differs"}} <span class="mono">{{range $i, $s := .BuildNTP}}{{if $i}}, {{end}}{{$s}}{{end}}</span></div>{{end}}
+      <form class="hmc-act" hx-post="{{$base}}/action/timezone" hx-target="{{$tgt}}" hx-swap="outerHTML" hx-disabled-elt="find button">
+        <select name="timezone" class="ad-input" style="font-size:12px;padding:3px 6px;max-width:150px;">{{$cur := .Timezone}}{{range .Timezones}}<option value="{{.}}"{{if eq . $cur}} selected{{end}}>{{.}}</option>{{end}}</select>
+        <button type="submit" class="ad-btn ad-btn-secondary hmc-btn">{{t "hmc.act.apply"}}</button>
+      </form>
+      <form class="hmc-act" hx-post="{{$base}}/action/ntp" hx-target="{{$tgt}}" hx-swap="outerHTML" hx-disabled-elt="find button">
+        <input name="servers" value="{{.NTPText}}" class="ad-input mono" style="font-size:12px;padding:3px 6px;flex:1;min-width:120px;" aria-label="NTP">
+        <button type="submit" class="ad-btn ad-btn-secondary hmc-btn">{{t "hmc.act.apply"}}</button>
+        <button type="button" class="ad-btn ad-btn-secondary hmc-btn" hx-disabled-elt="this" hx-post="{{$base}}/action/ntp-sync" hx-target="{{$tgt}}" hx-swap="outerHTML">{{t "hmc.act.sync"}}</button>
+      </form>
       {{if .NTPStatus}}<details><summary style="cursor:pointer;color:var(--faint);">{{t "hmc.card.ntp_status"}}</summary><pre class="mono" style="font-size:10.5px;white-space:pre-wrap;margin:4px 0 0;color:var(--muted);">{{.NTPStatus}}</pre></details>{{end}}
     {{template "hmc_card_close"}}
 
@@ -57,10 +68,19 @@
 
     {{template "hmc_card_open" (dict "Title" (t "hmc.card.volumes") "Err" (index .Errs "volumes"))}}
       {{range .Volumes}}<div><span class="mono">{{.Name}}</span> <span style="color:var(--faint);">{{.Used}} / {{.Total}}</span></div>{{end}}
+      <form class="hmc-act" hx-post="{{$base}}/action/rescan" hx-target="{{$tgt}}" hx-swap="outerHTML" hx-disabled-elt="find button">
+        <button type="submit" class="ad-btn ad-btn-secondary hmc-btn">{{t "hmc.act.rescan"}}</button>
+      </form>
     {{template "hmc_card_close"}}
 
     {{template "hmc_card_open" (dict "Title" (t "hmc.card.security") "Err" (index .Errs "maxage"))}}
       {{if .MaxAge}}<div>{{t "hmc.deploy.max_age"}}: <span class="mono">{{.MaxAge}}</span></div>{{end}}
+      <form class="hmc-act" hx-post="{{$base}}/action/max-age" hx-target="{{$tgt}}" hx-swap="outerHTML" hx-disabled-elt="find button">
+        <input type="number" name="days" min="-1" max="365" value="{{.MaxAgeDays}}" required class="ad-input mono" style="font-size:12px;padding:3px 6px;width:70px;" aria-label="{{t "hmc.deploy.max_age"}}">
+        <input name="confirm" required autocomplete="off" placeholder="{{.T.Hostname}}" class="ad-input mono" style="font-size:12px;padding:3px 6px;flex:1;min-width:100px;" aria-label="{{t "hmc.act.confirm_label"}}">
+        <button type="submit" class="ad-btn ad-btn-secondary hmc-btn">{{t "hmc.act.apply"}}</button>
+      </form>
+      <div style="color:var(--faint);font-size:11px;">{{t "hmc.deploy.max_age_hint"}} {{t "hmc.act.confirm_hint"}}</div>
     {{template "hmc_card_close"}}
 
     {{template "hmc_card_open" (dict "Title" (t "hmc.card.forwarding") "Err" (or (index .Errs "syslog") (index .Errs "nodeexp")))}}
@@ -74,10 +94,26 @@
       {{range .ServicesOff}}<div style="color:{{if .Warn}}#8A5A00{{else}}var(--faint){{end}};"><span class="mono">{{.Name}}</span> {{.Activity}}</div>{{end}}
     {{template "hmc_card_close"}}
 
-    {{template "hmc_card_open" (dict "Title" (t "hmc.card.bundles") "Err" (index .Errs "bundles"))}}
-      {{range .Bundles}}<div><span class="mono">{{.Status}}</span> {{.Finished}} {{if .Size}}<span style="color:var(--faint);">{{.Size}}</span>{{end}}{{if .Error}}<div style="color:#8C2A1F;">{{.Error}}</div>{{end}}</div>
-      {{else}}<div style="color:var(--faint);">{{t "hmc.card.none"}}</div>{{end}}
+    {{template "hmc_bundles" .}}
+
+    {{template "hmc_card_open" (dict "Title" (t "hmc.card.hardware") "Err" (index .Errs "hardware"))}}
+      <div style="color:var(--faint);">{{if .Hardware}}{{.Hardware}}{{else}}{{t "hmc.card.none"}}{{end}}</div>
+      <div class="hmc-act">
+        <button type="button" class="ad-btn ad-btn-secondary hmc-btn" hx-disabled-elt="this" hx-post="{{$base}}/action/hardware" hx-target="{{$tgt}}" hx-swap="outerHTML"{{if .HardwareBusy}} disabled{{end}}>{{t "hmc.act.hardware"}}</button>
+        {{if .HardwareDone}}<a href="{{$base}}/hardware/download" download>{{t "hmc.act.download"}}</a>{{end}}
+      </div>
     {{template "hmc_card_close"}}
+
+    {{if .CanPower}}
+    {{template "hmc_card_open" (dict "Title" (t "hmc.card.power") "Err" "")}}
+      <form class="hmc-act" hx-target="{{$tgt}}" hx-swap="outerHTML">
+        <input name="confirm" required autocomplete="off" placeholder="{{.T.Hostname}}" class="ad-input mono" style="font-size:12px;padding:3px 6px;flex:1;min-width:100px;" aria-label="{{t "hmc.act.confirm_label"}}">
+        <button type="button" class="ad-btn ad-btn-amber hmc-btn" hx-disabled-elt="this" hx-post="{{$base}}/action/reboot">{{t "hmc.act.reboot"}}</button>
+        <button type="button" class="ad-btn ad-btn-amber hmc-btn" hx-disabled-elt="this" hx-post="{{$base}}/action/shutdown">{{t "hmc.act.shutdown"}}</button>
+      </form>
+      <div style="color:var(--faint);font-size:11px;">{{t "hmc.act.confirm_hint"}}</div>
+    {{template "hmc_card_close"}}
+    {{end}}
   </div>
 
   <details>
@@ -88,6 +124,23 @@
     </table>
   </details>
   {{end}}
+</div>
+{{end}}
+
+{{define "hmc_bundles"}}{{$base := printf "/deploy/%s/nodes/%d/host" .T.DeployID .T.N}}
+<div id="hmc-bundles-{{.T.N}}" style="border:1px solid var(--line, #E4E7EA);border-radius:10px;padding:9px 11px;display:flex;flex-direction:column;gap:3px;"{{if .BundleRunning}} hx-get="{{$base}}/bundles" hx-trigger="every 5s" hx-swap="outerHTML"{{end}}>
+  <div style="font-weight:600;color:var(--vg-deep);">{{t "hmc.card.bundles"}}</div>
+  {{with index .Errs "bundles"}}<div style="color:#8A5A00;"><span class="mi" style="font-size:14px;vertical-align:-3px;">warning</span> {{.}}</div>{{end}}
+  {{range .Bundles}}<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+    <span class="mono">{{.Status}}</span> <span style="color:var(--faint);">{{.Finished}} {{.Size}}</span>
+    {{if eq .Status "Success"}}<a href="{{$base}}/bundles/{{.ID}}/download" download>{{t "hmc.act.download"}}</a>{{end}}
+    {{if ne .Status "InProgress"}}<button type="button" class="ad-btn ad-btn-secondary hmc-btn" hx-disabled-elt="this" hx-post="{{$base}}/action/bundle-delete" hx-vals='{"bundle":"{{.ID}}"}' hx-target="#hmc-{{$.T.N}}" hx-swap="outerHTML" hx-confirm="{{t "hmc.act.bundle_delete_confirm"}}">{{t "hmc.act.delete"}}</button>{{end}}
+    {{if .Error}}<div style="color:#8C2A1F;width:100%;">{{.Error}}</div>{{end}}
+  </div>{{else}}<div style="color:var(--faint);">{{t "hmc.card.none"}}</div>{{end}}
+  <div class="hmc-act">
+    <button type="button" class="ad-btn ad-btn-secondary hmc-btn" hx-disabled-elt="this" hx-post="{{$base}}/action/bundle-create" hx-target="#hmc-{{.T.N}}" hx-swap="outerHTML"{{if .BundleRunning}} disabled{{end}}>{{if .BundleRunning}}{{t "hmc.act.bundle_running"}}{{else}}{{t "hmc.act.bundle_create"}}{{end}}</button>
+  </div>
+  <div style="color:var(--faint);font-size:11px;">{{t "hmc.act.bundle_hint"}}</div>
 </div>
 {{end}}
 

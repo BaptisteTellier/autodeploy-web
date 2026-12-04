@@ -110,6 +110,10 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /deploy/{id}/nodes/{n}/host", s.handleHMCNode)
 	mux.HandleFunc("POST /deploy/{id}/nodes/{n}/host/key", s.handleHMCPasteKey)
 	mux.HandleFunc("POST /deploy/{id}/nodes/{n}/host/forget", s.handleHMCForgetKey)
+	mux.HandleFunc("POST /deploy/{id}/nodes/{n}/host/action/{name}", s.handleHMCAction)
+	mux.HandleFunc("GET /deploy/{id}/nodes/{n}/host/bundles", s.handleHMCBundles)
+	mux.HandleFunc("GET /deploy/{id}/nodes/{n}/host/bundles/{bid}/download", s.handleHMCDownload)
+	mux.HandleFunc("GET /deploy/{id}/nodes/{n}/host/hardware/download", s.handleHMCDownload)
 
 	// VSA REST API console (sessions in-memory; proxied through this server).
 	mux.HandleFunc("POST /deploy/{id}/console/open", s.handleConsoleOpen)

@@ -2,12 +2,15 @@ package server
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -26,6 +29,8 @@ type fakeHMC struct {
 	valid   map[string]bool
 	fail    map[string]int
 	revoked []string
+	calls   []string // "METHOD path body" of every write
+	big     int64    // size of the support bundle download
 	srv     *httptest.Server
 }
 
@@ -53,6 +58,10 @@ func (f *fakeHMC) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := strings.TrimPrefix(r.URL.Path, "/api/public/v1/")
+	if r.Method != http.MethodGet {
+		b, _ := io.ReadAll(r.Body)
+		f.calls = append(f.calls, strings.TrimSpace(r.Method+" "+p+" "+string(b)))
+	}
 	if code := f.fail[p]; code != 0 {
 		problem(code, "GenericError", []string{"monitoring"})
 		return
@@ -87,7 +96,29 @@ func (f *fakeHMC) serve(w http.ResponseWriter, r *http.Request) {
 	case "events":
 		js(map[string]any{"results": []map[string]any{{"timestampUtc": 1700000000, "severity": "Info", "userName": "admin", "description": "Logged in"}}})
 	case "supportBundles":
-		js([]map[string]any{})
+		if r.Method == http.MethodPost {
+			js("b-1")
+			return
+		}
+		js([]map[string]any{{"id": "b-1", "status": "Success", "fileSize": 1234, "finishTimeUtc": 1700000000}})
+	case "supportBundles/b-1":
+		w.WriteHeader(204)
+	case "supportBundles/b-1/content":
+		w.Header().Set("Content-Type", "application/zip")
+		w.Header().Set("Content-Length", strconv.FormatInt(f.big, 10))
+		f.mu.Unlock()
+		_, _ = io.CopyN(w, zeroReader{}, f.big)
+		f.mu.Lock()
+	case "time/timezones":
+		js([]string{"Europe/Paris", "UTC"})
+	case "time/timezone", "users/password/maxAge/x", "time/ntp/sync", "storage/rescan", "appliance/reboot", "appliance/shutdown":
+		w.WriteHeader(204)
+	case "logs/hardware/task":
+		if r.Method == http.MethodPost {
+			w.WriteHeader(204)
+			return
+		}
+		http.NotFound(w, r)
 	default:
 		http.NotFound(w, r)
 	}
@@ -303,7 +334,9 @@ func TestHMCNodeI18nKeys(t *testing.T) {
 		list = append(list, k[1])
 	}
 	src, _ := os.ReadFile("hmc_handlers.go")
-	for _, k := range regexp.MustCompile(`"(hmc\.(?:err|key)\.[a-z0-9_]+)"`).FindAllStringSubmatch(string(src), -1) {
+	act, _ := os.ReadFile("hmc_actions.go")
+	src = append(src, act...)
+	for _, k := range regexp.MustCompile(`"(hmc\.(?:err|key|act)\.[a-z0-9_]+)"`).FindAllStringSubmatch(string(src), -1) {
 		list = append(list, k[1])
 	}
 	if len(list) < 30 {
@@ -315,3 +348,179 @@ func TestHMCNodeI18nKeys(t *testing.T) {
 		}
 	}
 }
+
+type zeroReader struct{}
+
+func (zeroReader) Read(p []byte) (int, error) {
+	for i := range p {
+		p[i] = 0
+	}
+	return len(p), nil
+}
+
+func TestHMCActions(t *testing.T) {
+	key := "vhmk_" + strings.Repeat("a", 64)
+	f := newFakeHMC(t, key)
+	s, h, _ := hmcServer(t, f, deploy.StateDone)
+	hmcOutput(t, s, "seed1", key)
+	act := func(name string, v url.Values) string {
+		t.Helper()
+		rec := hmcDo(t, s, h, "POST", nodeURL+"/action/"+name, v)
+		if rec.Code != 200 {
+			t.Fatalf("%s: status %d", name, rec.Code)
+		}
+		return htmlUnescape(rec.Body.String())
+	}
+	cases := []struct {
+		name string
+		form url.Values
+		call string
+	}{
+		{"ntp", url.Values{"servers": {"ntp1.example, 10.0.0.5"}}, `PUT time/ntp {"servers":[{"type":"server","server":"ntp1.example","options":[]},{"type":"server","server":"10.0.0.5","options":[]}]}`},
+		{"ntp-sync", url.Values{}, "POST time/ntp/sync "},
+		{"timezone", url.Values{"timezone": {"UTC"}}, `PUT time/timezone {"timezone":"UTC"}`},
+		{"max-age", url.Values{"days": {"90"}, "confirm": {"VSA-01"}}, `PUT users/password/maxAge {"maxAgeDays":90}`},
+		{"rescan", url.Values{}, "POST storage/rescan "},
+		{"bundle-create", url.Values{}, `POST supportBundles {"includeConfigDb":false}`},
+		{"bundle-delete", url.Values{"bundle": {"b-1"}}, "DELETE supportBundles/b-1 "},
+		{"hardware", url.Values{}, "POST logs/hardware/task "},
+		{"reboot", url.Values{"confirm": {"vsa-01"}}, "POST appliance/reboot "},
+		{"shutdown", url.Values{"confirm": {"vsa-01"}}, "POST appliance/shutdown "},
+	}
+	for _, c := range cases {
+		f.calls = nil
+		body := act(c.name, c.form)
+		if len(f.calls) != 1 || f.calls[0] != strings.TrimSpace(c.call) {
+			t.Errorf("%s: calls %q, want %q", c.name, f.calls, c.call)
+		}
+		if !strings.Contains(body, "Done.") && !strings.Contains(body, "Request sent") {
+			t.Errorf("%s: no success notice", c.name)
+		}
+	}
+	d, _ := s.deps.DeployManager.Get(hmcDepID)
+	log := strings.Join(d.Snapshot(), "\n")
+	for _, want := range []string{"set the NTP servers to ntp1.example, 10.0.0.5", "set the timezone to UTC", "set the password maximum age to 90 days", "asked the appliance to reboot", "deleted the support bundle b-1"} {
+		if !strings.Contains(log, "Host management · vsa-01: "+want) {
+			t.Errorf("audit lacks %q", want)
+		}
+	}
+
+	// Refusals happen before any HMC write.
+	for _, c := range []struct {
+		name string
+		form url.Values
+		want string
+	}{
+		{"max-age", url.Values{"days": {"90"}, "confirm": {"vsa-02"}}, "hostname typed does not match"},
+		{"reboot", url.Values{}, "hostname typed does not match"},
+		{"shutdown", url.Values{"confirm": {"other"}}, "hostname typed does not match"},
+		{"max-age", url.Values{"days": {"0"}, "confirm": {"vsa-01"}}, "must be -1"},
+		{"timezone", url.Values{"timezone": {"Mars/Base"}}, "unknown timezone"},
+		{"ntp", url.Values{"servers": {"bad host!"}}, "1 to 10 NTP server"},
+		{"ntp", url.Values{"servers": {""}}, "1 to 10 NTP server"},
+		{"bundle-delete", url.Values{"bundle": {"../x"}}, "Unknown support bundle"},
+	} {
+		f.calls = nil
+		if body := act(c.name, c.form); !strings.Contains(body, c.want) {
+			t.Errorf("%s %v: body lacks %q", c.name, c.form, c.want)
+		}
+		if len(f.calls) != 0 {
+			t.Errorf("%s %v: HMC written: %q", c.name, c.form, f.calls)
+		}
+	}
+	if rec := hmcDo(t, s, h, "POST", nodeURL+"/action/format-disk", url.Values{}); rec.Code != 404 {
+		t.Errorf("unknown action: %d", rec.Code)
+	}
+}
+
+func TestHMCActionErrorNot401(t *testing.T) {
+	key := "vhmk_" + strings.Repeat("b", 64)
+	f := newFakeHMC(t, key)
+	s, h, _ := hmcServer(t, f, deploy.StateDone)
+	hmcOutput(t, s, "seed1", key)
+	f.fail["storage/rescan"] = 401
+	rec := hmcDo(t, s, h, "POST", nodeURL+"/action/rescan", url.Values{})
+	if rec.Code != 200 || !strings.Contains(htmlUnescape(rec.Body.String()), "Not done:") {
+		t.Errorf("status %d", rec.Code)
+	}
+}
+
+func TestHMCBundlesCard(t *testing.T) {
+	key := "vhmk_" + strings.Repeat("c", 64)
+	f := newFakeHMC(t, key)
+	s, h, _ := hmcServer(t, f, deploy.StateDone)
+	hmcOutput(t, s, "seed1", key)
+	rec := hmcDo(t, s, h, "GET", nodeURL+"/bundles", nil)
+	body := rec.Body.String()
+	if rec.Code != 200 || !strings.Contains(body, `id="hmc-bundles-0"`) || !strings.Contains(body, "/bundles/b-1/download") {
+		t.Fatalf("bundles card: %d", rec.Code)
+	}
+	if strings.Contains(body, "every 5s") {
+		t.Error("card polls although no bundle is running")
+	}
+}
+
+// TestHMCDownloadStreams: a 100 MiB bundle goes through without being held in
+// memory.
+func TestHMCDownloadStreams(t *testing.T) {
+	if testing.Short() {
+		t.Skip("large download")
+	}
+	key := "vhmk_" + strings.Repeat("d", 64)
+	f := newFakeHMC(t, key)
+	f.big = 100 << 20
+	s, h, _ := hmcServer(t, f, deploy.StateDone)
+	hmcOutput(t, s, "seed1", key)
+
+	req := httptest.NewRequest("GET", nodeURL+"/bundles/b-1/download", nil)
+	req.AddCookie(sessionCookieFor(s))
+	pr, pw := io.Pipe()
+	w := &pipeWriter{h: http.Header{}, w: pw}
+	var before, peak runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	done := make(chan int64)
+	go func() {
+		n, _ := io.Copy(io.Discard, pr)
+		done <- n
+	}()
+	stop := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				var m runtime.MemStats
+				runtime.ReadMemStats(&m)
+				if m.HeapAlloc > peak.HeapAlloc {
+					peak = m
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+		}
+	}()
+	h.ServeHTTP(w, req)
+	_ = pw.Close()
+	n := <-done
+	close(stop)
+	if n != f.big {
+		t.Fatalf("got %d bytes, want %d (status %d)", n, f.big, w.code)
+	}
+	if w.h.Get("Content-Length") != strconv.FormatInt(f.big, 10) || !strings.Contains(w.h.Get("Content-Disposition"), "support-bundle-vsa-01-b-1.zip") {
+		t.Errorf("headers %v", w.h)
+	}
+	if grow := int64(peak.HeapAlloc) - int64(before.HeapAlloc); grow > 8<<20 {
+		t.Errorf("heap grew by %d MiB", grow>>20)
+	}
+}
+
+type pipeWriter struct {
+	h    http.Header
+	w    io.Writer
+	code int
+}
+
+func (p *pipeWriter) Header() http.Header         { return p.h }
+func (p *pipeWriter) Write(b []byte) (int, error) { return p.w.Write(b) }
+func (p *pipeWriter) WriteHeader(c int)           { p.code = c }
