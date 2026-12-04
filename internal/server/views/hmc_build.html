@@ -1,0 +1,15 @@
+{{define "hmc_build_fields"}}
+<!-- Build option "manage these appliances" (seed method). The manage switch
+     itself is page-specific (a checkbox on the form, a wizard toggle); these
+     fields are shared. data-hmc-scopes gives app.js the user name and scope
+     lists, so the automation user is built from the server's lists. -->
+<div data-hmc-scopes="{{.HMCScopesJSON}}" data-hmc-on="{{if .HMCManage}}1{{else}}0{{end}}" style="display:flex;flex-direction:column;gap:10px;">
+  <div class="ad-info"><span class="mi">info</span><div>{{t "hmc.build.help"}}</div></div>
+  <label class="ad-checkrow"><input type="checkbox" class="ad-check" name="hmc_power" {{if .HMCPower}}checked{{end}}> {{t "hmc.build.power"}}</label>
+  <label style="display:block;max-width:16rem;">
+    <span class="ad-flabel">{{t "hmc.build.days"}}</span>
+    <input type="number" name="hmc_key_days" min="1" max="{{.HMCMaxKeyDays}}" step="1" value="{{.HMCKeyDays}}" class="ad-input mono">
+  </label>
+  <small style="color:var(--faint);font-size:11px;">{{t "hmc.build.days_hint"}}</small>
+</div>
+{{end}}

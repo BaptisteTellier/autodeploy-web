@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/BaptisteTellier/autodeploy-web/internal/config"
+	"github.com/BaptisteTellier/autodeploy-web/internal/hmc"
 )
 
 // modeCookie persists the visitor's UI preference: the step-by-step wizard or
@@ -66,6 +67,7 @@ func (s *Server) handleWizard(w http.ResponseWriter, r *http.Request) {
 		}
 		method = cfg.Method()
 	}
+	config.BlankAutomationUser(&cfg)
 	var presets []config.PresetInfo
 	if s.deps.Store != nil {
 		presets, _ = s.deps.Store.List()
@@ -96,7 +98,9 @@ func (s *Server) handleWizard(w http.ResponseWriter, r *http.Request) {
 // array is encoded here and read back by the component through a data
 // attribute.
 func addSeedEditorData(data map[string]any, cfg config.Config) {
-	users := cfg.Users
+	// The automation user has its own block ("manage these appliances"), so
+	// the users editor never shows it.
+	users := config.WithoutAutomationUser(cfg.Users)
 	if users == nil {
 		users = []config.SeedUser{}
 	}
@@ -111,6 +115,16 @@ func addSeedEditorData(data map[string]any, cfg config.Config) {
 	data["VBRRoleHostAdmin"] = config.VBRRoleHostAdmin
 	data["UsersJSON"] = string(usersJSON)
 	data["EditorLists"] = string(lists)
+	a := config.AutomationOf(cfg)
+	data["HMCManage"] = a.On
+	data["HMCPower"] = a.HasScope("power")
+	data["HMCKeyDays"] = a.ValidDays
+	data["HMCMaxKeyDays"] = config.MaxAutomationKD
+	scopes, _ := json.Marshal(map[string]any{
+		"user": config.AutomationUserName, "key": config.AutomationKeyName,
+		"default": hmc.DefaultScopes, "power": hmc.PowerScopes,
+	})
+	data["HMCScopesJSON"] = string(scopes)
 }
 
 // handleSetMode persists the chosen UI mode in a cookie and redirects. Expert
