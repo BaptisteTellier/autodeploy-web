@@ -464,7 +464,19 @@ func (p *Proxmox) SetBootFromDisk(ctx context.Context, vm VMRef) error {
 // The empty disk is skipped by the firmware on the first boot so the CD
 // installer runs; after install the disk has an OS and boots directly.
 func (p *Proxmox) SetBootDiskThenCD(ctx context.Context, vm VMRef) error {
-	return p.configVM(ctx, vm, proxmox.VirtualMachineOption{Name: "boot", Value: "order=scsi0;ide2"})
+	order := "order=scsi0;" + proxmoxInstallerCDKey
+	// OVMF only connects the devices listed in the boot order, so a configuration
+	// disk left out of it is invisible to the installer's GRUB: GRUB then stops at
+	// its menu instead of starting the unattended install. Listing the seed drive
+	// last keeps the boot itself on the disk, then the installer ISO.
+	v, err := p.vm(ctx, vm)
+	if err != nil {
+		return err
+	}
+	if c := v.VirtualMachineConfig; c != nil && c.IDEs[proxmoxSeedCDKey] != "" && !strings.HasPrefix(c.IDEs[proxmoxSeedCDKey], "none") {
+		order += ";" + proxmoxSeedCDKey
+	}
+	return p.configVM(ctx, vm, proxmox.VirtualMachineOption{Name: "boot", Value: order})
 }
 
 // PowerOn starts the VM.
