@@ -41,8 +41,20 @@ func (f noMarkdownNoDirFS) Open(name string) (fs.File, error) {
 // baseFuncMap holds the language-independent template helpers. Per-language
 // translation funcs (t, tjs) are layered on top by funcMapForLang.
 var baseFuncMap = template.FuncMap{
-	"add": func(a, b int) int { return a + b },
-	"sub": func(a, b int) int { return a - b },
+	"add":         func(a, b int) int { return a + b },
+	"sub":         func(a, b int) int { return a - b },
+	"hmcEligible": hmcEligible,
+	// dict builds a map from key/value pairs, to pass several values to a
+	// named template.
+	"dict": func(kv ...any) map[string]any {
+		m := make(map[string]any, len(kv)/2)
+		for i := 0; i+1 < len(kv); i += 2 {
+			if k, ok := kv[i].(string); ok {
+				m[k] = kv[i+1]
+			}
+		}
+		return m
+	},
 	// chipClass maps a job/deploy/node state token to the status-chip CSS class
 	// (see layout.html). The JS twin window.chipClass in app.js must stay in sync
 	// so SSE live updates pick the same colour. State tokens are NOT translated.
@@ -236,6 +248,7 @@ var partialViews = map[string]bool{
 	"views/log_tools.html":       true,
 	"views/method_diff.html":     true,
 	"views/hmc_build.html":       true,
+	"views/hmc_node.html":        true,
 }
 
 // parseTemplates returns lang → (page-name → parsed template). Each page is

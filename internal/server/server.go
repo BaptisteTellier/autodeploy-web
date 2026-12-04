@@ -41,10 +41,11 @@ type Server struct {
 	deps      Deps
 	templates map[string]map[string]*template.Template // lang → page-name → template
 	static    fs.FS
-	console   *consoleManager // in-memory VSA REST console sessions
-	auth      *authManager    // single-admin session auth
-	ksManual  *ksManual       // manually opened kickstart windows (lazily created)
-	seedCache seedGateCache   // start-up and key-list check of the script in use (D14)
+	console   *consoleManager                    // in-memory VSA REST console sessions
+	auth      *authManager                       // single-admin session auth
+	ksManual  *ksManual                          // manually opened kickstart windows (lazily created)
+	seedCache seedGateCache                      // start-up and key-list check of the script in use (D14)
+	hmcNew    func(host, key string) *hmc.Client // HMC client factory; tests set it
 }
 
 // New builds the server. It fails when auth.json exists but cannot be parsed,
@@ -106,6 +107,9 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /deploy/{id}/rewire", s.handleDeployRewire)
 	mux.HandleFunc("POST /deploy/{id}/reveal", s.handleDeployReveal)
 	mux.HandleFunc("DELETE /deploy/{id}", s.handleDeployDelete)
+	mux.HandleFunc("GET /deploy/{id}/nodes/{n}/host", s.handleHMCNode)
+	mux.HandleFunc("POST /deploy/{id}/nodes/{n}/host/key", s.handleHMCPasteKey)
+	mux.HandleFunc("POST /deploy/{id}/nodes/{n}/host/forget", s.handleHMCForgetKey)
 
 	// VSA REST API console (sessions in-memory; proxied through this server).
 	mux.HandleFunc("POST /deploy/{id}/console/open", s.handleConsoleOpen)

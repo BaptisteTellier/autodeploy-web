@@ -274,6 +274,16 @@
         <td data-vmid="{{$i}}" class="mono" style="color:var(--muted);">{{$n.VMID}}</td>
         <td data-ip="{{$i}}" class="mono" style="color:var(--muted);">{{$n.IP}}</td>
       </tr>
+      {{if hmcEligible $.Deployment $n}}
+      <tr class="hmc-row">
+        <td colspan="5" style="padding-top:0;">
+          <details hx-get="/deploy/{{$.Deployment.ID}}/nodes/{{$i}}/host" hx-trigger="toggle once" hx-target="find .hmc-slot" hx-swap="innerHTML">
+            <summary style="cursor:pointer;font-size:12.5px;color:var(--vg-deep);font-weight:600;"><span class="mi" style="font-size:15px;vertical-align:-3px;">tune</span> {{t "hmc.block.title"}}</summary>
+            <div class="hmc-slot"><div style="font-size:12px;color:var(--faint);padding:8px 2px;">{{t "hmc.block.loading"}}</div></div>
+          </details>
+        </td>
+      </tr>
+      {{end}}
       {{end}}
       </tbody>
     </table>
