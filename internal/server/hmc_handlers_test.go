@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -463,8 +464,8 @@ func TestHMCBundlesCard(t *testing.T) {
 // TestHMCDownloadStreams: a 100 MiB bundle goes through without being held in
 // memory.
 func TestHMCDownloadStreams(t *testing.T) {
-	if testing.Short() {
-		t.Skip("large download")
+	if testing.Short() || raceEnabled {
+		t.Skip("large download; heap figures are not meaningful under -race")
 	}
 	key := "vhmk_" + strings.Repeat("d", 64)
 	f := newFakeHMC(t, key)
@@ -476,7 +477,8 @@ func TestHMCDownloadStreams(t *testing.T) {
 	req.AddCookie(sessionCookieFor(s))
 	pr, pw := io.Pipe()
 	w := &pipeWriter{h: http.Header{}, w: pw}
-	var before, peak runtime.MemStats
+	var before runtime.MemStats
+	var peak atomic.Uint64
 	runtime.GC()
 	runtime.ReadMemStats(&before)
 	done := make(chan int64)
@@ -485,7 +487,9 @@ func TestHMCDownloadStreams(t *testing.T) {
 		done <- n
 	}()
 	stop := make(chan struct{})
+	sampled := make(chan struct{})
 	go func() {
+		defer close(sampled)
 		for {
 			select {
 			case <-stop:
@@ -493,8 +497,8 @@ func TestHMCDownloadStreams(t *testing.T) {
 			default:
 				var m runtime.MemStats
 				runtime.ReadMemStats(&m)
-				if m.HeapAlloc > peak.HeapAlloc {
-					peak = m
+				if m.HeapAlloc > peak.Load() {
+					peak.Store(m.HeapAlloc)
 				}
 				time.Sleep(5 * time.Millisecond)
 			}
@@ -504,13 +508,14 @@ func TestHMCDownloadStreams(t *testing.T) {
 	_ = pw.Close()
 	n := <-done
 	close(stop)
+	<-sampled
 	if n != f.big {
 		t.Fatalf("got %d bytes, want %d (status %d)", n, f.big, w.code)
 	}
 	if w.h.Get("Content-Length") != strconv.FormatInt(f.big, 10) || !strings.Contains(w.h.Get("Content-Disposition"), "support-bundle-vsa-01-b-1.zip") {
 		t.Errorf("headers %v", w.h)
 	}
-	if grow := int64(peak.HeapAlloc) - int64(before.HeapAlloc); grow > 8<<20 {
+	if grow := int64(peak.Load()) - int64(before.HeapAlloc); grow > 8<<20 {
 		t.Errorf("heap grew by %d MiB", grow>>20)
 	}
 }
