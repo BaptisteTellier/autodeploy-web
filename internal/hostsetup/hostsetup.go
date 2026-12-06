@@ -46,10 +46,12 @@ type KeyFunc func(deployID string, n int) (key string, ok bool)
 // ClientFunc builds an HMC client (tests inject a fake base URL).
 type ClientFunc func(host, key string) *hmc.Client
 
-// Probe limits: one keys/self call, retried on connection errors only.
+// Probe limits: one keys/self call, retried while the appliance does not
+// answer or its Host Management service is not up yet (HTTP 502/503/504: on
+// first boot it starts after the Veeam REST API).
 const (
 	ProbeInterval = 15 * time.Second
-	ProbeLimit    = 3 * time.Minute
+	ProbeLimit    = 10 * time.Minute
 )
 
 // Setup implements deploy.HostSetup.
@@ -148,13 +150,14 @@ func resultLine(r deploy.HostResult) string {
 	return fmt.Sprintf("%s %s: %s", r.Action, status, r.Message)
 }
 
-// probe calls keys/self until it answers, retrying connection errors every
-// ProbeInterval for up to ProbeLimit. Any HTTP answer is final.
+// probe calls keys/self until it answers, retrying connection errors and
+// "not ready" answers every ProbeInterval for up to ProbeLimit. Any other
+// HTTP answer is final.
 func (s *Setup) probe(ctx context.Context, c *hmc.Client) error {
 	deadline := s.Now().Add(ProbeLimit)
 	for {
 		_, err := c.KeySelf(ctx)
-		if err == nil || !errors.Is(err, hmc.ErrUnreachable) {
+		if err == nil || !(errors.Is(err, hmc.ErrUnreachable) || errors.Is(err, hmc.ErrNotReady)) {
 			return err
 		}
 		if !s.Now().Add(ProbeInterval).Before(deadline) {
@@ -272,8 +275,19 @@ func Describe(err error) string {
 		return "the key is not allowed to do this (403)"
 	case errors.Is(err, hmc.ErrNotFound):
 		return "the Host Management API is not available on this appliance (Veeam 13.2 or later is required)"
+	case errors.Is(err, hmc.ErrNotReady):
+		return fmt.Sprintf("the Host Management service of the appliance is not ready (%s)", httpStatus(err))
 	case errors.Is(err, hmc.ErrUnreachable), errors.Is(err, context.DeadlineExceeded):
 		return "the appliance did not answer on port " + hmc.Port
 	}
 	return err.Error()
+}
+
+// httpStatus is "HTTP <code>" of an HMC error.
+func httpStatus(err error) string {
+	var he *hmc.Error
+	if errors.As(err, &he) {
+		return fmt.Sprintf("HTTP %d", he.Status)
+	}
+	return "no HTTP status"
 }

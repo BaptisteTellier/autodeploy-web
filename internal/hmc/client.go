@@ -19,6 +19,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -89,7 +90,10 @@ var (
 	ErrForbidden    = errors.New("hmc: the API key lacks a scope")
 	ErrNotFound     = errors.New("hmc: not found")
 	ErrUnreachable  = errors.New("hmc: appliance unreachable")
-	ErrTooLarge     = fmt.Errorf("hmc: response exceeded %d MiB", maxRespBytes>>20)
+	// ErrNotReady is a 502, 503 or 504 from the appliance's web front end:
+	// the Host Management service behind it is not running (yet).
+	ErrNotReady = errors.New("hmc: the Host Management service is not ready")
+	ErrTooLarge = fmt.Errorf("hmc: response exceeded %d MiB", maxRespBytes>>20)
 )
 
 // Error is a non-2xx answer from the appliance.
@@ -126,6 +130,8 @@ func (e *Error) Is(target error) bool {
 		return e.Status == http.StatusForbidden
 	case ErrNotFound:
 		return e.Status == http.StatusNotFound
+	case ErrNotReady:
+		return e.Status == http.StatusBadGateway || e.Status == http.StatusServiceUnavailable || e.Status == http.StatusGatewayTimeout
 	}
 	return false
 }
@@ -258,9 +264,18 @@ func parseError(status int, contentType string, data []byte) *Error {
 			return e
 		}
 	}
+	if mt == "text/html" || strings.HasPrefix(strings.TrimSpace(string(data)), "<") {
+		// An error page of the web front end (nginx): keep its title only.
+		if m := htmlTitleRe.FindSubmatch(data); m != nil {
+			e.Detail = clip(string(m[1]))
+		}
+		return e
+	}
 	e.Detail = clip(string(data))
 	return e
 }
+
+var htmlTitleRe = regexp.MustCompile(`(?is)<title>\s*(.*?)\s*</title>`)
 
 func clip(s string) string {
 	s = strings.TrimSpace(s)

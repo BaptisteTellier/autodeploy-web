@@ -1290,6 +1290,8 @@ func (s *Server) buildDeploySpec(r *http.Request) (deploy.Spec, int, string) {
 			// is selected, the wiring step pushes it once the VSA REST is up.
 			if lf := strings.TrimSpace(r.FormValue("wire_license")); lf != "" {
 				wireCfg.LicensePath = filepath.Join(s.deps.DataDir, "license", filepath.Base(lf))
+			} else if len(seedCfgs) > 0 {
+				wireCfg.LicensePath = seedLicensePath(s.deps.DataDir, primaryCfg)
 			}
 			wireCfg.Username = "veeamadmin"
 			wireCfg.Password = primaryCfg.VeeamAdminPassword
@@ -1711,4 +1713,21 @@ func (s *Server) handleDeployReveal(w http.ResponseWriter, r *http.Request) {
 		"temporary": bool(cfg.VeeamAdminIsTempPassword),
 		"mfa":       bool(cfg.VeeamAdminIsMfaEnabled),
 	})
+}
+
+// seedLicensePath is the license file a configuration-disk build of cfg
+// carries, for the wiring to install over REST; "" when there is none or the
+// file is gone. The appliance applies the seed license some time after its
+// REST API answers, and wiring steps such as node_exporter fail with "License
+// restrictions apply" until then. The wiring skips the install when the
+// license is already valid.
+func seedLicensePath(dataDir string, cfg config.Config) string {
+	if !cfg.LicenseVBRTune || strings.TrimSpace(cfg.LicenseFile) == "" {
+		return ""
+	}
+	p := filepath.Join(dataDir, "license", filepath.Base(cfg.LicenseFile))
+	if st, err := os.Stat(p); err != nil || !st.Mode().IsRegular() {
+		return ""
+	}
+	return p
 }

@@ -58,6 +58,11 @@ func TestErrors(t *testing.T) {
 			func(e *Error) bool { return e.Detail == "offset is required" }},
 		{"404 problem", "application/problem+json", `{"status":404,"detail":"no task"}`, 404, ErrNotFound,
 			func(e *Error) bool { return e.Detail == "no task" }},
+		{"502 nginx page", "text/html",
+			"<html>\r\n<head><title>502 Bad Gateway</title></head>\r\n<body>\r\n<center><h1>502 Bad Gateway</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n",
+			502, ErrNotReady, func(e *Error) bool { return e.Detail == "502 Bad Gateway" }},
+		{"503 html no title", "text/html", "<html><body>down</body></html>", 503, ErrNotReady,
+			func(e *Error) bool { return e.Detail == "" }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -92,6 +92,8 @@ func hmcErrText(lang string, err error) string {
 		return translate(lang, "hmc.err.403")
 	case errors.Is(err, hmc.ErrNotFound):
 		return translate(lang, "hmc.err.404")
+	case errors.Is(err, hmc.ErrNotReady):
+		return translate(lang, "hmc.err.not_ready")
 	case errors.Is(err, hmc.ErrUnreachable), errors.Is(err, context.DeadlineExceeded):
 		return translate(lang, "hmc.err.unreachable")
 	case errors.Is(err, hmc.ErrTooLarge):

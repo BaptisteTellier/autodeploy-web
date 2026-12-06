@@ -423,3 +423,32 @@ func (seedStubHV) Status(context.Context, hypervisor.VMRef) (hypervisor.PowerSta
 func (seedStubHV) AttachISOToSlot(context.Context, hypervisor.VMRef, int, string) error { return nil }
 func (seedStubHV) DetachISOFromSlot(context.Context, hypervisor.VMRef, int) error       { return nil }
 func (seedStubHV) DeleteISO(context.Context, string) error                              { return nil }
+
+// A configuration-disk build that carries a license hands the same file to the
+// wiring, which installs it over REST when the appliance has not applied it yet.
+func TestSeedLicensePath(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "license"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "license", "lab.lic"), []byte("<Licenses/>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(dir, "license", "lab.lic")
+	cases := []struct {
+		name string
+		cfg  config.Config
+		want string
+	}{
+		{"license in the seed", config.Config{LicenseVBRTune: true, LicenseFile: "lab.lic"}, want},
+		{"path parts are dropped", config.Config{LicenseVBRTune: true, LicenseFile: "../license/lab.lic"}, want},
+		{"license not enabled", config.Config{LicenseFile: "lab.lic"}, ""},
+		{"no file name", config.Config{LicenseVBRTune: true}, ""},
+		{"file gone", config.Config{LicenseVBRTune: true, LicenseFile: "gone.lic"}, ""},
+	}
+	for _, tc := range cases {
+		if got := seedLicensePath(dir, tc.cfg); got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}

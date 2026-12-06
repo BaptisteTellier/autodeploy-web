@@ -25,12 +25,21 @@ type fakeHMC struct {
 	puts   []string
 	status int // forced status for keys/self (0 = 200)
 	body   string
+	// notReady answers keys/self with an nginx 502 page that many times first.
+	notReady int
 }
 
 func (f *fakeHMC) handler(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	p := strings.TrimPrefix(r.URL.Path, "/api/public/v1/")
+	if p == "keys/self" && f.notReady > 0 {
+		f.notReady--
+		w.Header().Set("Content-Type", "text/html")
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = io.WriteString(w, "<html><head><title>502 Bad Gateway</title></head><body>nginx</body></html>")
+		return
+	}
 	if p == "keys/self" && f.status != 0 {
 		w.Header().Set("Content-Type", "application/problem+json")
 		w.WriteHeader(f.status)
@@ -248,5 +257,38 @@ func TestNoIPAndInvalidMaxAge(t *testing.T) {
 	}
 	if r := out[1][0]; r.OK || !strings.Contains(r.Message, "invalid") || len(f.puts) != 0 {
 		t.Errorf("invalid max age: %+v puts %v", r, f.puts)
+	}
+}
+
+// On first boot the Host Management service starts after the Veeam REST API:
+// its front end answers 502 until then, which the probe must wait out.
+func TestNotReadyIsRetried(t *testing.T) {
+	f := &fakeHMC{tz: "Etc/UTC", notReady: 2}
+	s := newSetup(t, Settings{Timezone: "Europe/Paris"}, f)
+	slept := 0
+	s.Sleep = func(context.Context, time.Duration) error { slept++; return nil }
+	out := s.Run(context.Background(), "d1", []deploy.NodeDeploy{seedNode("vsa")}, func(string) {})
+	if r := byAction(out[0])[ActionTimezone]; !r.OK {
+		t.Fatalf("result %+v", out[0])
+	}
+	if slept != 2 {
+		t.Errorf("slept %d times, want 2", slept)
+	}
+}
+
+func TestNotReadyStopsAtLimit(t *testing.T) {
+	f := &fakeHMC{notReady: 1 << 30}
+	s := newSetup(t, Settings{Timezone: "Europe/Paris"}, f)
+	clock := time.Unix(0, 0)
+	s.Now = func() time.Time { return clock }
+	s.Sleep = func(_ context.Context, d time.Duration) error { clock = clock.Add(d); return nil }
+	var lines []string
+	out := s.Run(context.Background(), "d1", []deploy.NodeDeploy{seedNode("vsa")}, func(l string) { lines = append(lines, l) })
+	r := out[0][0]
+	if r.OK || !strings.Contains(r.Message, "not ready (HTTP 502)") {
+		t.Fatalf("result %+v", r)
+	}
+	if strings.Contains(strings.Join(lines, "\n"), "<html") {
+		t.Errorf("the log holds the HTML error page: %q", lines)
 	}
 }
