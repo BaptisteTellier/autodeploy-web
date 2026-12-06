@@ -100,7 +100,8 @@
       <div style="color:var(--faint);">{{if .Hardware}}{{.Hardware}}{{else}}{{t "hmc.card.none"}}{{end}}</div>
       <div class="hmc-act">
         <button type="button" class="ad-btn ad-btn-secondary hmc-btn" hx-disabled-elt="this" hx-post="{{$base}}/action/hardware" hx-target="{{$tgt}}" hx-swap="outerHTML"{{if .HardwareBusy}} disabled{{end}}>{{t "hmc.act.hardware"}}</button>
-        {{if .HardwareDone}}<a href="{{$base}}/hardware/download" download>{{t "hmc.act.download"}}</a>{{end}}
+        <button type="button" class="ad-btn ad-btn-secondary hmc-btn" hx-disabled-elt="this" hx-get="{{$base}}" hx-target="{{$tgt}}" hx-swap="outerHTML" title="{{t "hmc.act.refresh_hint"}}"><span class="mi" style="font-size:14px;" aria-hidden="true">refresh</span> {{t "hmc.act.refresh"}}</button>
+        {{if .HardwareDone}}<a href="{{$base}}/hardware/download" download class="ad-btn ad-btn-secondary hmc-btn"><span class="mi" style="font-size:14px;" aria-hidden="true">download</span> {{t "hmc.act.download"}}</a>{{end}}
       </div>
     {{template "hmc_card_close"}}
 
@@ -133,12 +134,13 @@
   {{with index .Errs "bundles"}}<div style="color:#8A5A00;"><span class="mi" style="font-size:14px;vertical-align:-3px;">warning</span> {{.}}</div>{{end}}
   {{range .Bundles}}<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
     <span class="mono">{{.Status}}</span> <span style="color:var(--faint);">{{.Finished}} {{.Size}}</span>
-    {{if eq .Status "Success"}}<a href="{{$base}}/bundles/{{.ID}}/download" download>{{t "hmc.act.download"}}</a>{{end}}
+    {{if eq .Status "Success"}}<a href="{{$base}}/bundles/{{.ID}}/download" download class="ad-btn ad-btn-secondary hmc-btn"><span class="mi" style="font-size:14px;" aria-hidden="true">download</span> {{t "hmc.act.download"}}</a>{{end}}
     {{if ne .Status "InProgress"}}<button type="button" class="ad-btn ad-btn-secondary hmc-btn" hx-disabled-elt="this" hx-post="{{$base}}/action/bundle-delete" hx-vals='{"bundle":"{{.ID}}"}' hx-target="#hmc-{{$.T.N}}" hx-swap="outerHTML" hx-confirm="{{t "hmc.act.bundle_delete_confirm"}}">{{t "hmc.act.delete"}}</button>{{end}}
     {{if .Error}}<div style="color:#8C2A1F;width:100%;">{{.Error}}</div>{{end}}
   </div>{{else}}<div style="color:var(--faint);">{{t "hmc.card.none"}}</div>{{end}}
   <div class="hmc-act">
     <button type="button" class="ad-btn ad-btn-secondary hmc-btn" hx-disabled-elt="this" hx-post="{{$base}}/action/bundle-create" hx-target="#hmc-{{.T.N}}" hx-swap="outerHTML"{{if .BundleRunning}} disabled{{end}}>{{if .BundleRunning}}{{t "hmc.act.bundle_running"}}{{else}}{{t "hmc.act.bundle_create"}}{{end}}</button>
+    <button type="button" class="ad-btn ad-btn-secondary hmc-btn" hx-disabled-elt="this" hx-get="{{$base}}/bundles" hx-target="#hmc-bundles-{{.T.N}}" hx-swap="outerHTML" title="{{t "hmc.act.refresh_hint"}}"><span class="mi" style="font-size:14px;" aria-hidden="true">refresh</span> {{t "hmc.act.refresh"}}</button>
   </div>
   <div style="color:var(--faint);font-size:11px;">{{t "hmc.act.bundle_hint"}}</div>
 </div>

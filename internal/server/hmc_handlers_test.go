@@ -459,6 +459,14 @@ func TestHMCBundlesCard(t *testing.T) {
 	if strings.Contains(body, "every 5s") {
 		t.Error("card polls although no bundle is running")
 	}
+	// The download link looks like the other buttons, and a refresh button
+	// re-reads the card alone.
+	if !strings.Contains(body, `download class="ad-btn ad-btn-secondary hmc-btn"`) {
+		t.Error("the bundle download link is not styled as a button")
+	}
+	if !strings.Contains(body, `hx-get="/deploy/`) || !strings.Contains(body, `/bundles" hx-target="#hmc-bundles-0"`) {
+		t.Error("the bundles card has no refresh button")
+	}
 }
 
 // TestHMCDownloadStreams: a 100 MiB bundle goes through without being held in
