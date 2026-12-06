@@ -43,7 +43,6 @@
     </form>
     {{else}}
     <button type="button" id="reconnect-retry" class="ad-btn ad-btn-secondary" @click="reconnect='retry'"><span class="mi">replay</span>{{t "deploy.retry"}}</button>
-    <a href="/deploy?copy={{.Deployment.ID}}" class="ad-btn ad-btn-secondary" title="{{t "deploy.redeploy_hint"}}"><span class="mi">edit_note</span>{{t "deploy.redeploy"}}</a>
     {{end}}
     {{if and .Deployment.HasWirer (eq (printf "%s" .Deployment.State) "failed") (not .Deployment.HasHV)}}
     <button type="button" id="reconnect-rewire" class="ad-btn ad-btn-secondary" @click="reconnect='rewire'"><span class="mi">cable</span>{{t "deploy.rewire"}}</button>
@@ -56,7 +55,7 @@
       <button type="submit" class="ad-btn ad-btn-secondary"><span class="mi">cable</span>{{t "deploy.rewire"}}</button>
     </form>
     {{end}}
-    <a href="/deploy?copy={{.Deployment.ID}}" class="ad-btn ad-btn-secondary"><span class="mi">content_copy</span>{{t "deploy.copy_to_deploy"}}</a>
+    <a href="/deploy?copy={{.Deployment.ID}}" class="ad-btn ad-btn-secondary"{{if not .Deployment.HasHV}} title="{{t "deploy.redeploy_hint"}}"{{end}}><span class="mi">content_copy</span>{{t "deploy.copy_to_deploy"}}</a>
     {{end}}
 
     <!-- VSA REST API console toggle (on the same action row; errors clearly if the VSA isn't up) -->
