@@ -90,5 +90,33 @@ func ValidateSeed(c Config) ValidationErrors {
 			add(field("apiKeys"), "API keys are for Host Administrator only")
 		}
 	}
+	// The automation user (filled by FillAutomationUser before validation)
+	// gets stricter checks than hand-written users.
+	if i, ok := FindAutomationUser(c.Users); ok {
+		u := c.Users[i]
+		field := func(k string) string { return fmt.Sprintf("Users[%d].%s", i, k) }
+		switch {
+		case u.Role != RoleHostAdmin:
+			add(field("role"), "the "+AutomationUserName+" user must be a Host Administrator")
+		case len(u.APIKeys) != 1:
+			add(field("apiKeys"), "the "+AutomationUserName+" user must have exactly one API key")
+		default:
+			k := u.APIKeys[0]
+			if !AutomationKeyRe.MatchString(k.Value) {
+				add(field("apiKeys[0].value"), "must be vhmk_ followed by at least 64 letters or digits")
+			}
+			if k.ValidForDays < 1 || k.ValidForDays > MaxAutomationKD {
+				add(field("apiKeys[0].validForDays"), fmt.Sprintf("must be 1 to %d", MaxAutomationKD))
+			}
+			if len(k.Scopes) == 0 {
+				add(field("apiKeys[0].scopes"), "at least one scope is required")
+			}
+			for _, sc := range k.Scopes {
+				if !contains(APIScopes, sc) {
+					add(field("apiKeys[0].scopes"), "unknown scope "+sc)
+				}
+			}
+		}
+	}
 	return errs
 }

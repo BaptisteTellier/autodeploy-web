@@ -15,6 +15,7 @@ import (
 	"github.com/BaptisteTellier/autodeploy-web/internal/config"
 	"github.com/BaptisteTellier/autodeploy-web/internal/craftapi"
 	"github.com/BaptisteTellier/autodeploy-web/internal/deploy"
+	"github.com/BaptisteTellier/autodeploy-web/internal/hmc"
 	"github.com/BaptisteTellier/autodeploy-web/internal/job"
 	"github.com/BaptisteTellier/autodeploy-web/internal/secretbox"
 	"github.com/BaptisteTellier/autodeploy-web/internal/server"
@@ -98,6 +99,17 @@ func main() {
 		secretBox = nil
 	}
 	connections := deploy.NewConnectionStore(filepath.Join(dataDir, "connections"), secretBox)
+	// Host Management API keys, sealed with the same box. Without the box the
+	// store is nil: generated keys still work from the build output, pasting is
+	// refused.
+	var hmcKeys *hmc.KeyStore
+	if secretBox != nil {
+		if hmcKeys, err = hmc.NewKeyStore(filepath.Join(dataDir, "hmc-keys"), secretBox); err != nil {
+			log.Printf("hmc key store disabled: %v", err)
+			hmcKeys = nil
+		}
+	}
+	server.SweepHMCKeys(hmcKeys, deployMgr)
 
 	// ADMIN_PASSWORD longer than bcrypt's 72-byte limit would be dropped and leave
 	// /setup open: refuse to start instead.
@@ -118,6 +130,7 @@ func main() {
 		DeployPresets: deployPresets,
 		CraftPresets:  craftPresets,
 		Connections:   connections,
+		HMCKeys:       hmcKeys,
 
 		AdminPasswordHash: os.Getenv("ADMIN_PASSWORD_HASH"),
 		AdminPassword:     os.Getenv("ADMIN_PASSWORD"),

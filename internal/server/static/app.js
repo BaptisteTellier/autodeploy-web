@@ -482,7 +482,7 @@ const LEGACY_ONLY_KEYS = [
   'VCSPConnection', 'VCSPUrl', 'VCSPLogin', 'VCSPPassword',
 ];
 // Form-only helper fields that are not Config keys.
-const FORM_ONLY_KEYS = new Set(['preset_name', 'install_method', 'static_adapter', 'domain_cred']);
+const FORM_ONLY_KEYS = new Set(['preset_name', 'install_method', 'static_adapter', 'domain_cred', 'hmc_manage', 'hmc_power', 'hmc_key_days']);
 // Real booleans of the seed method. An unchecked box is absent from FormData, so
 // they start false for a seed form. NtpStrict defaults to true in the script and
 // is never forced for the customised-ISO method.
@@ -525,8 +525,57 @@ function formToConfigJSON(fd) {
     if (fd.get('static_adapter') === 'name') out.MacAddress = '';
     else out.InterfaceName = '';
     if (out.UseDHCP) { out.MacAddress = ''; out.InterfaceName = ''; }
+    applyHMCIntent(out, fd);
   }
   return out;
+}
+
+// --- Host management build option (seed method) ------------------------------
+// The automation user is not edited in the users editor: the hmc_* fields say
+// whether it exists, and the server draws its password and key at build time.
+// hmcMeta reads the user name and scope lists the server rendered.
+function hmcMeta() {
+  const el = document.querySelector('[data-hmc-scopes]');
+  if (!el) return null;
+  try { return JSON.parse(el.dataset.hmcScopes); } catch (e) { return null; }
+}
+
+function isHMCUser(u, meta) {
+  return String((u && u.name) || '').trim().toLowerCase() === meta.user;
+}
+
+// applyHMCIntent removes any user with the reserved name from out.Users, then
+// adds the automation user (empty password and key) when hmc_manage is on.
+function applyHMCIntent(out, fd) {
+  const meta = hmcMeta();
+  if (!meta) return;
+  const users = (out.Users || []).filter(u => !isHMCUser(u, meta));
+  const on = fd.get('hmc_manage') === 'on' || fd.get('hmc_manage') === 'true';
+  if (on) {
+    const scopes = meta.default.concat(fd.get('hmc_power') ? meta.power : []);
+    users.push({
+      name: meta.user, password: '', role: 'Host Administrator',
+      description: 'Managed by autodeploy-web (Host Management API)',
+      isTempPassword: false, isMfaEnabled: false,
+      apiKeys: [{ value: '', name: meta.key, scopes, validForDays: parseInt(fd.get('hmc_key_days'), 10) || 30 }],
+    });
+  }
+  out.Users = users;
+}
+
+// takeHMCUser splits a loaded Users array: it sets the hmc_* fields from the
+// automation user, tells the page (hmc-intent event), and returns the others.
+function takeHMCUser(users) {
+  const meta = hmcMeta();
+  if (!meta) return users;
+  const auto = users.find(u => isHMCUser(u, meta));
+  const key = auto && auto.apiKeys && auto.apiKeys[0];
+  const power = document.querySelector('[name="hmc_power"]');
+  if (power) power.checked = !!(key && (key.scopes || []).includes('power'));
+  const days = document.querySelector('[name="hmc_key_days"]');
+  if (days && key && key.validForDays) days.value = key.validForDays;
+  window.dispatchEvent(new CustomEvent('hmc-intent', { detail: { on: !!auto } }));
+  return users.filter(u => !isHMCUser(u, meta));
 }
 
 function applyConfigToForm(data) {
@@ -543,8 +592,9 @@ function applyConfigToForm(data) {
     const el = document.querySelector(`[name="${CSS.escape(k)}"]`);
     if (!el) continue;
     if (k === 'Users') {
-      // The users editor reloads itself from the hidden field on change.
-      el.value = JSON.stringify(Array.isArray(v) ? v : []);
+      // The users editor reloads itself from the hidden field on change. The
+      // automation user goes to its own block instead.
+      el.value = JSON.stringify(takeHMCUser(Array.isArray(v) ? v : []));
       el.dispatchEvent(new Event('change', { bubbles: true }));
       continue;
     }
@@ -596,13 +646,17 @@ function cleanBase32(v) {
   return String(v || '').toUpperCase().replace(/[^A-Z2-7]/g, '').slice(0, 16);
 }
 
-// API key value: vhmk_ followed by 64 characters (letters and digits).
+// API key value: vhmk_ followed by 64 characters (letters and digits). Bytes
+// of 248 or more are redrawn, so every character is equally likely (62 * 4 =
+// 248), as NewAPIKeyValue does on the server.
 function genAPIKeyValue() {
   const alpha = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-  const buf = new Uint8Array(64);
-  crypto.getRandomValues(buf);
   let out = 'vhmk_';
-  for (let i = 0; i < 64; i++) out += alpha[buf[i] % alpha.length];
+  const buf = new Uint8Array(1);
+  while (out.length < 5 + 64) {
+    crypto.getRandomValues(buf);
+    if (buf[0] < 248) out += alpha[buf[0] % alpha.length];
+  }
   return out;
 }
 
@@ -662,6 +716,8 @@ function validateSeedUsers(users, vsa) {
     const at = 'User ' + (i + 1) + ': ';
     if (!u.name) return at + 'name is required.';
     if (u.name === 'veeamadmin' || u.name === 'veeamso') return at + 'the name cannot be veeamadmin or veeamso.';
+    if (String(u.name).trim().toLowerCase() === 'autodeploy-api')
+      return at + 'the name autodeploy-api is reserved (use the Host management option).';
     if (seen.has(u.name)) return at + 'the name "' + u.name + '" is used twice.';
     seen.add(u.name);
     if (!u.password) return at + 'password is required.';
@@ -774,7 +830,7 @@ function wizardApp(initialIsos = [], msgs = {}) {
   // The advanced feature keys, in display order. Labels/icons/descriptions come
   // from msgs.adv (passed in from the template so they stay translatable). The
   // configuration disk has no node exporter, syslog or VCSP, and adds users.
-  const ADV_KEYS = METHOD === 'seed' ? ['ntp', 'ha', 'lic', 'users'] : ['ntp', 'ha', 'mon', 'lic', 'vcsp'];
+  const ADV_KEYS = METHOD === 'seed' ? ['ntp', 'ha', 'lic', 'users', 'hmc'] : ['ntp', 'ha', 'mon', 'lic', 'vcsp'];
   // VSA-only advanced features: a VIA appliance offers only NTP (and users).
   const ADV_VSA_ONLY = ['ha', 'mon', 'lic', 'vcsp'];
 
@@ -792,7 +848,8 @@ function wizardApp(initialIsos = [], msgs = {}) {
 
     // Advanced step (step 5) two-phase model.
     advPhase: 'select',        // 'select' | 'config'
-    advSel: { ntp: false, ha: false, mon: false, lic: false, vcsp: false, users: false },
+    advSel: { ntp: false, ha: false, mon: false, lic: false, vcsp: false, users: false,
+              hmc: document.querySelector('[data-hmc-on]')?.dataset.hmcOn === '1' },
 
     // Minimal reactive config — only fields needed for conditional visibility.
     // msgs.init (seed only) carries the server-side defaults of the method:
@@ -1023,7 +1080,11 @@ function wizardApp(initialIsos = [], msgs = {}) {
         const fd = new FormData(form);
         const cfg = formToConfigJSON(fd);
         // The users card only counts while it is selected.
-        if (this.method === 'seed' && !this.advSel.users) cfg.Users = [];
+        // The automation user is not part of the users card.
+        if (this.method === 'seed' && !this.advSel.users) {
+          const meta = hmcMeta();
+          cfg.Users = meta ? (cfg.Users || []).filter(u => isHMCUser(u, meta)) : [];
+        }
         if (save) {
           const res = await fetch('/configs', {
             method: 'POST',

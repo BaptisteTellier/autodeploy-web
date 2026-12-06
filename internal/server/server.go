@@ -8,6 +8,7 @@ import (
 	"github.com/BaptisteTellier/autodeploy-web/internal/config"
 	"github.com/BaptisteTellier/autodeploy-web/internal/craftapi"
 	"github.com/BaptisteTellier/autodeploy-web/internal/deploy"
+	"github.com/BaptisteTellier/autodeploy-web/internal/hmc"
 	"github.com/BaptisteTellier/autodeploy-web/internal/job"
 )
 
@@ -25,6 +26,9 @@ type Deps struct {
 	DeployPresets *deploy.PresetStore
 	CraftPresets  *craftapi.PresetStore
 	Connections   *deploy.ConnectionStore // saved hypervisor and Veeam connections (may be nil)
+	// HMCKeys holds the Host Management API keys per deployment node (nil when
+	// the secret box is unavailable: pasting keys is then refused).
+	HMCKeys *hmc.KeyStore
 
 	// Auth (single-admin session auth, always on). The password may be
 	// pre-provisioned headlessly via AdminPasswordHash (bcrypt) or, less
@@ -37,10 +41,11 @@ type Server struct {
 	deps      Deps
 	templates map[string]map[string]*template.Template // lang → page-name → template
 	static    fs.FS
-	console   *consoleManager // in-memory VSA REST console sessions
-	auth      *authManager    // single-admin session auth
-	ksManual  *ksManual       // manually opened kickstart windows (lazily created)
-	seedCache seedGateCache   // start-up and key-list check of the script in use (D14)
+	console   *consoleManager                    // in-memory VSA REST console sessions
+	auth      *authManager                       // single-admin session auth
+	ksManual  *ksManual                          // manually opened kickstart windows (lazily created)
+	seedCache seedGateCache                      // start-up and key-list check of the script in use (D14)
+	hmcNew    func(host, key string) *hmc.Client // HMC client factory; tests set it
 }
 
 // New builds the server. It fails when auth.json exists but cannot be parsed,
@@ -102,6 +107,13 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /deploy/{id}/rewire", s.handleDeployRewire)
 	mux.HandleFunc("POST /deploy/{id}/reveal", s.handleDeployReveal)
 	mux.HandleFunc("DELETE /deploy/{id}", s.handleDeployDelete)
+	mux.HandleFunc("GET /deploy/{id}/nodes/{n}/host", s.handleHMCNode)
+	mux.HandleFunc("POST /deploy/{id}/nodes/{n}/host/key", s.handleHMCPasteKey)
+	mux.HandleFunc("POST /deploy/{id}/nodes/{n}/host/forget", s.handleHMCForgetKey)
+	mux.HandleFunc("POST /deploy/{id}/nodes/{n}/host/action/{name}", s.handleHMCAction)
+	mux.HandleFunc("GET /deploy/{id}/nodes/{n}/host/bundles", s.handleHMCBundles)
+	mux.HandleFunc("GET /deploy/{id}/nodes/{n}/host/bundles/{bid}/download", s.handleHMCDownload)
+	mux.HandleFunc("GET /deploy/{id}/nodes/{n}/host/hardware/download", s.handleHMCDownload)
 
 	// VSA REST API console (sessions in-memory; proxied through this server).
 	mux.HandleFunc("POST /deploy/{id}/console/open", s.handleConsoleOpen)

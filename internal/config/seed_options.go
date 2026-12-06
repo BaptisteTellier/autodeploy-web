@@ -7,9 +7,9 @@ package config
 // only (the script rejects it for the other appliance types).
 var UserRoles = []string{RoleHostAdmin, RoleSecurityOfficer, RoleUser, RoleServiceAccount}
 
-// APIScopes are the scopes of an API key. [ACK pending] The list comes from a
-// comment of seed-reference.jsonc and the script does not check the values, so
-// the editor also accepts free text.
+// APIScopes are the scopes of an API key. They match the ApiKeyScopeType_String
+// enum of the HMC public API spec (samples/hmc_public_api_v1_13.2.json). The
+// script does not check the values, so the editor also accepts free text.
 var APIScopes = []string{
 	"appliance", "certificates", "configurationRestore", "events", "monitoring",
 	"network", "power", "security", "services", "storage", "supportBundles",

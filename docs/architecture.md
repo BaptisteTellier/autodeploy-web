@@ -24,7 +24,8 @@ debian:bookworm-slim  (+ PowerShell 7.4 from the official GitHub tarball)
         ├── deploy-presets/ saved Deploy topologies
         ├── craft-presets/  saved Craft-API topologies
         ├── connections/    saved hypervisor / Veeam connections (mode 0600)
-        ├── secrets.key     AES-256 key that seals saved passwords (mode 0600)
+        ├── secrets.key     AES-256 key that seals saved passwords and HMC keys (mode 0600)
+        ├── hmc-keys/       sealed Host Management API keys, <deployment>/<node>.json
         ├── work/           transient build staging (cleared on start)
         ├── jobs.db         ISO-build job history (SQLite)
         ├── deployments.db  deployment history (SQLite)
@@ -86,6 +87,40 @@ browser fetches /jobs/<id>/download → ISO (http.ServeContent, sendfile)
    release-watcher workflow — zero porting effort.
 3. The PS1 already deals with Veeam-specific quirks (build differences,
    GRUB regex, init wizard timing) that we'd otherwise reverse-engineer.
+
+## Host management (HMC API)
+
+Veeam 13.2 appliances serve a Host Management public API at
+`https://<ip>:10443/api/public/v1`, authenticated with a bearer key (`vhmk_…`).
+The feature follows the appliance's life cycle:
+
+- **Bake** (`internal/config/automation_user.go`). The build option adds the
+  Host Administrator `autodeploy-api` with one API key to the seed's `Users`.
+  A config or template records only the intent (the user, its scopes and key
+  validity). `FillAutomationUser` draws a fresh password and key at every build
+  (`handleCreateJob`); `BlankAutomationUser` empties them before a config is
+  saved (`Store.Save`) or shown in a page.
+- **Finish** (`internal/hostsetup`). An optional deploy step, `Spec.HostSetup`,
+  runs after seed readiness and IP resolution and before wiring, when the VMs
+  are powered on. For each seed node it probes `keys/self`, then sets the
+  timezone and the password maximum age and reads each back. Results are
+  stored per node in `NodeStatus.HostSetup`; a failure never fails the
+  deployment.
+- **Operate** (`internal/server/hmc_handlers.go`, `hmc_actions.go`). Each
+  eligible node of the deployment page has a collapsed block that loads the
+  `hmc_node` fragment with htmx from `GET /deploy/{id}/nodes/{n}/host`.
+  Actions post to `/deploy/{id}/nodes/{n}/host/action/{name}` and answer the
+  re-rendered fragment. Every route answers 200 with the error in the block,
+  never 401 (a 401 would send the browser to the login page). Each action
+  appends one audit line to the deployment log (`Manager.AppendAudit`).
+
+`internal/hmc` is the client (one typed method per endpoint, checked against the
+saved spec in `samples/` by `TestEndpointsMatchSpec`) and the key store. A node's
+key is read from `/data/hmc-keys/` first, else from the build output, and then
+copied to the store so it survives the output's deletion. Keys are sealed with
+`secretbox` and bound to `deployment|node`. Folders of deleted deployments are
+removed at start-up and after a delete; the keys stay valid on the appliance
+until they expire.
 
 ## Security notes
 

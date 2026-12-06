@@ -61,6 +61,8 @@ func (s *Server) handleNewJob(w http.ResponseWriter, r *http.Request) {
 			cfg, loaded = imported, true
 		}
 	}
+	// An imported build holds the live automation key: never send it to the page.
+	config.BlankAutomationUser(&cfg)
 	// A new form never shows the public example secrets of Defaults(): it gets
 	// fresh random values instead (NV-11).
 	if !loaded {
@@ -130,6 +132,9 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "form parsing: "+err.Error(), http.StatusBadRequest)
 		return
 	}
+	// Fresh password and API key for the automation user at every build, on
+	// both the form and the wizard path, before validation.
+	config.FillAutomationUser(&cfg)
 	rerender := func(extra map[string]any) {
 		if fromWizard {
 			out := map[string]any{}
@@ -142,8 +147,10 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 			writeJSONStatus(w, http.StatusUnprocessableEntity, out)
 			return
 		}
+		shown := cfg
+		config.BlankAutomationUser(&shown)
 		data := map[string]any{
-			"Config":          cfg,
+			"Config":          shown,
 			"Seed":            cfg.Method() == config.MethodSeed,
 			"StaticAdapter":   r.FormValue("static_adapter"),
 			"InterfaceHelp":   config.InterfaceNameHelp,
@@ -155,7 +162,7 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 			"LicenseFiles":    listDir(filepath.Join(s.deps.DataDir, "license"), []string{".lic"}),
 			"Jobs":            s.deps.JobManager.List(),
 		}
-		addSeedEditorData(data, cfg)
+		addSeedEditorData(data, shown)
 		for k, v := range extra {
 			data[k] = v
 		}
@@ -419,6 +426,7 @@ func (s *Server) handleLoadConfig(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
+	config.BlankAutomationUser(&cfg)
 	// Used by JS "Import preset" feature to refill the form via fetch.
 	w.Header().Set("Content-Type", "application/json")
 	enc := json.NewEncoder(w)

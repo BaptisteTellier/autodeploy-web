@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/BaptisteTellier/autodeploy-web/internal/config"
+	"github.com/BaptisteTellier/autodeploy-web/internal/hmc"
 )
 
 // configFromForm rebuilds a Config from an HTML form submission. Missing
@@ -229,5 +230,9 @@ func seedFromForm(c config.Config, r *http.Request,
 		}
 		c.Users = users
 	}
+	// The automation user is driven by its own fields, never by the Users
+	// JSON: a hand-written user with the reserved name is replaced.
+	config.SetAutomationUser(&c, getBool("hmc_manage"),
+		hmc.GeneratedScopes(getBool("hmc_power")), getInt("hmc_key_days", config.DefaultAutomationKD))
 	return c, nil
 }

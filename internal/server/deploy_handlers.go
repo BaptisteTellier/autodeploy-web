@@ -77,6 +77,9 @@ type outputSummary struct {
 	CfgFile  string `json:"cfg_file"`
 	Seed     bool   `json:"seed"`      // configuration disk output (cloud-init seed)
 	SeedFile string `json:"seed_file"` // <Hostname>_seed.iso
+	// HMC is true when the output carries the autodeploy-api user (a Host
+	// Management API key), so the deploy form offers the host settings.
+	HMC bool `json:"hmc,omitempty"`
 	// LiveIn is the short id of a deployment where this seed output is still live
 	// ("" = none). The form warns about it; it does not block the launch.
 	LiveIn      string `json:"live_in,omitempty"`
@@ -227,6 +230,7 @@ func (s *Server) listOutputs() []outputSummary {
 			CfgFile:      cfgFile,
 			Seed:         m == config.MethodSeed,
 			SeedFile:     seedFile,
+			HMC:          m == config.MethodSeed && config.AutomationOf(c).On,
 			Appliance:    c.ApplianceType,
 			Hostname:     c.Hostname,
 			Network:      net,
@@ -330,6 +334,7 @@ func (s *Server) handleDeployPage(w http.ResponseWriter, r *http.Request) {
 		"RecentOutputs":    s.recentOutputs(outputs, 5),
 		"Kinds":            catalogViews(lang),
 		"Outputs":          outputs,
+		"HMCTimezones":     hmcTimezones(),
 		"OutputsJSON":      template.JS(outputsJSON), //nolint:gosec — JSON of our own structs, rendered in a <script> JSON context
 		"Deployments":      deployments,
 		"WorkspaceISOs":    originalISOs(filepath.Join(s.deps.DataDir, "iso")),
@@ -991,6 +996,8 @@ func deployFormSnapshot(r *http.Request, n int) deploy.FormSnapshot {
 		"vm_bridge", "vm_vlan",
 		// wiring
 		"wire_timeout", "cluster_dns", "cluster_endpoint", "wire_license",
+		// host settings applied after boot (HMC API)
+		"hmc_timezone", "hmc_max_age",
 		// saved connections (names only; their passwords stay on the server)
 		"connection", "target_connection",
 		// target VBR (standalone kinds) — target_password deliberately excluded
@@ -1077,6 +1084,7 @@ func (s *Server) handleDeployDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.console.close(id) // drop any open REST console session
+	s.sweepHMCKeys()    // the deleted deployment's HMC key files
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -1282,6 +1290,8 @@ func (s *Server) buildDeploySpec(r *http.Request) (deploy.Spec, int, string) {
 			// is selected, the wiring step pushes it once the VSA REST is up.
 			if lf := strings.TrimSpace(r.FormValue("wire_license")); lf != "" {
 				wireCfg.LicensePath = filepath.Join(s.deps.DataDir, "license", filepath.Base(lf))
+			} else if len(seedCfgs) > 0 {
+				wireCfg.LicensePath = seedLicensePath(s.deps.DataDir, primaryCfg)
 			}
 			wireCfg.Username = "veeamadmin"
 			wireCfg.Password = primaryCfg.VeeamAdminPassword
@@ -1289,6 +1299,11 @@ func (s *Server) buildDeploySpec(r *http.Request) (deploy.Spec, int, string) {
 
 		applyAdvancedWiring(r, &wireCfg, standalone)
 		wirer = wiring.New(wireCfg)
+	}
+
+	hostSetup, herr := s.hostSetupFromForm(r, lang)
+	if herr != "" {
+		return deploy.Spec{}, http.StatusUnprocessableEntity, herr
 	}
 
 	snap := deployFormSnapshot(r, nodeCount)
@@ -1304,6 +1319,7 @@ func (s *Server) buildDeploySpec(r *http.Request) (deploy.Spec, int, string) {
 		Form:        snap,
 		SkipIPCheck: r.FormValue("skip_ip_check") != "",
 		Ready:       seedReadyHook(seedCfgs),
+		HostSetup:   hostSetup,
 	}, 0, ""
 }
 
@@ -1697,4 +1713,21 @@ func (s *Server) handleDeployReveal(w http.ResponseWriter, r *http.Request) {
 		"temporary": bool(cfg.VeeamAdminIsTempPassword),
 		"mfa":       bool(cfg.VeeamAdminIsMfaEnabled),
 	})
+}
+
+// seedLicensePath is the license file a configuration-disk build of cfg
+// carries, for the wiring to install over REST; "" when there is none or the
+// file is gone. The appliance applies the seed license some time after its
+// REST API answers, and wiring steps such as node_exporter fail with "License
+// restrictions apply" until then. The wiring skips the install when the
+// license is already valid.
+func seedLicensePath(dataDir string, cfg config.Config) string {
+	if !cfg.LicenseVBRTune || strings.TrimSpace(cfg.LicenseFile) == "" {
+		return ""
+	}
+	p := filepath.Join(dataDir, "license", filepath.Base(cfg.LicenseFile))
+	if st, err := os.Stat(p); err != nil || !st.Mode().IsRegular() {
+		return ""
+	}
+	return p
 }

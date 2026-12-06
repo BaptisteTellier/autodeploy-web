@@ -228,13 +228,13 @@ func SecretValues(c Config) []string {
 	return out
 }
 
-// TightenModes walks configs/, output/, deploy-presets/ and connections/ under root once
+// TightenModes walks configs/, output/, deploy-presets/, connections/ and hmc-keys/ under root once
 // and sets mode 0600 on regular files and 0700 on directories. Symlinks are
 // skipped. Missing directories are ignored. Returns how many entries were
 // changed and how many chmods failed (e.g. on a bind mount the process does
 // not own); failures never stop the walk.
 func TightenModes(root string) (changed, failed int) {
-	for _, sub := range []string{"configs", "output", "deploy-presets", "connections"} {
+	for _, sub := range []string{"configs", "output", "deploy-presets", "connections", "hmc-keys"} {
 		base := filepath.Join(root, sub)
 		_ = filepath.WalkDir(base, func(p string, d fs.DirEntry, err error) error {
 			if err != nil {

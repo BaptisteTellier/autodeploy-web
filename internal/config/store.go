@@ -98,6 +98,8 @@ func (s *Store) Save(name string, c Config) error {
 	if err != nil {
 		return err
 	}
+	// A template records the automation user's intent, never its secrets.
+	BlankAutomationUser(&c)
 	b, err := MarshalPreset(c)
 	if err != nil {
 		return err
@@ -119,7 +121,7 @@ func (s *Store) Delete(name string) error {
 
 // EnsureDataLayout creates the volume sub-directories the PS1 expects.
 func EnsureDataLayout(root string) error {
-	subs := []string{"iso", "output", "license", "configs", "work", "deploy-presets", "connections"}
+	subs := []string{"iso", "output", "license", "configs", "work", "deploy-presets", "connections", "hmc-keys"}
 	for _, s := range subs {
 		if err := os.MkdirAll(filepath.Join(root, s), 0o700); err != nil {
 			return err

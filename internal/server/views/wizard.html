@@ -21,7 +21,8 @@
          mon:     {icon:'monitoring',         label:{{tjs "wiz.adv.mon.label"}},     desc:{{tjs "wiz.adv.mon.desc"}}},
          lic:     {icon:'workspace_premium',  {{if .Seed}}label:{{tjs "wiz.adv.lic.label_seed"}},     desc:{{tjs "wiz.adv.lic.desc_seed"}}{{else}}label:{{tjs "wiz.adv.lic.label"}},     desc:{{tjs "wiz.adv.lic.desc"}}{{end}}},
          vcsp:    {icon:'cloud',              label:{{tjs "wiz.adv.vcsp.label"}},    desc:{{tjs "wiz.adv.vcsp.desc"}}},
-         users:   {icon:'group',              label:{{tjs "wiz.adv.users.label"}},   desc:{{tjs "wiz.adv.users.desc"}}}
+         users:   {icon:'group',              label:{{tjs "wiz.adv.users.label"}},   desc:{{tjs "wiz.adv.users.desc"}}},
+         hmc:     {icon:'settings_remote',    label:{{tjs "wiz.adv.hmc.label"}},     desc:{{tjs "wiz.adv.hmc.desc"}}}
        }
      })" x-cloak style="max-width:780px;margin:0 auto;">
 
@@ -605,6 +606,18 @@
               </div>
               <div style="padding:14px;">
                 {{template "users_editor" .}}
+              </div>
+            </div>
+            <!-- Host management (automation user with an HMC API key) -->
+            <div x-show="advSel.hmc" @hmc-intent.window="advSel.hmc = $event.detail.on" style="border:1px solid var(--vg-100);border-radius:10px;overflow:hidden;">
+              <div style="display:flex;align-items:center;gap:11px;padding:11px 14px;background:var(--vg-50);border-bottom:1px solid var(--vg-100);">
+                <span style="width:30px;height:30px;border-radius:8px;background:#fff;color:var(--vg-deep);display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;"><span class="mi" style="font-size:17px;">settings_remote</span></span>
+                <span style="flex:1;"><span style="font-size:13.5px;font-weight:700;color:var(--ink);display:block;" x-text="(msgsAdv('hmc')).label"></span><span style="font-size:11.5px;color:var(--vg-deep);" x-text="(msgsAdv('hmc')).desc"></span></span>
+                <button type="button" class="ad-del" :title="{{tjs "wiz.disable_option"}}" @click="toggleAdv('hmc')"><span class="mi">close</span></button>
+              </div>
+              <div style="padding:14px;">
+                <input type="hidden" name="hmc_manage" :value="advSel.hmc ? 'on' : ''">
+                {{template "hmc_build_fields" .}}
               </div>
             </div>
 {{end}}

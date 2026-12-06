@@ -266,10 +266,24 @@
             <span class="prog-pct" style="font-size:10.5px;color:var(--faint);font-family:var(--font-mono);">{{$n.Progress}}%</span>
           </div>
           {{if $n.Error}}<div style="font-size:11.5px;color:#8C2A1F;margin-top:5px;">{{$n.Error}}</div>{{end}}
+          {{if $n.HostSetup}}<div class="host-setup" style="font-size:11.5px;margin-top:5px;">
+            {{range $a, $r := $n.HostSetup}}<div style="color:{{if $r.OK}}var(--vg-deep){{else}}#8A5A00{{end}};"><span class="mi" style="font-size:14px;vertical-align:-3px;">{{if $r.OK}}check_circle{{else}}warning{{end}}</span> {{t (printf "hmc.action.%s" $a)}}: {{$r.Message}}</div>{{end}}
+            {{range $a, $r := $n.HostSetup}}{{if not $r.OK}}<div style="color:var(--faint);">{{t "hmc.detail.retry_hint"}}</div>{{break}}{{end}}{{end}}
+          </div>{{end}}
         </td>
         <td data-vmid="{{$i}}" class="mono" style="color:var(--muted);">{{$n.VMID}}</td>
         <td data-ip="{{$i}}" class="mono" style="color:var(--muted);">{{$n.IP}}</td>
       </tr>
+      {{if hmcEligible $.Deployment $n}}
+      <tr class="hmc-row">
+        <td colspan="5" style="padding-top:0;">
+          <details hx-get="/deploy/{{$.Deployment.ID}}/nodes/{{$i}}/host" hx-trigger="toggle once" hx-target="find .hmc-slot" hx-swap="innerHTML">
+            <summary style="cursor:pointer;font-size:12.5px;color:var(--vg-deep);font-weight:600;"><span class="mi" style="font-size:15px;vertical-align:-3px;">tune</span> {{t "hmc.block.title"}}</summary>
+            <div class="hmc-slot"><div style="font-size:12px;color:var(--faint);padding:8px 2px;">{{t "hmc.block.loading"}}</div></div>
+          </details>
+        </td>
+      </tr>
+      {{end}}
       {{end}}
       </tbody>
     </table>

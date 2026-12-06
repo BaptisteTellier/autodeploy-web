@@ -1,0 +1,3352 @@
+{
+  "openapi": "3.0.0",
+  "info": {
+    "title": "Veeam Host Management Public API v1",
+    "description": "Veeam Host Management public RESTful API for unattended integrations",
+    "contact": {
+      "name": "Veeam Software Group",
+      "email": "https:\/\/forums.veeam.com"
+    },
+    "license": {
+      "name": "Apache License, Version 2.0",
+      "url": "http:\/\/www.apache.org\/licenses\/LICENSE-2.0.txt"
+    },
+    "version": "13.2.0.151"
+  },
+  "servers": [
+    {
+      "url": "\/",
+      "description": "HostManager Public API v1"
+    }
+  ],
+  "paths": {
+    "\/api\/public\/v1\/appliance\/version": {
+      "get": {
+        "summary": "Get version of the service",
+        "operationId": "PublicApplianceVersion",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application\/json": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "\/api\/public\/v1\/network\/connections": {
+      "get": {
+        "summary": "List available network connections",
+        "operationId": "PublicNetworkConnections",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application\/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#\/components\/schemas\/NetworkConnectionData"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "\/api\/public\/v1\/network\/adapters": {
+      "get": {
+        "summary": "List available network adapters",
+        "operationId": "PublicNetworkAdapters",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application\/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#\/components\/schemas\/NetworkAdapterData"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "excludeType",
+            "description": "Network adapter type",
+            "in": "query",
+            "required": false,
+            "deprecated": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "\/api\/public\/v1\/network\/adapters\/{adapter}": {
+      "get": {
+        "summary": "Get network adapter settings",
+        "operationId": "PublicNetworkAdapter",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application\/json": {
+                "schema": {
+                  "$ref": "#\/components\/schemas\/NetworkAdapterData"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "adapter",
+            "description": "Network adapter name",
+            "in": "path",
+            "required": true,
+            "deprecated": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "\/api\/public\/v1\/network\/dnsSearchDomains": {
+      "get": {
+        "summary": "Get a list of search domains to be used during hostname lookup",
+        "operationId": "PublicNetworkDnsSearchDomains",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application\/json": {
+                "schema": {
+                  "$ref": "#\/components\/schemas\/DnsSearches"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "\/api\/public\/v1\/security\/webCertificate\/fingerprint": {
+      "get": {
+        "summary": "Get nginx certificate fingerprint",
+        "operationId": "PublicSecurityWebCertificateFingerprint",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application\/json": {
+                "schema": {
+                  "$ref": "#\/components\/schemas\/Fingerprint"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "\/api\/public\/v1\/security\/webCertificate": {
+      "get": {
+        "summary": "Get nginx certificate information",
+        "operationId": "PublicSecurityWebCertificate",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application\/json": {
+                "schema": {
+                  "$ref": "#\/components\/schemas\/CertificateInfo"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "\/api\/public\/v1\/users\/password\/maxAge": {
+      "get": {
+        "description": "Returns the global password aging policy, including the maximum number of days before a password expires.",
+        "summary": "Get global password age settings",
+        "operationId": "PublicUsersPasswordMaxAgeGet",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application\/json": {
+                "schema": {
+                  "$ref": "#\/components\/schemas\/PasswordAgeSettings"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "put": {
+        "description": "Updates the global password aging policy and applies the maximum password age to all existing users.",
+        "summary": "Set global password age settings",
+        "operationId": "PublicUsersPasswordMaxAgeReplace",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application\/json": {
+              "schema": {
+                "$ref": "#\/components\/schemas\/PasswordAgeSettings"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          }
+        },
+        "parameters": [],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "\/api\/public\/v1\/time\/ntp": {
+      "get": {
+        "summary": "Get the current NTP config",
+        "operationId": "PublicTimeNtpGet",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application\/json": {
+                "schema": {
+                  "$ref": "#\/components\/schemas\/NtpServerConfig"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "put": {
+        "summary": "Set current NTP config",
+        "operationId": "PublicTimeNtpReplace",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application\/json": {
+              "schema": {
+                "$ref": "#\/components\/schemas\/NtpServerConfig"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "text\/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "\/api\/public\/v1\/time\/ntp\/servers": {
+      "post": {
+        "summary": "Add new server to NTP config",
+        "operationId": "PublicTimeNtpAddServer",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application\/json": {
+              "schema": {
+                "$ref": "#\/components\/schemas\/NtpServer"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "text\/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "delete": {
+        "summary": "Remove server from NTP config",
+        "operationId": "PublicTimeNtpRemoveServer",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application\/json": {
+              "schema": {
+                "$ref": "#\/components\/schemas\/NtpServer"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "text\/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "\/api\/public\/v1\/time\/ntp\/sync": {
+      "post": {
+        "summary": "Sync time with NTP servers",
+        "operationId": "PublicTimeNtpSync",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "text\/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "\/api\/public\/v1\/time\/ntp\/status": {
+      "get": {
+        "summary": "Getting status of NTP servers",
+        "operationId": "PublicTimeNtpStatus",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "text\/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "\/api\/public\/v1\/time": {
+      "get": {
+        "summary": "Get host time info",
+        "operationId": "PublicTimeGet",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application\/json": {
+                "schema": {
+                  "$ref": "#\/components\/schemas\/TimeInfo"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "\/api\/public\/v1\/time\/timezone": {
+      "put": {
+        "summary": "Set timezone on the host",
+        "operationId": "PublicTimeSetTimezone",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application\/json": {
+              "schema": {
+                "$ref": "#\/components\/schemas\/TimeZone"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "text\/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "\/api\/public\/v1\/time\/timezones": {
+      "get": {
+        "summary": "Set timezone on the host",
+        "operationId": "PublicTimeTimezones",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application\/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "\/api\/public\/v1\/appliance\/hostname": {
+      "get": {
+        "summary": "Get hostname",
+        "operationId": "PublicApplianceHostname",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application\/json": {
+                "schema": {
+                  "$ref": "#\/components\/schemas\/Hostname"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "\/api\/public\/v1\/events": {
+      "get": {
+        "summary": "Get host management console events",
+        "operationId": "PublicEventsList",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application\/json": {
+                "schema": {
+                  "$ref": "#\/components\/schemas\/LogRecordsResponse"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "sort",
+            "in": "query",
+            "required": true,
+            "deprecated": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "$ref": "#\/components\/schemas\/SortExpression"
+              }
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "required": true,
+            "deprecated": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "Any"
+              }
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": true,
+            "deprecated": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": true,
+            "deprecated": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "\/api\/public\/v1\/events\/export": {
+      "get": {
+        "summary": "Download event list",
+        "operationId": "PublicEventsExport",
+        "responses": {
+          "206": {
+            "description": "Partial Content",
+            "content": {
+              "text\/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "text\/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "\/api\/public\/v1\/events\/{seqnum}": {
+      "get": {
+        "summary": "Get single host management console event",
+        "operationId": "PublicEventsGet",
+        "responses": {
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application\/problem+json": {
+                "schema": {
+                  "$ref": "#\/components\/schemas\/ProblemDetails"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application\/json": {
+                "schema": {
+                  "$ref": "#\/components\/schemas\/LogRecord"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "seqnum",
+            "in": "path",
+            "required": true,
+            "deprecated": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "\/api\/public\/v1\/services": {
+      "get": {
+        "summary": "Show Linux services",
+        "operationId": "PublicServicesList",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application\/json": {
+                "schema": {
+                  "$ref": "#\/components\/schemas\/LinuxServiceInfoList"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "sort",
+            "in": "query",
+            "required": true,
+            "deprecated": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "$ref": "#\/components\/schemas\/SortExpression"
+              }
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "required": true,
+            "deprecated": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "Any"
+              }
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": true,
+            "deprecated": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": true,
+            "deprecated": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "\/api\/public\/v1\/services\/ssh\/approval": {
+      "get": {
+        "summary": "Check SSH access status",
+        "operationId": "PublicServicesSshApproval",
+        "responses": {
+          "200": {
+            "description": "SSH access status",
+            "content": {
+              "application\/json": {
+                "schema": {
+                  "$ref": "#\/components\/schemas\/SshAccessStatus_String"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "\/api\/public\/v1\/services\/ssh": {
+      "get": {
+        "summary": "Show SSH service state",
+        "operationId": "PublicServicesSsh",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application\/json": {
+                "schema": {
+                  "$ref": "#\/components\/schemas\/LinuxServiceActivitySwitcher_String"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "\/api\/public\/v1\/security\/sshHostKeys": {
+      "get": {
+        "summary": "Get SSH info",
+        "operationId": "PublicSecuritySshHostKeys",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application\/json": {
+                "schema": {
+                  "$ref": "#\/components\/schemas\/SshCredsInfo"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "\/api\/public\/v1\/supportBundles": {
+      "get": {
+        "summary": "List all tasks",
+        "operationId": "PublicSupportBundlesList",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application\/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#\/components\/schemas\/TaskInfo"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "post": {
+        "summary": "Create background task to collect logs",
+        "operationId": "PublicSupportBundlesCreate",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application\/json": {
+              "schema": {
+                "$ref": "#\/components\/schemas\/LogsCollectionParams"
+              }
+            }
+          }
+        },
+        "responses": {
+          "403": {
+            "description": "Forbidden"
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application\/json": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application\/json": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "\/api\/public\/v1\/supportBundles\/{id}\/content": {
+      "get": {
+        "summary": "Download archive with logs",
+        "operationId": "PublicSupportBundleContent",
+        "responses": {
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application\/problem+json": {
+                "schema": {
+                  "$ref": "#\/components\/schemas\/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application\/problem+json": {
+                "schema": {
+                  "$ref": "#\/components\/schemas\/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application\/problem+json": {
+                "schema": {
+                  "$ref": "#\/components\/schemas\/ProblemDetails"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application\/gzip": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "206": {
+            "description": "Partial Content",
+            "content": {
+              "application\/gzip": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "deprecated": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "\/api\/public\/v1\/supportBundles\/{id}": {
+      "get": {
+        "summary": "Get single task info by ID",
+        "operationId": "PublicSupportBundleGet",
+        "responses": {
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application\/problem+json": {
+                "schema": {
+                  "$ref": "#\/components\/schemas\/ProblemDetails"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application\/json": {
+                "schema": {
+                  "$ref": "#\/components\/schemas\/TaskInfo"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application\/problem+json": {
+                "schema": {
+                  "$ref": "#\/components\/schemas\/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "deprecated": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "delete": {
+        "summary": "Delete logs collection results",
+        "operationId": "PublicSupportBundleDelete",
+        "responses": {
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application\/problem+json": {
+                "schema": {
+                  "$ref": "#\/components\/schemas\/ProblemDetails"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "No Content"
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application\/problem+json": {
+                "schema": {
+                  "$ref": "#\/components\/schemas\/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "deprecated": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "\/api\/public\/v1\/logs\/hardware\/task": {
+      "get": {
+        "summary": "Get the status of the hardware information collection",
+        "operationId": "PublicHardwareCollectTaskGet",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application\/json": {
+                "schema": {
+                  "$ref": "#\/components\/schemas\/STaskQueueStatus"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "post": {
+        "summary": "Start collecting hardware information",
+        "operationId": "PublicHardwareCollectStart",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application\/json": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "\/api\/public\/v1\/logs\/hardware\/file": {
+      "get": {
+        "summary": "Download the collected hardware information report",
+        "operationId": "PublicHardwareReportDownload",
+        "responses": {
+          "200": {
+            "description": "success"
+          }
+        },
+        "parameters": [],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "\/api\/public\/v1\/appliance\/domain": {
+      "get": {
+        "summary": "Show domain information",
+        "operationId": "PublicApplianceDomain",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application\/json": {
+                "schema": {
+                  "$ref": "#\/components\/schemas\/DomainInfo"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "\/api\/public\/v1\/appliance": {
+      "get": {
+        "summary": "Get appliance metadata (public alias)",
+        "operationId": "PublicApplianceInfo",
+        "responses": {
+          "401": {
+            "description": "Failed to authenticate.",
+            "content": {
+              "application\/json": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application\/json": {
+                "schema": {
+                  "$ref": "#\/components\/schemas\/ServerInfo"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "\/api\/public\/v1\/appliance\/status": {
+      "get": {
+        "summary": "Get communication status.",
+        "operationId": "PublicApplianceStatus",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text\/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "\/api\/public\/v1\/appliance\/components": {
+      "get": {
+        "summary": "Get appliance components.",
+        "operationId": "PublicApplianceComponents",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application\/json": {
+                "schema": {
+                  "$ref": "#\/components\/schemas\/ApplianceComponentInfoList"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "sort",
+            "in": "query",
+            "required": true,
+            "deprecated": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "$ref": "#\/components\/schemas\/SortExpression"
+              }
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "required": true,
+            "deprecated": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "Any"
+              }
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": true,
+            "deprecated": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": true,
+            "deprecated": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "\/api\/public\/v1\/appliance\/reboot": {
+      "post": {
+        "summary": "Reboot the server",
+        "operationId": "PublicApplianceReboot",
+        "responses": {
+          "204": {
+            "description": "No Content"
+          }
+        },
+        "parameters": [],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "\/api\/public\/v1\/appliance\/shutdown": {
+      "post": {
+        "summary": "Shutdown the server",
+        "operationId": "PublicApplianceShutdown",
+        "responses": {
+          "204": {
+            "description": "No Content"
+          }
+        },
+        "parameters": [],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "\/api\/public\/v1\/monitoring\/resourceUsage": {
+      "get": {
+        "summary": "Get system resource consumption",
+        "operationId": "PublicMonitoringResourceUsage",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application\/json": {
+                "schema": {
+                  "$ref": "#\/components\/schemas\/SystemResConsumption"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "\/api\/public\/v1\/monitoring\/syslog": {
+      "get": {
+        "summary": "Get the Syslog status",
+        "operationId": "PublicMonitoringSyslog",
+        "responses": {
+          "200": {
+            "description": "Rsyslog status info",
+            "content": {
+              "application\/json": {
+                "schema": {
+                  "$ref": "#\/components\/schemas\/RsyslogStatusInfo"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "\/api\/public\/v1\/monitoring\/nodeExporter": {
+      "get": {
+        "summary": "Get the Node Exporter status",
+        "operationId": "PublicMonitoringNodeExporter",
+        "responses": {
+          "200": {
+            "description": "Node-exporter status info",
+            "content": {
+              "application\/json": {
+                "schema": {
+                  "$ref": "#\/components\/schemas\/NodeExporterStatusInfo"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "\/api\/public\/v1\/tasks\/{uid}": {
+      "get": {
+        "summary": "Get task status",
+        "operationId": "PublicTaskGet",
+        "responses": {
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application\/problem+json": {
+                "schema": {
+                  "$ref": "#\/components\/schemas\/ProblemDetails"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Task status",
+            "content": {
+              "application\/json": {
+                "schema": {
+                  "$ref": "#\/components\/schemas\/STaskQueueStatus"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "uid",
+            "description": "UID of the task",
+            "in": "path",
+            "required": true,
+            "deprecated": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "\/api\/public\/v1\/tasks": {
+      "get": {
+        "summary": "Get statuses for all tasks",
+        "operationId": "PublicTasksList",
+        "responses": {
+          "200": {
+            "description": "Statuses for all tasks",
+            "content": {
+              "application\/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#\/components\/schemas\/STaskQueueStatus"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "\/api\/public\/v1\/monitoring\/volumes": {
+      "get": {
+        "summary": "Get storage groups with LVM logical volumes and XFS quotas",
+        "operationId": "PublicMonitoringVolumes",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application\/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#\/components\/schemas\/StorageGroup"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "\/api\/public\/v1\/storage\/devices": {
+      "get": {
+        "summary": "Get the storage devices present on the system",
+        "operationId": "PublicStorageDevices",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application\/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#\/components\/schemas\/StorageDevice"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "skipSystemDevices",
+            "description": "Exclude devices that belong to a system storage group (default: true)",
+            "in": "query",
+            "required": false,
+            "deprecated": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "required": true,
+            "deprecated": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "Any"
+              }
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": true,
+            "deprecated": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "$ref": "#\/components\/schemas\/SortExpression"
+              }
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "\/api\/public\/v1\/storage\/rescan": {
+      "post": {
+        "summary": "Rescan storage devices on the system",
+        "operationId": "PublicStorageRescan",
+        "responses": {
+          "204": {
+            "description": "No Content"
+          }
+        },
+        "parameters": [],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "\/api\/public\/v1\/storage\/encryptedDevices": {
+      "get": {
+        "summary": "Get the list of LUKS devices present on the system",
+        "operationId": "PublicStorageEncryptedDevices",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application\/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#\/components\/schemas\/CryptoDevice"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "\/api\/public\/v1\/storage\/hostIdentifiers": {
+      "get": {
+        "summary": "Get the host identifiers: iSCSI Qualified Name (IQN) and NVMe Qualified Name (NQN)",
+        "operationId": "PublicStorageHostIdentifiers",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application\/json": {
+                "schema": {
+                  "$ref": "#\/components\/schemas\/HostIdentifiers"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "\/api\/public\/v1\/storage\/fcAdapters": {
+      "get": {
+        "summary": "Get the list of Fibre Channel adapters present on the system",
+        "operationId": "PublicStorageFcAdapters",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application\/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#\/components\/schemas\/FcBusAdapterInfo"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "\/api\/public\/v1\/security\/trustedCertificates": {
+      "get": {
+        "summary": "Get list of trusted certificates",
+        "operationId": "PublicSecurityTrustedCertificates",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application\/json": {
+                "schema": {
+                  "$ref": "#\/components\/schemas\/CertificateInfoList"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "sort",
+            "in": "query",
+            "required": true,
+            "deprecated": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "$ref": "#\/components\/schemas\/SortExpression"
+              }
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "required": true,
+            "deprecated": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "Any"
+              }
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": true,
+            "deprecated": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": true,
+            "deprecated": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "\/api\/public\/v1\/security\/trustedCertificates\/{thumbprint}": {
+      "get": {
+        "summary": "Get single trusted certificate by thumbprint",
+        "operationId": "PublicSecurityTrustedCertificate",
+        "responses": {
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application\/problem+json": {
+                "schema": {
+                  "$ref": "#\/components\/schemas\/ProblemDetails"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application\/json": {
+                "schema": {
+                  "$ref": "#\/components\/schemas\/CertificateInfo"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "thumbprint",
+            "in": "path",
+            "required": true,
+            "deprecated": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "\/api\/public\/v1\/keys\/self": {
+      "get": {
+        "summary": "Get the metadata of the API key used for this request",
+        "operationId": "PublicKeySelf",
+        "responses": {
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application\/problem+json": {
+                "schema": {
+                  "$ref": "#\/components\/schemas\/ProblemDetails"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "OK",
+            "content": {
+              "application\/json": {
+                "schema": {
+                  "$ref": "#\/components\/schemas\/ApiKeyInfo"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "\/api\/public\/v1\/keys\/self\/revoke": {
+      "post": {
+        "summary": "Revoke the API key used for this request",
+        "operationId": "PublicKeySelfRevoke",
+        "responses": {
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application\/problem+json": {
+                "schema": {
+                  "$ref": "#\/components\/schemas\/ProblemDetails"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "No Content"
+          }
+        },
+        "parameters": [],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "TaskStatus_String": {
+        "type": "string",
+        "enum": [
+          "InProgress",
+          "Success",
+          "Error"
+        ]
+      },
+      "LinuxServiceActivitySwitcher_String": {
+        "type": "string",
+        "enum": [
+          "Stopped",
+          "Running"
+        ]
+      },
+      "TimeZone": {
+        "type": "object",
+        "properties": {
+          "timezone": {
+            "type": "string",
+            "default": "timeZone"
+          }
+        },
+        "required": []
+      },
+      "SortDirection_String": {
+        "type": "string",
+        "enum": [
+          "ascending",
+          "descending"
+        ]
+      },
+      "SortExpression": {
+        "type": "object",
+        "properties": {
+          "property": {
+            "type": "string"
+          },
+          "direction": {
+            "$ref": "#\/components\/schemas\/SortDirection_String"
+          },
+          "collation": {
+            "$ref": "#\/components\/schemas\/Collation_String"
+          }
+        },
+        "required": []
+      },
+      "LogRecordsResponse": {
+        "type": "object",
+        "properties": {
+          "results": {
+            "type": "array",
+            "default": [],
+            "items": {
+              "$ref": "#\/components\/schemas\/LogRecord"
+            }
+          },
+          "totalCount": {
+            "type": "integer"
+          }
+        },
+        "required": []
+      },
+      "StorageAggregateDataLayout": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "$ref": "#\/components\/schemas\/StorageDataLayoutMode_String"
+          },
+          "blockSizeBytes": {
+            "type": "integer"
+          },
+          "stripesCount": {
+            "type": "integer"
+          }
+        },
+        "required": []
+      },
+      "StorageAggregateInfo": {
+        "type": "object",
+        "properties": {
+          "unallocatedSpaceBytes": {
+            "type": "integer"
+          },
+          "devicesUnallocatedSpaceBytes": {
+            "type": "integer"
+          },
+          "totalSizeBytes": {
+            "type": "integer"
+          },
+          "usedSizeBytes": {
+            "type": "integer"
+          },
+          "dataLayout": {
+            "$ref": "#\/components\/schemas\/StorageAggregateDataLayout"
+          }
+        },
+        "required": []
+      },
+      "AggregateBackendType_String": {
+        "type": "string",
+        "enum": [
+          "LVM",
+          "ZFS",
+          "FS"
+        ]
+      },
+      "StorageDeviceStatus_String": {
+        "type": "string",
+        "enum": [
+          "Mounted",
+          "NotMounted",
+          "Disconnected",
+          "Unavailable",
+          "InUse",
+          "NotInUse",
+          "NotMountedInSystem"
+        ]
+      },
+      "StorageDeviceType_String": {
+        "type": "string",
+        "enum": [
+          "Local",
+          "iSCSI",
+          "FC",
+          "Unknown"
+        ]
+      },
+      "IscsiPortalInfo": {
+        "type": "object",
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer",
+            "default": 3260
+          }
+        },
+        "required": []
+      },
+      "LogsCollectionParams": {
+        "type": "object",
+        "properties": {
+          "includeConfigDb": {
+            "type": "boolean",
+            "default": false
+          },
+          "includeVsaLogs": {
+            "type": "boolean",
+            "default": true
+          },
+          "includeVbrLogs": {
+            "type": "boolean",
+            "default": true
+          }
+        },
+        "required": []
+      },
+      "StorageDevice": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "device_uuid": {
+            "type": "string"
+          },
+          "info": {
+            "$ref": "#\/components\/schemas\/StorageDeviceInfo"
+          },
+          "devType": {
+            "default": "Unknown",
+            "$ref": "#\/components\/schemas\/StorageDeviceType_String"
+          },
+          "devStatus": {
+            "default": "Unavailable",
+            "$ref": "#\/components\/schemas\/StorageDeviceStatus_String"
+          },
+          "relatedDevices": {
+            "type": "array",
+            "default": [],
+            "items": {
+              "$ref": "#\/components\/schemas\/StorageDeviceShort"
+            }
+          },
+          "aggregates": {
+            "type": "array",
+            "default": [],
+            "items": {
+              "$ref": "#\/components\/schemas\/StorageAggregate"
+            }
+          }
+        },
+        "required": []
+      },
+      "NodeExporterConfigurationStatus_String": {
+        "type": "string",
+        "enum": [
+          "OK",
+          "NoConfigExist",
+          "DisabledRemotely",
+          "FailedToConfigure",
+          "ApplyingConfig",
+          "ServiceNotRunning",
+          "DisabledLocally"
+        ]
+      },
+      "FcBusAdapterInfo": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "wwnn": {
+            "type": "string"
+          },
+          "wwpn": {
+            "type": "string"
+          }
+        },
+        "required": []
+      },
+      "Exception": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "$ref": "#\/components\/schemas\/ExceptionType_String"
+          },
+          "internalLogMessage": {
+            "type": "string"
+          }
+        },
+        "required": []
+      },
+      "ApplianceComponentInfo": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#\/components\/schemas\/ApplianceComponentType_String"
+          }
+        },
+        "required": []
+      },
+      "ProblemDetails": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "default": "about:blank"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "status": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "exception": {
+            "$ref": "#\/components\/schemas\/Exception"
+          },
+          "requiredScopes": {
+            "type": "array",
+            "default": [],
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": []
+      },
+      "NetworkConnectionData": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "default": ""
+          },
+          "uuid": {
+            "$ref": "#\/components\/schemas\/CUuidDto"
+          },
+          "filename": {
+            "type": "string",
+            "default": ""
+          },
+          "modifyTimeUtc": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": []
+      },
+      "HostIdentifiers": {
+        "type": "object",
+        "properties": {
+          "iqn": {
+            "type": "string"
+          },
+          "nqn": {
+            "type": "string"
+          }
+        },
+        "required": []
+      },
+      "ETasksQueueState_String": {
+        "type": "string",
+        "enum": [
+          "Pending",
+          "Running",
+          "Stopping",
+          "Completed"
+        ]
+      },
+      "NodeExporterStatusInfo": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "default": "NoConfigExist",
+            "$ref": "#\/components\/schemas\/NodeExporterConfigurationStatus_String"
+          },
+          "isEnabledLocally": {
+            "type": "boolean",
+            "default": false
+          },
+          "lastSuccessApplyTimeUtc": {
+            "type": "integer",
+            "format": "int64",
+            "default": 0
+          }
+        },
+        "required": []
+      },
+      "StorageAggregate": {
+        "type": "object",
+        "properties": {
+          "aggregateUuid": {
+            "type": "string"
+          },
+          "aggregateName": {
+            "type": "string"
+          },
+          "aggregateDisplayName": {
+            "type": "string"
+          },
+          "aggregateBackendType": {
+            "$ref": "#\/components\/schemas\/AggregateBackendType_String"
+          },
+          "aggregateType": {
+            "$ref": "#\/components\/schemas\/AggregateType_String"
+          },
+          "isMounted": {
+            "type": "boolean"
+          },
+          "mountPoints": {
+            "type": "array",
+            "default": [],
+            "items": {
+              "type": "string"
+            }
+          },
+          "info": {
+            "$ref": "#\/components\/schemas\/StorageAggregateInfo"
+          }
+        },
+        "required": []
+      },
+      "ApplianceType_String": {
+        "type": "string",
+        "enum": [
+          "Unknown",
+          "VBR",
+          "LHR",
+          "VbProxy",
+          "VbEm"
+        ]
+      },
+      "SshAccessStatus_String": {
+        "type": "string",
+        "enum": [
+          "NotRequested",
+          "Requested",
+          "Approved",
+          "Rejected"
+        ]
+      },
+      "IpConfiguration": {
+        "type": "object",
+        "properties": {
+          "address": {
+            "type": "string",
+            "default": ""
+          },
+          "mask": {
+            "type": "integer"
+          }
+        },
+        "required": []
+      },
+      "RsyslogConfigurationStatus_String": {
+        "type": "string",
+        "enum": [
+          "OK",
+          "NoConfigExist",
+          "DisabledRemotely",
+          "FailedToConfigure",
+          "ServiceNotRunning",
+          "DisabledLocally"
+        ]
+      },
+      "StorageItemType_String": {
+        "type": "string",
+        "enum": [
+          "logical_volume",
+          "xfs_quota",
+          "zfs_pool"
+        ]
+      },
+      "AdapterConnectionState_String": {
+        "type": "string",
+        "enum": [
+          "deactivated",
+          "activating",
+          "activated",
+          "unknown"
+        ]
+      },
+      "NtpServerConfig": {
+        "type": "object",
+        "properties": {
+          "servers": {
+            "type": "array",
+            "default": [],
+            "items": {
+              "$ref": "#\/components\/schemas\/NtpServer"
+            }
+          }
+        },
+        "required": []
+      },
+      "CryptSetupDeviceType_String": {
+        "type": "string",
+        "enum": [
+          "unknown",
+          "luks1",
+          "luks2",
+          "plain",
+          "loopaes",
+          "verity",
+          "tcrypt",
+          "integrity"
+        ]
+      },
+      "StorageGroup": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "storageGroupItems": {
+            "type": "array",
+            "default": [],
+            "items": {
+              "$ref": "#\/components\/schemas\/StorageGroupItem"
+            }
+          }
+        },
+        "required": []
+      },
+      "ExceptionType_String": {
+        "type": "string",
+        "enum": [
+          "GenericError",
+          "OtpRequired",
+          "OtpMismatch",
+          "SevereOtpMismatch",
+          "MfaNotConfigured",
+          "MfaNotPassed",
+          "ChangePasswordRequired",
+          "UserInitializationRequired",
+          "SecofApprovalRequired",
+          "WebUiAccessDisableConstraint",
+          "SessionError",
+          "AccountLocked",
+          "VbrCommunicationFailure",
+          "InsufficientScope"
+        ]
+      },
+      "ApiKeyStatus_String": {
+        "type": "string",
+        "enum": [
+          "Active",
+          "Revoked",
+          "Expired"
+        ]
+      },
+      "Collation_String": {
+        "type": "string",
+        "enum": [
+          "ordinal",
+          "ignorecase",
+          "lexicographic"
+        ]
+      },
+      "ApiKeyMeta": {
+        "type": "object",
+        "properties": {
+          "idleTtlMinutes": {
+            "type": "integer"
+          },
+          "revokedUtcUnix": {
+            "type": "integer"
+          },
+          "revokeReason": {
+            "default": "None",
+            "$ref": "#\/components\/schemas\/ApiKeyRevokeReason_String"
+          }
+        },
+        "required": []
+      },
+      "StorageDeviceInfo": {
+        "type": "object",
+        "properties": {
+          "wwid": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "vendor": {
+            "type": "string"
+          },
+          "serialNumber": {
+            "type": "string"
+          },
+          "firmwareVersion": {
+            "type": "string"
+          },
+          "sizeTotalBytes": {
+            "type": "integer"
+          },
+          "unallocatedSpaceBytes": {
+            "type": "integer"
+          },
+          "iscsiTargetInfo": {
+            "$ref": "#\/components\/schemas\/IscsiTargetInfo"
+          }
+        },
+        "required": []
+      },
+      "VirtualizationPlatform_String": {
+        "type": "string",
+        "enum": [
+          "Unknown",
+          "Azure"
+        ]
+      },
+      "ApiKeyInfo": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "createdBy": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "permission": {
+            "$ref": "#\/components\/schemas\/ApiKeyPermissionInfo"
+          },
+          "keyType": {
+            "default": "Static",
+            "$ref": "#\/components\/schemas\/ApiKeyType_String"
+          },
+          "status": {
+            "default": "Active",
+            "$ref": "#\/components\/schemas\/ApiKeyStatus_String"
+          },
+          "createdUtcUnix": {
+            "type": "integer"
+          },
+          "expiresUtcUnix": {
+            "type": "integer"
+          },
+          "lastUsedMinuteUtc": {
+            "type": "integer"
+          },
+          "meta": {
+            "$ref": "#\/components\/schemas\/ApiKeyMeta"
+          }
+        },
+        "required": []
+      },
+      "ApplianceComponentType_String": {
+        "type": "string",
+        "enum": [
+          "Default",
+          "StoragePlugin",
+          "PrivateFix"
+        ]
+      },
+      "ETasksQueueCompleteReason_String": {
+        "type": "string",
+        "enum": [
+          "Unknown",
+          "Success",
+          "Error",
+          "Interrupt",
+          "InterruptForce"
+        ]
+      },
+      "ServerInfo": {
+        "type": "object",
+        "properties": {
+          "ipAddress": {
+            "type": "string"
+          },
+          "ipv4Addresses": {
+            "type": "array",
+            "default": [],
+            "items": {
+              "type": "string"
+            }
+          },
+          "ipv6Addresses": {
+            "type": "array",
+            "default": [],
+            "items": {
+              "type": "string"
+            }
+          },
+          "hostName": {
+            "type": "string"
+          },
+          "productName": {
+            "type": "string"
+          },
+          "productVersion": {
+            "type": "string"
+          },
+          "hostManagerUrl": {
+            "type": "string"
+          },
+          "applicationUrl": {
+            "type": "string"
+          },
+          "applianceVariantId": {
+            "type": "string"
+          },
+          "iscsiQualifiedName": {
+            "type": "string"
+          },
+          "nvmeQualifiedName": {
+            "type": "string"
+          },
+          "applianceType": {
+            "$ref": "#\/components\/schemas\/ApplianceType_String"
+          },
+          "isVeeamLicenseAccepted": {
+            "type": "boolean"
+          },
+          "isThirdPartyLicenseAccepted": {
+            "type": "boolean"
+          },
+          "isServerConfigured": {
+            "type": "boolean"
+          },
+          "veeamadminHasDefaultPassword": {
+            "type": "boolean"
+          },
+          "veeamsoHasDefaultPassword": {
+            "type": "boolean"
+          },
+          "isSecurityOfficerEnabled": {
+            "type": "boolean"
+          },
+          "isSecurityOfficerInitialized": {
+            "type": "boolean"
+          },
+          "isHaFeatureAvailable": {
+            "type": "boolean"
+          },
+          "isDccFeatureAvailable": {
+            "type": "boolean",
+            "default": false
+          },
+          "isBCOConfigured": {
+            "type": "boolean"
+          },
+          "stopSshServerTimeoutMinutes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "nginxReloadTimepointUtc": {
+            "type": "integer",
+            "format": "int64",
+            "default": 0
+          },
+          "haNodeMode": {
+            "default": "Unknown",
+            "$ref": "#\/components\/schemas\/HighAvailabilityNodeMode_String"
+          },
+          "virtualizationPlatform": {
+            "default": "Unknown",
+            "$ref": "#\/components\/schemas\/VirtualizationPlatform_String"
+          }
+        },
+        "required": []
+      },
+      "ApiKeyRevokeReason_String": {
+        "type": "string",
+        "enum": [
+          "None",
+          "ByRequest",
+          "IssuerDeleted",
+          "Expired",
+          "IssuerRoleChanged"
+        ]
+      },
+      "StorageDeviceShort": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "device_uuid": {
+            "type": "string"
+          },
+          "info": {
+            "$ref": "#\/components\/schemas\/StorageDeviceInfo"
+          },
+          "devType": {
+            "default": "Unknown",
+            "$ref": "#\/components\/schemas\/StorageDeviceType_String"
+          }
+        },
+        "required": []
+      },
+      "CryptoDevice": {
+        "type": "object",
+        "properties": {
+          "uuid": {
+            "type": "string"
+          },
+          "devicePath": {
+            "type": "string"
+          },
+          "status": {
+            "default": "unknown",
+            "$ref": "#\/components\/schemas\/CryptSetupDeviceStatus_String"
+          },
+          "type": {
+            "default": "unknown",
+            "$ref": "#\/components\/schemas\/CryptSetupDeviceType_String"
+          }
+        },
+        "required": []
+      },
+      "SshFingerprint": {
+        "type": "object",
+        "properties": {
+          "keyType": {
+            "type": "string"
+          },
+          "sha1": {
+            "type": "string"
+          },
+          "md5": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          }
+        },
+        "required": []
+      },
+      "RsyslogStatusInfo": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "default": "NoConfigExist",
+            "$ref": "#\/components\/schemas\/RsyslogConfigurationStatus_String"
+          },
+          "isEnabledLocally": {
+            "type": "boolean",
+            "default": false
+          },
+          "lastSuccessApplyTimeUtc": {
+            "type": "integer",
+            "format": "int64",
+            "default": 0
+          }
+        },
+        "required": []
+      },
+      "SystemResConsumption": {
+        "type": "object",
+        "properties": {
+          "loadAverage1Min": {
+            "type": "number",
+            "format": "double",
+            "default": 0
+          },
+          "loadAverage5Min": {
+            "type": "number",
+            "format": "double",
+            "default": 0
+          },
+          "loadAverage15Min": {
+            "type": "number",
+            "format": "double",
+            "default": 0
+          },
+          "cpuCount": {
+            "type": "integer",
+            "default": 0
+          },
+          "cpuTotalUsage": {
+            "type": "integer",
+            "default": 0
+          },
+          "cpuCoresUsage": {
+            "type": "array",
+            "default": [],
+            "items": {
+              "type": "integer"
+            }
+          },
+          "totalRam": {
+            "type": "integer",
+            "default": 0
+          },
+          "freeRam": {
+            "type": "integer",
+            "default": 0
+          },
+          "totalSwap": {
+            "type": "integer",
+            "default": 0
+          },
+          "freeSwap": {
+            "type": "integer",
+            "default": 0
+          },
+          "isStorageThresholdExceeded": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": []
+      },
+      "CertificateInfo": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "thumbprint": {
+            "type": "string"
+          },
+          "issuedTo": {
+            "type": "string"
+          },
+          "issuedBy": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "friendlyName": {
+            "type": "string"
+          },
+          "expirationDateUtc": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "serialNumber": {
+            "type": "string"
+          },
+          "alreadyExists": {
+            "type": "boolean"
+          }
+        },
+        "required": []
+      },
+      "ApiKeyType_String": {
+        "type": "string",
+        "enum": [
+          "Static",
+          "Sliding"
+        ]
+      },
+      "STaskQueueStatus": {
+        "type": "object",
+        "properties": {
+          "longTimeOperationDisplayName": {
+            "type": "string"
+          },
+          "uid": {
+            "type": "string"
+          },
+          "totalTasksCount": {
+            "type": "integer"
+          },
+          "currentTaskNum": {
+            "type": "integer"
+          },
+          "currentTaskDisplayName": {
+            "type": "string"
+          },
+          "tasksDisplayNames": {
+            "type": "array",
+            "default": [],
+            "items": {
+              "type": "string"
+            }
+          },
+          "state": {
+            "$ref": "#\/components\/schemas\/ETasksQueueState_String"
+          },
+          "tasksQueueCompleteReason": {
+            "$ref": "#\/components\/schemas\/ETasksQueueCompleteReason_String"
+          },
+          "completeReasonMessage": {
+            "type": "string"
+          },
+          "errorMessage": {
+            "type": "string"
+          },
+          "startTime": {
+            "type": "integer"
+          },
+          "endTime": {
+            "type": "integer"
+          }
+        },
+        "required": []
+      },
+      "Hostname": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "default": ""
+          }
+        },
+        "required": []
+      },
+      "NtpServer": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "default": "server"
+          },
+          "server": {
+            "type": "string",
+            "default": ""
+          },
+          "options": {
+            "type": "array",
+            "default": [],
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": []
+      },
+      "DnsSearches": {
+        "type": "object",
+        "properties": {
+          "domains": {
+            "type": "array",
+            "default": [],
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": []
+      },
+      "UserRole_String": {
+        "type": "string",
+        "enum": [
+          "Master",
+          "Admin",
+          "Viewer",
+          "SystemAccount"
+        ]
+      },
+      "ApiKeyScopeType_String": {
+        "type": "string",
+        "enum": [
+          "configurationRestore",
+          "monitoring",
+          "storage",
+          "appliance",
+          "power",
+          "network",
+          "certificates",
+          "events",
+          "supportBundles",
+          "services",
+          "time",
+          "tasks",
+          "security"
+        ]
+      },
+      "HighAvailabilityNodeMode_String": {
+        "type": "string",
+        "enum": [
+          "Unknown",
+          "Primary",
+          "Secondary"
+        ]
+      },
+      "LinuxServiceInfoList": {
+        "type": "object",
+        "properties": {
+          "results": {
+            "type": "array",
+            "default": [],
+            "items": {
+              "$ref": "#\/components\/schemas\/LinuxServiceInfo"
+            }
+          },
+          "totalCount": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": []
+      },
+      "LogRecordEventType_String": {
+        "type": "string",
+        "enum": [
+          "Other",
+          "Security",
+          "Config",
+          "ApprovalRequest",
+          "System",
+          "Support"
+        ]
+      },
+      "ApiKeyPermissionInfo": {
+        "type": "object",
+        "properties": {
+          "scopes": {
+            "type": "array",
+            "default": [],
+            "items": {
+              "$ref": "#\/components\/schemas\/ApiKeyScopeType_String"
+            }
+          }
+        },
+        "required": []
+      },
+      "StorageDataLayoutMode_String": {
+        "type": "string",
+        "enum": [
+          "Unknown",
+          "Linear",
+          "Striped"
+        ]
+      },
+      "PasswordAgeSettings": {
+        "type": "object",
+        "properties": {
+          "maxAgeDays": {
+            "type": "integer",
+            "minimum": -2147483648,
+            "maximum": 2147483647
+          }
+        },
+        "required": []
+      },
+      "TaskInfo": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#\/components\/schemas\/TaskStatus_String"
+          },
+          "fileSize": {
+            "type": "integer"
+          },
+          "finishTimeUtc": {
+            "type": "integer"
+          },
+          "errorMessage": {
+            "type": "string"
+          }
+        },
+        "required": []
+      },
+      "ApplianceComponentInfoList": {
+        "type": "object",
+        "properties": {
+          "results": {
+            "type": "array",
+            "default": [],
+            "items": {
+              "$ref": "#\/components\/schemas\/ApplianceComponentInfo"
+            }
+          },
+          "totalCount": {
+            "type": "integer"
+          }
+        },
+        "required": []
+      },
+      "CertificateInfoList": {
+        "type": "object",
+        "properties": {
+          "results": {
+            "type": "array",
+            "default": [],
+            "items": {
+              "$ref": "#\/components\/schemas\/CertificateInfo"
+            }
+          },
+          "totalCount": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": []
+      },
+      "CryptSetupDeviceStatus_String": {
+        "type": "string",
+        "enum": [
+          "invalid",
+          "inactive",
+          "active",
+          "busy",
+          "unknown"
+        ]
+      },
+      "IscsiTargetInfo": {
+        "type": "object",
+        "properties": {
+          "iqn": {
+            "type": "string"
+          },
+          "lunId": {
+            "type": "string"
+          },
+          "portal": {
+            "$ref": "#\/components\/schemas\/IscsiPortalInfo"
+          }
+        },
+        "required": []
+      },
+      "LinuxServiceInfo": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "activity": {
+            "$ref": "#\/components\/schemas\/LinuxServiceCurrentActivity_String"
+          },
+          "messages": {
+            "type": "array",
+            "default": [],
+            "items": {
+              "$ref": "#\/components\/schemas\/Message"
+            }
+          }
+        },
+        "required": []
+      },
+      "IpConnectionType_String": {
+        "type": "string",
+        "enum": [
+          "disabled",
+          "dhcp",
+          "manual",
+          "link-local",
+          "ignore",
+          "unknown"
+        ]
+      },
+      "LinuxServiceCurrentActivity_String": {
+        "type": "string",
+        "enum": [
+          "Stopped",
+          "Running",
+          "Starting",
+          "Stopping",
+          "Restarting"
+        ]
+      },
+      "Message": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "$ref": "#\/components\/schemas\/MessageType_String"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": []
+      },
+      "MessageType_String": {
+        "type": "string",
+        "enum": [
+          "Info",
+          "Warning",
+          "Error"
+        ]
+      },
+      "TimeInfo": {
+        "type": "object",
+        "properties": {
+          "unixtimeUtc": {
+            "type": "integer"
+          },
+          "unixtimeLocal": {
+            "type": "integer"
+          },
+          "timezone": {
+            "type": "string"
+          }
+        },
+        "required": []
+      },
+      "LogRecord": {
+        "type": "object",
+        "properties": {
+          "seqNum": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "timestampUtc": {
+            "type": "integer"
+          },
+          "timestampLocal": {
+            "type": "integer"
+          },
+          "userName": {
+            "type": "string"
+          },
+          "userRole": {
+            "$ref": "#\/components\/schemas\/UserRole_String"
+          },
+          "description": {
+            "type": "string"
+          },
+          "details": {
+            "type": "string"
+          },
+          "severity": {
+            "$ref": "#\/components\/schemas\/MessageType_String"
+          },
+          "eventType": {
+            "$ref": "#\/components\/schemas\/LogRecordEventType_String"
+          }
+        },
+        "required": []
+      },
+      "SshCredsInfo": {
+        "type": "object",
+        "properties": {
+          "netConfigs": {
+            "type": "array",
+            "default": [],
+            "items": {
+              "$ref": "#\/components\/schemas\/NetConfigInfo"
+            }
+          },
+          "fingerprints": {
+            "type": "array",
+            "default": [],
+            "items": {
+              "$ref": "#\/components\/schemas\/SshFingerprint"
+            }
+          }
+        },
+        "required": []
+      },
+      "StorageGroupItem": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "itemType": {
+            "$ref": "#\/components\/schemas\/StorageItemType_String"
+          },
+          "totalSizeBytes": {
+            "type": "integer"
+          },
+          "usedSizeBytes": {
+            "type": "integer"
+          },
+          "mountPoints": {
+            "type": "array",
+            "default": [],
+            "items": {
+              "type": "string"
+            }
+          },
+          "isAdvanced": {
+            "type": "boolean"
+          },
+          "childItems": {
+            "type": "array",
+            "default": [],
+            "items": {
+              "$ref": "#\/components\/schemas\/StorageGroupItem"
+            }
+          }
+        },
+        "required": []
+      },
+      "NetConfigInfo": {
+        "type": "object",
+        "properties": {
+          "adapterName": {
+            "type": "string"
+          },
+          "ipv4": {
+            "type": "string"
+          },
+          "ipv6": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          }
+        },
+        "required": []
+      },
+      "AggregateType_String": {
+        "type": "string",
+        "enum": [
+          "Linux",
+          "ABR",
+          "System"
+        ]
+      },
+      "NetworkAdapterData": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "default": ""
+          },
+          "connectionUuid": {
+            "$ref": "#\/components\/schemas\/CUuidDto"
+          },
+          "macAddress": {
+            "type": "string",
+            "default": ""
+          },
+          "masterConnection": {
+            "type": "string",
+            "default": ""
+          },
+          "adapterType": {
+            "default": "unknown",
+            "$ref": "#\/components\/schemas\/AdapterType_String"
+          },
+          "adapterState": {
+            "default": "unavailable",
+            "$ref": "#\/components\/schemas\/AdapterState_String"
+          },
+          "connectionState": {
+            "default": "deactivated",
+            "$ref": "#\/components\/schemas\/AdapterConnectionState_String"
+          },
+          "ipV4Configuration": {
+            "$ref": "#\/components\/schemas\/IpConnectionConfiguration"
+          },
+          "ipV6Configuration": {
+            "$ref": "#\/components\/schemas\/IpConnectionConfiguration"
+          }
+        },
+        "required": []
+      },
+      "DomainInfo": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "isJoined": {
+            "type": "boolean",
+            "default": false
+          },
+          "taskId": {
+            "type": "string"
+          }
+        },
+        "required": []
+      },
+      "CUuidDto": {
+        "type": "object",
+        "properties": {
+          "uuidStr": {
+            "type": "string"
+          }
+        },
+        "required": []
+      },
+      "Fingerprint": {
+        "type": "object",
+        "properties": {
+          "hostManagerFingerprint": {
+            "type": "string",
+            "default": ""
+          },
+          "vbrFingerprint": {
+            "type": "string",
+            "default": ""
+          }
+        },
+        "required": []
+      },
+      "AdapterType_String": {
+        "type": "string",
+        "enum": [
+          "loopback",
+          "ethernet",
+          "bridge",
+          "vlan",
+          "bond",
+          "team",
+          "unknown"
+        ]
+      },
+      "AdapterState_String": {
+        "type": "string",
+        "enum": [
+          "connected",
+          "disconnected",
+          "unavailable",
+          "unmanaged",
+          "connecting"
+        ]
+      },
+      "IpConnectionConfiguration": {
+        "type": "object",
+        "properties": {
+          "connectionType": {
+            "default": "unknown",
+            "$ref": "#\/components\/schemas\/IpConnectionType_String"
+          },
+          "addresses": {
+            "type": "array",
+            "default": [],
+            "items": {
+              "$ref": "#\/components\/schemas\/IpConfiguration"
+            }
+          },
+          "nameservers": {
+            "type": "array",
+            "default": [],
+            "items": {
+              "type": "string"
+            }
+          },
+          "ignoreAutoDns": {
+            "type": "boolean",
+            "default": false
+          },
+          "gateway": {
+            "type": "string",
+            "default": ""
+          }
+        },
+        "required": []
+      }
+    },
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "description": "API-key bearer token for unattended actors (Authorization: Bearer).",
+        "scheme": "bearer",
+        "bearerFormat": "Veeam HostManager API key (vhmk_...)"
+      }
+    }
+  }
+}

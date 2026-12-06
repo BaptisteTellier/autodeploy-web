@@ -502,6 +502,18 @@
         {{template "users_editor" .}}
       </div>
     </div>
+
+    <!-- Seed card: let autodeploy-web manage the appliances (HMC API key) -->
+    <div class="ad-card" x-data="{ hmcOn: {{if .HMCManage}}true{{else}}false{{end}} }" @hmc-intent.window="hmcOn = $event.detail.on">
+      <div class="ad-card-head">
+        <span class="ad-card-ico"><span class="mi">settings_remote</span></span>
+        <span class="ad-card-title">{{t "hmc.build.title"}}</span>
+      </div>
+      <div class="ad-card-body" style="display:flex;flex-direction:column;gap:10px;">
+        <label class="ad-checkrow"><input type="checkbox" class="ad-check" name="hmc_manage" x-model="hmcOn" {{if .HMCManage}}checked{{end}}> {{t "hmc.build.manage"}}</label>
+        <div x-show="hmcOn" x-cloak>{{template "hmc_build_fields" .}}</div>
+      </div>
+    </div>
 {{end}}
 
 {{if not .Seed}}

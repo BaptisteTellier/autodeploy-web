@@ -172,6 +172,25 @@ type NodeStatus struct {
 	OutputID  string `json:"output_id,omitempty"` // seed output the node comes from (D16)
 	SeedRef   string `json:"seed_ref,omitempty"`
 	SeedState string `json:"seed_state,omitempty"` // pending | deleted | delete-failed
+
+	// HostSetup holds the results of the Finish step (HMC host settings),
+	// keyed by setting name. Assigned as a whole map, never mutated in place,
+	// so View copies stay race-free.
+	HostSetup map[string]HostResult `json:"host_setup,omitempty"`
+}
+
+// HostResult is the outcome of one host setting on one node.
+type HostResult struct {
+	Action  string `json:"action"`
+	OK      bool   `json:"ok"`
+	Message string `json:"message,omitempty"`
+}
+
+// HostSetup is the optional Finish step: it applies host settings over the
+// appliances' Host Management API after seed readiness and before wiring.
+// It never fails the deployment: results are stored per node (by index).
+type HostSetup interface {
+	Run(ctx context.Context, deployID string, nodes []NodeDeploy, log func(string)) map[int][]HostResult
 }
 
 // seedLeft reports whether the seed may still be on the hypervisor storage.
@@ -298,6 +317,10 @@ type Spec struct {
 	// whether or not wiring is on. nil (or ErrSettle) = "installed" plus the
 	// fixed settle delay.
 	Ready ReadyFunc
+
+	// HostSetup is the optional Finish step (nil = skip). It runs on powered-on
+	// deployments after seed readiness and IP resolution, before wiring.
+	HostSetup HostSetup
 }
 
 // DefaultWireTimeout caps the wiring step so it never waits forever.
@@ -697,6 +720,19 @@ func (m *Manager) loadFromStore() {
 	m.mu.Unlock()
 }
 
+// AppendAudit appends one line to a deployment's log and persists the record
+// at once. Used for actions taken on a finished deployment (host management
+// cards), whose log is otherwise only saved at fixed points of a run.
+func (m *Manager) AppendAudit(id, line string) error {
+	d, ok := m.Get(id)
+	if !ok {
+		return fmt.Errorf("deployment %s not found", id)
+	}
+	d.AppendLine(line)
+	m.persist(d)
+	return nil
+}
+
 // persist saves the current snapshot of d to the store, logging on error.
 // It is a no-op when the store is nil.
 func (m *Manager) persist(d *Deployment) {
@@ -952,6 +988,29 @@ func (m *Manager) run(d *Deployment, spec Spec) {
 			}
 		}
 		d.mu.Unlock()
+	}
+
+	// Finish: host settings over the HMC API. Non-fatal by design: failures are
+	// stored on the nodes and shown as warnings; only a Stop ends the run here.
+	if spec.HostSetup != nil && spec.PowerOn {
+		d.AppendLine("Applying host settings (Host Management API)…")
+		results := spec.HostSetup.Run(ctx, d.ID, spec.Nodes, d.AppendLine)
+		for i, rs := range results {
+			if i < 0 || i >= len(spec.Nodes) || len(rs) == 0 {
+				continue
+			}
+			m := make(map[string]HostResult, len(rs))
+			for _, r := range rs {
+				m[r.Action] = r
+			}
+			d.setNode(i, func(ns *NodeStatus) { ns.HostSetup = m })
+		}
+		m.persist(d)
+		if d.isCanceled() {
+			d.AppendLine("Deployment stopped by user.")
+			d.setState(StateCanceled)
+			return
+		}
 	}
 
 	// Optional wiring step: register the booted appliances into the VSA. Only
