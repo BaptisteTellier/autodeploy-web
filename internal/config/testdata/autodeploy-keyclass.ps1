@@ -1,4 +1,4 @@
-# Vendored from autodeploy.ps1 v2.10, autodeploy commit 452cb07 (read-only copy).
+# Vendored from autodeploy.ps1 v2.11, autodeploy commit ae52758 (read-only copy).
 # Contents: the $script:KeyClass block and Set-SeedModeDefault. Refresh this file when the
 # script version or its key lists change (see TestKeyListsMatchScript).
 
@@ -28,6 +28,8 @@ $script:KeyClass = [ordered]@{
     LicenseFile                         = 'Common'
     VIASingleDisk                       = 'Common'
     LegacyISOPatch                      = 'Common'
+    Timezone                            = 'Common'
+    HostsEntries                        = 'Common'
 
     SourceISO                           = 'Legacy'
     OutputISO                           = 'Legacy'
@@ -37,8 +39,6 @@ $script:KeyClass = [ordered]@{
     CFGOnly                             = 'Legacy'
     GrubTimeout                         = 'Legacy'
     KeyboardLayout                      = 'Legacy'
-    Timezone                            = 'Legacy'
-    HostsEntries                        = 'Legacy'
     Debug                               = 'Legacy'
     NodeExporter                        = 'Legacy'
     NodeExporterTLSEnabled              = 'Legacy'
@@ -104,6 +104,8 @@ function Set-SeedModeDefault {
         VIASingleDisk                       = $false
         HighAvailabilityTimeout             = 28800   # Veeam default (8 h)
         ExternalManagersInstallationTimeout = 1800    # Veeam default (30 min)
+        Timezone                            = ""      # 2.11: absent = no cloud-init key (not Europe/Paris)
+        HostsEntries                        = @()
     }
     $present = @($Config.PSObject.Properties.Name)
     foreach ($name in $seedDefaults.Keys) {

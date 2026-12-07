@@ -169,7 +169,7 @@ func newSeedServer(t *testing.T) (*Server, http.Handler) {
 		t.Fatal(err)
 	}
 	s.deps.AutodeployDir = t.TempDir()
-	writeScript(t, filepath.Join(s.deps.AutodeployDir, "autodeploy.ps1"), scriptWith("2.10", nil))
+	writeScript(t, filepath.Join(s.deps.AutodeployDir, "autodeploy.ps1"), scriptWith("2.11", nil))
 	return s, h
 }
 

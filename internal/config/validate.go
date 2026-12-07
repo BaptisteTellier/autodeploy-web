@@ -33,6 +33,44 @@ var (
 	guidRe     = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 )
 
+// timezoneRe is the IANA name shape of the script's Test-TimezoneShape
+// (Europe/Paris, America/Argentina/Buenos_Aires, Etc/GMT+1, UTC).
+var timezoneRe = regexp.MustCompile(`^(UTC|[A-Za-z][A-Za-z0-9_+\-]*(/[A-Za-z0-9_+\-]+){1,2})$`)
+
+const timezoneShapeMsg = "must be an IANA time zone name such as Europe/Paris or UTC"
+
+// TimezoneShapeOK reports whether tz has the shape of an IANA time zone name.
+// It checks the shape only: the appliance has the authoritative list.
+func TimezoneShapeOK(tz string) bool {
+	return timezoneRe.MatchString(tz) && !strings.Contains(tz, "..")
+}
+
+// HostsEntryErrors mirrors the HostsEntries rules of the script's
+// Test-ParameterSafety. Legacy mode writes each entry into a quoted-'EOF'
+// heredoc of the kickstart, seed mode into a YAML literal block of the
+// cloud-init user-data. A line break, an "EOF" entry, a control character or
+// a byte order mark would corrupt one of them (an unparseable user-data drops
+// the whole seed configuration). Tabs and surrounding spaces are fine: the
+// script and DecodeForm normalise them. Anything else (comments, IPv6, alias
+// counts) is allowed: the appliance ignores lines it cannot parse.
+func HostsEntryErrors(entries []string) ValidationErrors {
+	var errs ValidationErrors
+	add := func(i int, msg string) {
+		errs = append(errs, ValidationError{"HostsEntries", fmt.Sprintf("entry %d %s", i+1, msg)})
+	}
+	for i, e := range entries {
+		switch {
+		case strings.ContainsAny(e, "\r\n"):
+			add(i, "contains a line break; each entry must be a single /etc/hosts line")
+		case strings.TrimSpace(e) == "EOF":
+			add(i, "is \"EOF\", the heredoc terminator used to write /etc/hosts in legacy mode; it would truncate the block")
+		case strings.ContainsFunc(e, func(r rune) bool { return r != '\t' && (r < 0x20 || r == 0x7f || r == 0xfeff) }):
+			add(i, "contains a control character or a byte order mark")
+		}
+	}
+	return errs
+}
+
 // Validate replicates the validation rules of autodeploy.ps1. It is intended
 // to give the user immediate feedback in the web UI — the PS1 itself still
 // performs the authoritative checks at run-time.
@@ -122,23 +160,8 @@ func Validate(c Config) ValidationErrors {
 		add("NtpServer", "at least one NTP server is required")
 	}
 
-	// /etc/hosts extra entries.
-	//
-	// These are emitted verbatim into a quoted-'EOF' heredoc in the generated
-	// kickstart, which makes them literal to bash. Only two inputs escape that
-	// context, and both corrupt the kickstart, so autodeploy.ps1 rejects them --
-	// mirror that here so the user is told in the form rather than by a job that
-	// fails minutes later. Anything else (comments, odd spacing, IPv6, exotic
-	// alias counts) is deliberately allowed: /etc/hosts accepts more shapes than
-	// is worth encoding as a rule, and the appliance ignores what it cannot parse.
-	for i, e := range c.HostsEntries {
-		if strings.ContainsAny(e, "\r\n") {
-			add("HostsEntries", fmt.Sprintf("entry %d contains a line break; each entry must be a single /etc/hosts line", i+1))
-		}
-		if strings.TrimSpace(e) == "EOF" {
-			add("HostsEntries", fmt.Sprintf("entry %d is \"EOF\", the heredoc terminator used to write /etc/hosts; it would truncate the block", i+1))
-		}
-	}
+	// /etc/hosts extra entries (same rules in both methods).
+	errs = append(errs, HostsEntryErrors(c.HostsEntries)...)
 
 	// VSA 13.1 timeouts
 	if c.ExternalManagersInstallationTimeout < 60 || c.ExternalManagersInstallationTimeout > 86400 {

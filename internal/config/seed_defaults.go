@@ -1,6 +1,6 @@
 package config
 
-// SeedDefaults mirrors Set-SeedModeDefault of autodeploy.ps1 v2.10: no secret,
+// SeedDefaults mirrors Set-SeedModeDefault of autodeploy.ps1 v2.11: no secret,
 // no network value, DHCP on, and the script's own timeouts. ApplianceType is
 // the one value the script takes from its general defaults.
 func SeedDefaults() Config {

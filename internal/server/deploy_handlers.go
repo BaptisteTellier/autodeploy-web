@@ -80,6 +80,9 @@ type outputSummary struct {
 	// HMC is true when the output carries the autodeploy-api user (a Host
 	// Management API key), so the deploy form offers the host settings.
 	HMC bool `json:"hmc,omitempty"`
+	// TZ is the build Timezone of a seed output: the default of the deploy
+	// form's host settings timezone.
+	TZ string `json:"tz,omitempty"`
 	// LiveIn is the short id of a deployment where this seed output is still live
 	// ("" = none). The form warns about it; it does not block the launch.
 	LiveIn      string `json:"live_in,omitempty"`
@@ -231,6 +234,7 @@ func (s *Server) listOutputs() []outputSummary {
 			Seed:         m == config.MethodSeed,
 			SeedFile:     seedFile,
 			HMC:          m == config.MethodSeed && config.AutomationOf(c).On,
+			TZ:           seedTZ(m, c),
 			Appliance:    c.ApplianceType,
 			Hostname:     c.Hostname,
 			Network:      net,
@@ -1167,6 +1171,7 @@ func (s *Server) buildDeploySpec(r *http.Request) (deploy.Spec, int, string) {
 	standalone := kind.IsStandalone()
 	nodes := make([]deploy.NodeDeploy, nodeCount)
 	seedCfgs := map[string]config.Config{} // seed outputs by job id, for the readiness hook
+	nodeTZ := map[int]string{}             // build Timezone of each seed node, the Finish step default
 	var primaryCfg config.Config           // first VSA's config — wiring creds come from it (non-standalone)
 	seenIP := map[string]bool{}
 	for i := 0; i < nodeCount; i++ {
@@ -1214,6 +1219,11 @@ func (s *Server) buildDeploySpec(r *http.Request) (deploy.Spec, int, string) {
 		n.MemoryMiB = atoiDefault(r.FormValue(fmt.Sprintf("node_%d_memory", i)), 8192)
 		if n.Seed {
 			seedCfgs[n.OutputID] = c
+			// Only nodes with the autodeploy-api user have an HMC key: the
+			// others keep what the seed applied, without a warning.
+			if c.Timezone != "" && config.AutomationOf(c).On {
+				nodeTZ[i] = c.Timezone
+			}
 		}
 		// For non-standalone topologies the first node is the primary VSA — its
 		// config carries the wiring credentials.
@@ -1301,7 +1311,7 @@ func (s *Server) buildDeploySpec(r *http.Request) (deploy.Spec, int, string) {
 		wirer = wiring.New(wireCfg)
 	}
 
-	hostSetup, herr := s.hostSetupFromForm(r, lang)
+	hostSetup, herr := s.hostSetupFromForm(r, nodeTZ, lang)
 	if herr != "" {
 		return deploy.Spec{}, http.StatusUnprocessableEntity, herr
 	}

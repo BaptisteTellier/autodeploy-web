@@ -33,12 +33,12 @@ func TestWizardSeedPage(t *testing.T) {
 		for _, want := range []string{"InstallMode", "ApplianceType", "Hostname", "DomainAddress", "DomainOneTimePassword",
 			"DomainKerberosTicketBase64", "DomainComputerOU", "domain_cred", "UseDHCP", "static_adapter", "MacAddress",
 			"InterfaceName", "VeeamAdminPassword", "VeeamAdminIsTempPassword", "VeeamSoIsTempPassword", "NtpServer",
-			"NtpStrict", "Users", "LicenseFile"} {
+			"NtpStrict", "Users", "LicenseFile", "Timezone", "HostsEntries"} {
 			if !hasName(p, want) {
 				t.Errorf("%s: seed wizard lacks the field %s", lang, want)
 			}
 		}
-		for _, bad := range []string{"SourceISO", "OutputISO", "KeyboardLayout", "Timezone", "HostsEntries", "GrubTimeout", "CFGOnly",
+		for _, bad := range []string{"SourceISO", "OutputISO", "KeyboardLayout", "GrubTimeout", "CFGOnly",
 			"NodeExporter", "SyslogServer", "VCSPUrl", "Debug"} {
 			if hasName(p, bad) {
 				t.Errorf("%s: seed wizard shows the legacy field %s", lang, bad)

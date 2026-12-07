@@ -93,7 +93,7 @@ func configFromForm(r *http.Request) (config.Config, error) {
 	c.Subnet = get("Subnet")
 	c.Gateway = get("Gateway")
 	c.DNSServers = getArray("DNSServers")
-	c.HostsEntries = getArray("HostsEntries")
+	c.HostsEntries = hostsEntries(getArray("HostsEntries"))
 
 	// Veeam accounts
 	c.VeeamAdminPassword = get("VeeamAdminPassword")
@@ -145,9 +145,20 @@ func configFromForm(r *http.Request) (config.Config, error) {
 	return c, nil
 }
 
+// hostsEntries replaces tabs by spaces, as the script does, so the saved JSON
+// matches what it writes to /etc/hosts.
+func hostsEntries(a config.FlexStringArray) config.FlexStringArray {
+	for i, e := range a {
+		a[i] = strings.ReplaceAll(e, "\t", " ")
+	}
+	return a
+}
+
 // seedFromForm reads the seed fields of the expert form onto c (SeedDefaults).
-// Legacy-only fields (ISO names, GrubTimeout, keyboard, timezone, hosts, node
-// exporter, syslog, VCSP, debug) are left untouched: the method card hides them.
+// Legacy-only fields (ISO names, GrubTimeout, keyboard, node exporter, syslog,
+// VCSP, debug) are left untouched: the method card hides them. Timezone and
+// HostsEntries are read in both methods (script 2.11); an empty timezone keeps
+// the factory value.
 func seedFromForm(c config.Config, r *http.Request,
 	get func(string) string, getBool func(string) bool, getInt func(string, int) int,
 	getArray func(string) config.FlexStringArray) (config.Config, error) {
@@ -161,6 +172,8 @@ func seedFromForm(c config.Config, r *http.Request,
 	if v := get("Hostname"); v != "" {
 		c.Hostname = v
 	}
+	c.Timezone = get("Timezone")
+	c.HostsEntries = hostsEntries(getArray("HostsEntries"))
 
 	// Network. static_adapter picks how the static address is matched to the
 	// adapter: "mac" (default) keeps MacAddress, "name" keeps InterfaceName.

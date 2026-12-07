@@ -205,18 +205,19 @@
             <input x-show="kbd==='custom'" :disabled="kbd!=='custom'" type="text" name="KeyboardLayout" x-model="kbdTxt"
                    placeholder="e.g. fr-latin9" class="ad-input mono" style="margin-top:8px;">
           </div>
+{{end}}
 
-          <!-- Timezone -->
-          <div x-data="(()=>{const v={{jsonStr .Config.Timezone}};const opts=new Set([{{range .Timezones}}{{if ne .Value "custom"}}{{jsonStr .Value}},{{end}}{{end}}]);return{tz:opts.has(v)?v:'custom',tzTxt:opts.has(v)?'':v}})()">
-            <span class="ad-flabel" style="display:flex;align-items:center;gap:6px;">{{t "form.timezone"}} {{helpTip "wiz.help.Timezone"}}</span>
+          <!-- Timezone (both methods since script 2.11; optional in seed mode) -->
+          <div x-data="(()=>{const v={{jsonStr .Config.Timezone}};const opts=new Set([{{if .Seed}}'',{{end}}{{range .Timezones}}{{if ne .Value "custom"}}{{jsonStr .Value}},{{end}}{{end}}]);return{tz:opts.has(v)?v:'custom',tzTxt:opts.has(v)?'':v}})()">
+            <span class="ad-flabel" style="display:flex;align-items:center;gap:6px;">{{t "form.timezone"}} {{if .Seed}}{{helpTip "wiz.help.Timezone_seed"}}{{else}}{{helpTip "wiz.help.Timezone"}}{{end}}</span>
             <select x-model="tz" :name="tz!=='custom'?'Timezone':null" class="ad-select">
+              {{if .Seed}}<option value="">{{t "form.tz_not_set"}}</option>{{end}}
               {{range .Timezones}}<option value="{{.Value}}">{{.Label}}</option>{{end}}
             </select>
             <input x-show="tz==='custom'" :disabled="tz!=='custom'" type="text" name="Timezone" x-model="tzTxt"
                    placeholder="e.g. America/New_York" class="ad-input mono" style="margin-top:8px;">
           </div>
 
-{{end}}
           <!-- Hostname -->
           <div>
             <span class="ad-flabel" style="display:flex;align-items:center;gap:6px;">{{t "form.hostname"}} {{helpTip "wiz.help.Hostname"}}</span>
@@ -314,16 +315,15 @@
             {{template "interface_names" .}}
           </div>
         </div>
-{{else}}
+{{end}}
         <!-- Extra /etc/hosts entries: outside the static-IP grid, since they apply
-             in DHCP mode too. -->
+             in DHCP mode too. Both methods since script 2.11. -->
         <div style="margin-top:14px;">
-          <span class="ad-flabel" style="display:flex;align-items:center;gap:6px;">{{t "form.hosts_entries"}} {{helpTip "wiz.help.HostsEntries"}}</span>
+          <span class="ad-flabel" style="display:flex;align-items:center;gap:6px;">{{t "form.hosts_entries"}} {{if .Seed}}{{helpTip "wiz.help.HostsEntries_seed"}}{{else}}{{helpTip "wiz.help.HostsEntries"}}{{end}}</span>
           <textarea name="HostsEntries" rows="3" placeholder="10.0.0.10   vbr01 vbr01.lab.local&#10;10.0.0.11   repo01"
                     class="ad-input mono" style="height:auto;padding:8px 11px;line-height:1.5;">{{range .Config.HostsEntries}}{{.}}
 {{end}}</textarea>
         </div>
-{{end}}
       </div>
 
       <!-- ===== STEP 4: Accounts & security ===== -->

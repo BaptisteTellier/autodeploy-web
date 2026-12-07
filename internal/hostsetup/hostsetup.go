@@ -17,9 +17,14 @@ import (
 	"github.com/BaptisteTellier/autodeploy-web/internal/hmc"
 )
 
-// FinishSettings names the settings this step owns. None of them may be a
-// seed or shared config key (one source per setting): see the G1 test.
+// FinishSettings names the settings this step owns.
 var FinishSettings = []string{"Timezone", "PasswordMaxAge"}
+
+// SeededFinishSettings maps each Finish setting that is also a seed or shared
+// config key to that config field (rule G1: one value, two appliers). The
+// seed applies the build's value at first boot; this step defaults to the
+// same field, then checks it and corrects it. See the G1 test.
+var SeededFinishSettings = map[string]string{"Timezone": "Timezone"}
 
 // Action names stored in deploy.HostResult.Action.
 const (
@@ -30,12 +35,34 @@ const (
 
 // Settings are the deploy-time host settings. Zero values mean "keep".
 type Settings struct {
-	Timezone   string
-	MaxAgeDays *int
+	// Timezone, when set, applies to every node (the deploy form override).
+	Timezone string
+	// NodeTimezones are the build Timezone values by node index, used for a
+	// node when Timezone is empty.
+	NodeTimezones map[int]string
+	MaxAgeDays    *int
 }
 
 // Empty reports whether nothing is to be applied.
-func (s Settings) Empty() bool { return s.Timezone == "" && s.MaxAgeDays == nil }
+func (s Settings) Empty() bool {
+	if s.Timezone != "" || s.MaxAgeDays != nil {
+		return false
+	}
+	for _, tz := range s.NodeTimezones {
+		if tz != "" {
+			return false
+		}
+	}
+	return true
+}
+
+// TimezoneFor returns the timezone to apply to node i ("" = keep).
+func (s Settings) TimezoneFor(i int) string {
+	if s.Timezone != "" {
+		return s.Timezone
+	}
+	return s.NodeTimezones[i]
+}
 
 // ValidMaxAge accepts -1 (never expires) or 1 to 365 days.
 func ValidMaxAge(n int) bool { return n == -1 || (n >= 1 && n <= 365) }
@@ -129,7 +156,7 @@ func (s *Setup) node(ctx context.Context, deployID string, i int, n deploy.NodeD
 		return fail(ActionKey, Describe(err))
 	}
 	var rs []deploy.HostResult
-	if tz := s.settings.Timezone; tz != "" {
+	if tz := s.settings.TimezoneFor(i); tz != "" {
 		r := s.timezone(ctx, c, tz)
 		log(tag + resultLine(r))
 		rs = append(rs, r)

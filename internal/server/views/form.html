@@ -227,6 +227,12 @@
             </div>
           </div>
         </div>
+        <!-- Extra /etc/hosts entries (script 2.11+): DHCP or static. -->
+        <label style="display:block;margin-top:16px;padding-top:16px;border-top:1px dashed var(--line);">
+          <span class="ad-flabel" style="display:flex;align-items:center;gap:6px;">{{t "form.hosts_entries"}} {{helpTip "wiz.help.HostsEntries_seed"}}</span>
+          <textarea name="HostsEntries" rows="3" placeholder="10.0.0.10   vbr01 vbr01.lab.local" class="ad-input mono" style="height:auto;padding:8px 11px;line-height:1.5;">{{range $i, $v := .Config.HostsEntries}}{{if $i}}
+{{end}}{{$v}}{{end}}</textarea>
+        </label>
       </div>
     </div>
 {{else}}
@@ -488,6 +494,18 @@
           <label class="ad-checkrow"><input type="checkbox" class="ad-check" name="NtpRunSync" {{if .Config.NtpRunSync}}checked{{end}}> {{if .Seed}}{{t "form.ntp_sync_seed"}}{{else}}{{t "form.ntp_sync"}}{{end}}</label>
           {{if .Seed}}<label class="ad-checkrow"><input type="checkbox" class="ad-check" name="NtpStrict" {{if .Config.NtpStrict}}checked{{end}}> {{t "form.ntp_strict"}}</label>{{end}}
         </div>
+        {{if .Seed}}
+        <!-- Timezone (script 2.11+): optional, written as the cloud-init timezone key. -->
+        <div style="display:block;" x-data="(()=>{const v={{jsonStr .Config.Timezone}};const k=new Set(['',{{range $.Timezones}}{{if ne .Value "custom"}}'{{.Value}}',{{end}}{{end}}]);return{tz:k.has(v)?v:'custom',tzTxt:k.has(v)?'':v}})()">
+          <span class="ad-flabel" style="display:flex;align-items:center;gap:6px;">{{t "form.timezone"}} {{helpTip "wiz.help.Timezone_seed"}}</span>
+          <select x-model="tz" :name="tz!=='custom'?'Timezone':null" class="ad-select">
+            <option value="">{{t "form.tz_not_set"}}</option>
+            {{range $.Timezones}}<option value="{{.Value}}">{{.Label}}</option>{{end}}
+          </select>
+          <input x-show="tz==='custom'" :disabled="tz!=='custom'" type="text" name="Timezone"
+                 x-model="tzTxt" placeholder="{{t "form.custom_tz_ph"}}" class="ad-input mono" style="margin-top:6px;">
+        </div>
+        {{end}}
       </div>
     </div>
 

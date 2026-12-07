@@ -282,3 +282,69 @@ func TestMarshalPresetKeepsSeedFalse(t *testing.T) {
 		t.Error("legacy preset contains a seed key")
 	}
 }
+
+// Script 2.11: Timezone and HostsEntries are Common keys, written for a seed
+// build when set and left out when empty (empty = no cloud-init key).
+func TestSeedTimezoneAndHosts(t *testing.T) {
+	c := seedForTest()
+	m := jsonKeys(t, mustMarshal(t, c))
+	for _, k := range []string{"Timezone", "HostsEntries"} {
+		if _, has := m[k]; has {
+			t.Errorf("empty %s written to the seed JSON", k)
+		}
+	}
+	c.Timezone, c.HostsEntries = "Europe/Paris", FlexStringArray{"10.0.0.10 vbr01"}
+	var got map[string]any
+	if err := json.Unmarshal(mustMarshal(t, c), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["Timezone"] != "Europe/Paris" {
+		t.Errorf("Timezone = %v", got["Timezone"])
+	}
+	if h, ok := got["HostsEntries"].([]any); !ok || len(h) != 1 || h[0] != "10.0.0.10 vbr01" {
+		t.Errorf("HostsEntries = %v", got["HostsEntries"])
+	}
+}
+
+func TestTimezoneShape(t *testing.T) {
+	for _, ok := range []string{"UTC", "Europe/Paris", "America/Argentina/Buenos_Aires", "Etc/GMT+1", "America/Port-au-Prince"} {
+		if !TimezoneShapeOK(ok) {
+			t.Errorf("%q refused", ok)
+		}
+	}
+	for _, bad := range []string{"", "Romance Standard Time", "Europe/../etc", "/Europe/Paris", "Europe/Paris'", "Europe/", "utc x", "a/b/c/d"} {
+		if TimezoneShapeOK(bad) {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
+
+func TestValidateSeedTimezoneAndHosts(t *testing.T) {
+	field := func(errs ValidationErrors, f string) bool {
+		for _, e := range errs {
+			if e.Field == f {
+				return true
+			}
+		}
+		return false
+	}
+	c := seedForTest()
+	if errs := ValidateSeed(c); field(errs, "Timezone") || field(errs, "HostsEntries") {
+		t.Fatalf("empty values refused: %v", errs)
+	}
+	c.Timezone = "Romance Standard Time"
+	if !field(ValidateSeed(c), "Timezone") {
+		t.Error("Windows timezone name accepted in seed mode")
+	}
+	c.Timezone = "Europe/Paris"
+	for _, bad := range []string{"10.0.0.1 a\nb", "EOF", string(rune(0xFEFF)) + "10.0.0.1 a", "10.0.0.1 a\x07"} {
+		c.HostsEntries = FlexStringArray{bad}
+		if !field(ValidateSeed(c), "HostsEntries") {
+			t.Errorf("hosts entry %q accepted", bad)
+		}
+	}
+	c.HostsEntries = FlexStringArray{"10.0.0.1\tvbr01", "  # comment  ", "fd00::1 hr01"}
+	if errs := ValidateSeed(c); field(errs, "HostsEntries") {
+		t.Errorf("valid hosts entries refused: %v", errs)
+	}
+}
