@@ -475,9 +475,10 @@ const INT_KEYS = new Set(['GrubTimeout','ExternalManagersInstallationTimeout','H
 const ARRAY_KEYS = new Set(['DNSServers','NtpServer','HostsEntries']);
 
 // Keys only the customised-ISO method knows: left out of a seed export.
+// Timezone and HostsEntries are in both methods since autodeploy.ps1 2.11.
 const LEGACY_ONLY_KEYS = [
   'SourceISO', 'OutputISO', 'InPlace', 'CreateBackup', 'CleanupCFGFiles', 'CFGOnly',
-  'GrubTimeout', 'KeyboardLayout', 'Timezone', 'HostsEntries', 'Debug',
+  'GrubTimeout', 'KeyboardLayout', 'Debug',
   'NodeExporter', 'NodeExporterTLSEnabled', 'SyslogServer',
   'VCSPConnection', 'VCSPUrl', 'VCSPLogin', 'VCSPPassword',
 ];
@@ -519,6 +520,9 @@ function formToConfigJSON(fd) {
   }
   if (seed) {
     for (const k of LEGACY_ONLY_KEYS) delete out[k];
+    // Empty = keep the factory value: the script writes no cloud-init key.
+    if (!out.Timezone) delete out.Timezone;
+    if (Array.isArray(out.HostsEntries) && out.HostsEntries.length === 0) delete out.HostsEntries;
     // static_adapter is not a config key: it decides which of MacAddress and
     // InterfaceName is kept. This matters because the wizard saves a preset as
     // JSON, which does not go through form_decode.go.

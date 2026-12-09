@@ -37,7 +37,7 @@ func TestHostSetupFromForm(t *testing.T) {
 		{"", "abc", false, "hmc.err.max_age"},
 	}
 	for _, c := range cases {
-		step, msg := s.hostSetupFromForm(formValues{"hmc_timezone": {c.tz}, "hmc_max_age": {c.age}}, "en")
+		step, msg := s.hostSetupFromForm(formValues{"hmc_timezone": {c.tz}, "hmc_max_age": {c.age}}, nil, "en")
 		if (step != nil) != c.step {
 			t.Errorf("tz %q age %q: step %v, want %v", c.tz, c.age, step != nil, c.step)
 		}
@@ -48,6 +48,15 @@ func TestHostSetupFromForm(t *testing.T) {
 		if msg != want {
 			t.Errorf("tz %q age %q: message %q, want %q", c.tz, c.age, msg, want)
 		}
+	}
+	// Rule G1: an empty form still gives a step when a node's build sets a
+	// timezone; the build value is not checked against the form list (the
+	// appliance checks it).
+	if step, msg := s.hostSetupFromForm(formValues{}, map[int]string{0: "Asia/Kathmandu"}, "en"); step == nil || msg != "" {
+		t.Errorf("build timezone default: step %v, message %q", step != nil, msg)
+	}
+	if step, _ := s.hostSetupFromForm(formValues{}, map[int]string{}, "en"); step != nil {
+		t.Error("no form value and no build timezone must give no step")
 	}
 }
 

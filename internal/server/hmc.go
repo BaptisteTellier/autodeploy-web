@@ -34,10 +34,12 @@ func validHMCTimezone(tz string) bool {
 	return false
 }
 
-// hostSetupFromForm reads the deploy form's host settings. It returns a nil
-// step when none is set, or a translated error message.
-func (s *Server) hostSetupFromForm(r interface{ FormValue(string) string }, lang string) (deploy.HostSetup, string) {
-	var st hostsetup.Settings
+// hostSetupFromForm reads the deploy form's host settings. nodeTZ holds the
+// build Timezone of each seed node by index: it is the default when the form
+// leaves hmc_timezone empty (rule G1, one value with two appliers). It returns
+// a nil step when nothing is to be applied, or a translated error message.
+func (s *Server) hostSetupFromForm(r interface{ FormValue(string) string }, nodeTZ map[int]string, lang string) (deploy.HostSetup, string) {
+	st := hostsetup.Settings{NodeTimezones: nodeTZ}
 	if tz := strings.TrimSpace(r.FormValue("hmc_timezone")); tz != "" {
 		if !validHMCTimezone(tz) {
 			return nil, translate(lang, "hmc.err.timezone")
@@ -114,4 +116,13 @@ func SweepHMCKeys(ks *hmc.KeyStore, m *deploy.Manager) {
 	} else if n > 0 {
 		log.Printf("hmc: removed %d orphan key folder(s)", n)
 	}
+}
+
+// seedTZ is the build Timezone of a seed output ("" for a legacy output, whose
+// timezone is baked into the ISO and not applied again after boot).
+func seedTZ(m config.Method, c config.Config) string {
+	if m != config.MethodSeed {
+		return ""
+	}
+	return c.Timezone
 }

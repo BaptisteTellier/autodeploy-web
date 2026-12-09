@@ -45,6 +45,12 @@ autodeploy-web bundles three Veeam deployment workflows behind one web UI:
 
 ## What's New
 
+**Timezone and /etc/hosts entries in configuration-disk builds (experimental, needs autodeploy.ps1 2.11)** — the wizard and the form now offer **Timezone** and **Extra /etc/hosts entries** for seed builds too, so one configuration works with both install methods.
+- The seed writes the timezone as the cloud-init `timezone` key and appends the hosts lines to `/etc/hosts` with cloud-init `write_files`, between autodeploy markers. Both are outside Veeam's documented cloud-init format. Leave them empty to keep the factory values: the seed is then unchanged.
+- **Deploy:** for nodes built with the automation account, the host settings timezone now defaults to each build's value, then reads it back and corrects it if cloud-init did not apply it. A timezone picked in the deploy form still replaces it on every node, with a warning when it differs.
+- The hosts entries cannot be checked remotely (no Host Management endpoint): use a support bundle.
+- **Update both:** seed builds need autodeploy.ps1 **2.11** or later; an older script shows the "too old" banner. Update the script in Settings, or use an image that bundles 2.11.
+
 **Host Management API (Veeam 13.2+)** — autodeploy-web now talks to the appliance's Host Management API (port 10443), from build to day-2 operations. See [Host management](#host-management-veeam-132-configuration-disk-builds).
 - **Build:** an optional automation account (`autodeploy-api`, Host Administrator) with an API key valid 1 to 365 days; **Allow reboot and shutdown** adds the `power` scope.
 - **Deploy:** timezone and password maximum age are applied after boot, before wiring, and read back. A failure is a warning on the node, never a failed deployment.

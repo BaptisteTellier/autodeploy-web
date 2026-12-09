@@ -333,6 +333,10 @@
                 get anySeed(){ return this.seedCount > 0; },
                 /* A selected output carries the autodeploy-api user: offer the host settings applied after boot. */
                 get anyHMC(){ return this.roles.some((r,i)=> this.summ(i) && this.summ(i).hmc); },
+                /* Build timezones of the selected HMC outputs: the host settings default (rule G1). */
+                hmcTZ: '',
+                get buildTZs(){ return [...new Set(this.roles.map((r,i)=> this.summ(i) && this.summ(i).hmc ? this.summ(i).tz : '').filter(Boolean))]; },
+                get tzOverride(){ return this.hmcTZ !== '' && this.buildTZs.some(z => z !== this.hmcTZ); },
                 // A legacy (patched-ISO) output is selected: the only case remote kickstart applies to.
                 get anyLegacy(){ return this.roles.some((r,i)=> this.summ(i) && !this.summ(i).seed); },
                 get seedMixed(){ return this.anySeed && this.seedCount < this.pickedCount; },
@@ -1410,10 +1414,12 @@ Set-NetFirewallRule -Name "WINRM-HTTP-In-TCP" -RemoteAddress &lt;docker-host-ip&
             </div>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <label class="block"><span class="ad-flabel">{{t "hmc.deploy.timezone"}}</span>
-                <select name="hmc_timezone" class="ad-select" :disabled="!anyHMC">
-                  <option value="">{{t "hmc.deploy.keep"}}</option>
+                <select name="hmc_timezone" class="ad-select" x-model="hmcTZ" :disabled="!anyHMC">
+                  <option value="">{{t "hmc.deploy.tz_default"}}</option>
                   {{range .HMCTimezones}}<option value="{{.Value}}">{{.Label}}</option>{{end}}
                 </select>
+                <small x-show="buildTZs.length" x-cloak style="display:block;color:var(--faint);font-size:11px;margin-top:3px;">{{t "hmc.deploy.tz_builds"}} <span class="mono" x-text="buildTZs.join(', ')"></span></small>
+                <small x-show="tzOverride" x-cloak style="display:block;color:#8A5A00;font-size:11px;margin-top:3px;">{{t "hmc.deploy.tz_override"}}</small>
               </label>
               <label class="block"><span class="ad-flabel">{{t "hmc.deploy.max_age"}}</span>
                 <input name="hmc_max_age" type="number" min="-1" max="365" step="1" placeholder="{{t "hmc.deploy.keep"}}" class="ad-input mono" :disabled="!anyHMC">

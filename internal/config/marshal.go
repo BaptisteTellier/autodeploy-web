@@ -32,6 +32,7 @@ var seedOptionalStrings = []string{
 	"VeeamAdminMfaSecretKey", "VeeamSoPassword", "VeeamSoMfaSecretKey", "VeeamSoRecoveryToken",
 	"LicenseFile", "SeedISO", "InstallMode",
 	"DomainAddress", "DomainOneTimePassword", "DomainKerberosTicketBase64", "DomainComputerOU",
+	"Timezone", // empty = keep the factory timezone (no cloud-init key)
 }
 
 // networkKeys are written only for a static address.
@@ -73,6 +74,9 @@ func marshalSeed(c Config) ([]byte, error) {
 	}
 	if len(c.Users) == 0 {
 		delete(out, "Users")
+	}
+	if len(c.HostsEntries) == 0 {
+		delete(out, "HostsEntries")
 	}
 
 	if c.UseDHCP {

@@ -12,9 +12,10 @@ import (
 	"github.com/BaptisteTellier/autodeploy-web/internal/config"
 )
 
-// MinSeedScriptVersion is the first autodeploy.ps1 version that has the seed
-// (configuration disk) method.
-const MinSeedScriptVersion = "2.10"
+// MinSeedScriptVersion is the first autodeploy.ps1 version whose seed
+// (configuration disk) method matches this app: 2.10 added the method, 2.11
+// moved Timezone and HostsEntries to the Common class.
+const MinSeedScriptVersion = "2.11"
 
 // versionAtLeast compares dot-separated integer versions ("2.9" < "2.10").
 // An empty or unparsable version counts as below.

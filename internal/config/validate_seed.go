@@ -21,7 +21,8 @@ var SeedRoles = []string{RoleHostAdmin, RoleSecurityOfficer, RoleUser, RoleServi
 var seedHostnameRe = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`)
 
 // ValidateSeed checks only what the app itself depends on to build a correct
-// form and name the seed file. Everything else (password policy, crypt-looking
+// form and name the seed file, plus the Timezone and HostsEntries rules that
+// protect the cloud-init user-data. Everything else (password policy, crypt-looking
 // passwords, MFA format, GUID, IPv4 formats, InterfaceName format, timeout
 // bounds, domain join) is left to the script, which names the offending key.
 func ValidateSeed(c Config) ValidationErrors {
@@ -90,6 +91,13 @@ func ValidateSeed(c Config) ValidationErrors {
 			add(field("apiKeys"), "API keys are for Host Administrator only")
 		}
 	}
+	// Timezone and HostsEntries (script 2.11): the script refuses a timezone
+	// that is not an IANA name in seed mode (cloud-init would fail on it).
+	if c.Timezone != "" && !TimezoneShapeOK(c.Timezone) {
+		add("Timezone", timezoneShapeMsg)
+	}
+	errs = append(errs, HostsEntryErrors(c.HostsEntries)...)
+
 	// The automation user (filled by FillAutomationUser before validation)
 	// gets stricter checks than hand-written users.
 	if i, ok := FindAutomationUser(c.Users); ok {

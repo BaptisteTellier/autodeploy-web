@@ -74,11 +74,11 @@ func TestCheckSeedScript(t *testing.T) {
 		return checkSeedScript(p)
 	}
 
-	if g := check(scriptWith("2.10", nil)); g.Refused() || g.Note != "" {
+	if g := check(scriptWith("2.11", nil)); g.Refused() || g.Note != "" {
 		t.Errorf("matching script refused: %+v", g)
 	}
-	if g := check(scriptWith("2.9", nil)); !g.TooOld || !g.Refused() {
-		t.Errorf("v2.9 must be too old: %+v", g)
+	if g := check(scriptWith("2.10", nil)); !g.TooOld || !g.Refused() {
+		t.Errorf("v2.10 must be too old: %+v", g)
 	}
 	if g := check("no version, no block"); !g.TooOld {
 		t.Errorf("missing version must count as too old: %+v", g)
@@ -86,18 +86,18 @@ func TestCheckSeedScript(t *testing.T) {
 	if g := checkSeedScript(filepath.Join(dir, "absent.ps1")); !g.TooOld {
 		t.Errorf("missing file must count as too old: %+v", g)
 	}
-	if g := check("<#\n.VERSION 2.10\n#>\nno block here\n"); !g.Unverified || !g.Refused() || g.TooOld {
+	if g := check("<#\n.VERSION 2.11\n#>\nno block here\n"); !g.Unverified || !g.Refused() || g.TooOld {
 		t.Errorf("unparsable block must be unverified: %+v", g)
 	}
-	g := check(scriptWith("2.10", func(m map[string]string) { delete(m, "InterfaceName") }))
+	g := check(scriptWith("2.11", func(m map[string]string) { delete(m, "InterfaceName") }))
 	if !g.Mismatch || !strings.Contains(g.Detail, "InterfaceName (missing)") || !g.Refused() {
 		t.Errorf("missing key not reported: %+v", g)
 	}
-	g = check(scriptWith("2.10", func(m map[string]string) { m["Users"] = "Common" }))
+	g = check(scriptWith("2.11", func(m map[string]string) { m["Users"] = "Common" }))
 	if !g.Mismatch || !strings.Contains(g.Detail, "Users (other class)") {
 		t.Errorf("other class not reported: %+v", g)
 	}
-	g = check(scriptWith("2.10", func(m map[string]string) { m["BrandNewKey"] = "Seed" }))
+	g = check(scriptWith("2.11", func(m map[string]string) { m["BrandNewKey"] = "Seed" }))
 	if g.Refused() || g.Note != "BrandNewKey" {
 		t.Errorf("extra script key must be a note only: %+v", g)
 	}
@@ -161,7 +161,7 @@ func TestSeedBannerOnPages(t *testing.T) {
 	}
 
 	// Good baked script: no banner on any page.
-	writeScript(t, baked, scriptWith("2.10", nil))
+	writeScript(t, baked, scriptWith("2.11", nil))
 	for _, p := range pages {
 		if has(getPage(t, s, h, p, "")) {
 			t.Errorf("%s: banner shown for a good script", p)
@@ -181,7 +181,7 @@ func TestSeedBannerOnPages(t *testing.T) {
 	}
 
 	// Key mismatch in the override (cache keyed on size and mtime must refresh).
-	writeScript(t, override, scriptWith("2.10", func(m map[string]string) { delete(m, "MacAddress") }))
+	writeScript(t, override, scriptWith("2.11", func(m map[string]string) { delete(m, "MacAddress") }))
 	future := time.Now().Add(2 * time.Second)
 	_ = os.Chtimes(override, future, future)
 	b := getPage(t, s, h, "/new", "")
@@ -190,7 +190,7 @@ func TestSeedBannerOnPages(t *testing.T) {
 	}
 
 	// Extra script key: note only.
-	writeScript(t, override, scriptWith("2.10", func(m map[string]string) { m["BrandNewKey"] = "Seed" }))
+	writeScript(t, override, scriptWith("2.11", func(m map[string]string) { m["BrandNewKey"] = "Seed" }))
 	future = future.Add(2 * time.Second)
 	_ = os.Chtimes(override, future, future)
 	b = getPage(t, s, h, "/new", "")

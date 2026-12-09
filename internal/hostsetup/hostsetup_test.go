@@ -215,17 +215,54 @@ func TestEmptySettingsDoNothing(t *testing.T) {
 	}
 }
 
-// TestG1FinishSettingsNotInSeed enforces one source per setting: a setting
-// the Finish step owns must not also be written by the seed.
-func TestG1FinishSettingsNotInSeed(t *testing.T) {
-	seed := map[string]bool{}
+// TestG1FinishSeedKeysShareField enforces rule G1 (one value, two appliers):
+// a Finish setting that is also a seed or shared config key must name that
+// config field in SeededFinishSettings, so the step defaults to the build's
+// value instead of a second, independent source.
+func TestG1FinishSeedKeysShareField(t *testing.T) {
+	seed := map[string]string{}
 	for _, k := range append(append([]string(nil), config.SharedKeys...), config.SeedKeys...) {
-		seed[strings.ToLower(k)] = true
+		seed[strings.ToLower(k)] = k
 	}
 	for _, k := range FinishSettings {
-		if seed[strings.ToLower(k)] {
-			t.Errorf("%s is both a seed key and a Finish setting", k)
+		key, isSeed := seed[strings.ToLower(k)]
+		field, mapped := SeededFinishSettings[k]
+		switch {
+		case isSeed && !mapped:
+			t.Errorf("%s is a seed key and a Finish setting but is not in SeededFinishSettings", k)
+		case mapped && field != key:
+			t.Errorf("%s maps to config field %q, want %q", k, field, key)
+		case mapped && !isSeed:
+			t.Errorf("%s is in SeededFinishSettings but is not a seed key", k)
 		}
+	}
+}
+
+// A node without a form override gets its own build timezone; a node with
+// no build timezone is left alone.
+func TestNodeTimezoneDefault(t *testing.T) {
+	f := &fakeHMC{tz: "Etc/UTC", maxAge: 90}
+	s := newSetup(t, Settings{NodeTimezones: map[int]string{0: "Europe/Paris"}}, f)
+	out := s.Run(context.Background(), "d1", []deploy.NodeDeploy{seedNode("vsa"), seedNode("via")}, func(string) {})
+	if r := byAction(out[0])[ActionTimezone]; !r.OK || f.tz != "Europe/Paris" {
+		t.Fatalf("node 0: %+v, appliance tz=%s", out[0], f.tz)
+	}
+	if _, ok := byAction(out[1])[ActionTimezone]; ok {
+		t.Errorf("node 1 has no build timezone but got a timezone result: %+v", out[1])
+	}
+}
+
+// The form override wins over the build value.
+func TestTimezoneOverrideWins(t *testing.T) {
+	st := Settings{Timezone: "UTC", NodeTimezones: map[int]string{0: "Europe/Paris"}}
+	if got := st.TimezoneFor(0); got != "UTC" {
+		t.Fatalf("TimezoneFor(0) = %q, want UTC", got)
+	}
+	if (Settings{NodeTimezones: map[int]string{0: ""}}).Empty() != true {
+		t.Error("empty node timezones must count as empty")
+	}
+	if (Settings{NodeTimezones: map[int]string{1: "UTC"}}).Empty() {
+		t.Error("a node timezone must not count as empty")
 	}
 }
 

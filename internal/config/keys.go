@@ -1,6 +1,6 @@
 package config
 
-// Key lists copied from the $script:KeyClass block of autodeploy.ps1 v2.10
+// Key lists copied from the $script:KeyClass block of autodeploy.ps1 v2.11
 // (vendored in testdata/autodeploy-keyclass.ps1). TestKeyListsMatchScript
 // compares them with that copy, and the server compares them with the script in
 // use at run time. The writer only ever emits keys of these lists.
@@ -15,13 +15,14 @@ var SharedKeys = []string{
 	"ExternalManagersInstallationEnabled", "ExternalManagersInstallationTimeout",
 	"HighAvailabilityEnabled", "HighAvailabilityTimeout",
 	"LicenseVBRTune", "LicenseFile", "VIASingleDisk", "LegacyISOPatch",
+	"Timezone", "HostsEntries", // Common since script 2.11 (cloud-init timezone / write_files)
 }
 
 // LegacyKeys are the keys of class Legacy (customised ISO only), except the
 // ones listed in Unmodelled.
 var LegacyKeys = []string{
 	"SourceISO", "OutputISO", "InPlace", "CreateBackup", "CleanupCFGFiles", "CFGOnly",
-	"GrubTimeout", "KeyboardLayout", "Timezone", "HostsEntries", "Debug",
+	"GrubTimeout", "KeyboardLayout", "Debug",
 	"NodeExporter", "NodeExporterTLSEnabled", "SyslogServer",
 	"VCSPConnection", "VCSPUrl", "VCSPLogin", "VCSPPassword",
 }
