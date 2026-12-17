@@ -539,6 +539,34 @@ func (s *Server) handleDeployDetail(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// handleDeployViewJSON returns a deployment as JSON for API clients (for example
+// the autodeploy-vspc plugin, which drives this server without its pages): the
+// view, the computed flags the page uses, the wiring stages reached and the
+// buffered log. Node status events are live-only on the SSE stream, so this is
+// the way to read node steps, VM ids and IPs after the fact. Nothing secret:
+// the log is scrubbed and the form snapshot holds no password.
+func (s *Server) handleDeployViewJSON(w http.ResponseWriter, r *http.Request) {
+	if s.deps.DeployManager == nil {
+		http.NotFound(w, r)
+		return
+	}
+	d, ok := s.deps.DeployManager.Get(r.PathValue("id"))
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	view := d.View()
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, struct {
+		Deployment deploy.View `json:"deployment"`
+		Seed       bool        `json:"seed"`
+		HasHV      bool        `json:"has_hv"`
+		WireStages []string    `json:"wire_stages"`
+		LastLineAt time.Time   `json:"last_line_at,omitempty"`
+		Lines      []string    `json:"lines"`
+	}{view, view.Seed, view.HasHV, view.WireStages, view.LastLineAt, d.Snapshot()})
+}
+
 // deployApplianceURL returns the web console URL of the deployment's first VSA
 // node, or "" when no VSA node IP is known.
 func deployApplianceURL(v deploy.View) string {

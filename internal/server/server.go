@@ -100,6 +100,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /deploy", s.handleDeployStart)
 	mux.HandleFunc("GET /deploy/{id}", s.handleDeployDetail)
 	mux.HandleFunc("GET /deploy/{id}/stream", s.handleDeployStream)
+	mux.HandleFunc("GET /deploy/{id}/view.json", s.handleDeployViewJSON)
 	mux.HandleFunc("POST /deploy/{id}/stop", s.handleDeployStop)
 	mux.HandleFunc("POST /deploy/{id}/remove", s.handleDeployRemove)
 	mux.HandleFunc("POST /deploy/{id}/retry", s.handleDeployRetry)
