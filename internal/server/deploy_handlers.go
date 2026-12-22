@@ -1033,7 +1033,7 @@ func deployFormSnapshot(r *http.Request, n int) deploy.FormSnapshot {
 		// saved connections (names only; their passwords stay on the server)
 		"connection", "target_connection",
 		// target VBR (standalone kinds) — target_password deliberately excluded
-		"target_deploy_id", "target_address", "target_port", "target_user",
+		"target_deploy_id", "target_address", "target_port", "target_user", "target_name",
 		// advanced wiring (secrets — keys/passwords — deliberately excluded)
 		"wire_node_exporter_user", "wire_syslog_server", "wire_syslog_port", "wire_syslog_protocol",
 		"wire_s3_name", "wire_s3_endpoint", "wire_s3_region", "wire_s3_bucket", "wire_s3_folder", "wire_s3_immutable_days", "wire_s3_mount_node",
@@ -1067,6 +1067,7 @@ func deployFormSnapshot(r *http.Request, n int) deploy.FormSnapshot {
 		"wire_s3_compatible":     r.FormValue("wire_s3_compatible") != "",
 		"wire_s3_overwrite":      r.FormValue("wire_s3_overwrite") != "",
 		"target_insecure":        r.FormValue("target_insecure") != "",
+		"target_indirect":        r.FormValue("target_indirect") != "",
 		"skip_ip_check":          r.FormValue("skip_ip_check") != "",
 	}
 
@@ -1297,6 +1298,7 @@ func (s *Server) buildDeploySpec(r *http.Request) (deploy.Spec, int, string) {
 	// For standalone topologies the target VBR is supplied via target_* form fields
 	// or by resolving a past deployment (target_deploy_id).
 	var wirer deploy.Wirer
+	var installed func(context.Context, string) bool // nil: probe the nodes from here
 	if r.FormValue("wire") != "" {
 		powerOn = true
 		wireCfg := wiring.Config{
@@ -1314,6 +1316,9 @@ func (s *Server) buildDeploySpec(r *http.Request) (deploy.Spec, int, string) {
 				return deploy.Spec{}, http.StatusUnprocessableEntity, translate(lang, errKey)
 			}
 			wireCfg.TargetVBR = tv
+			if tv.Indirect {
+				installed = wiring.InstalledThrough(tv)
+			}
 		} else {
 			// Normal (VSA-present) topology: creds come from the primary VSA output.
 			if primaryCfg.VeeamAdminPassword == "" {
@@ -1357,6 +1362,7 @@ func (s *Server) buildDeploySpec(r *http.Request) (deploy.Spec, int, string) {
 		Form:        snap,
 		SkipIPCheck: r.FormValue("skip_ip_check") != "",
 		Ready:       seedReadyHook(seedCfgs),
+		Installed:   installed,
 		HostSetup:   hostSetup,
 	}, 0, ""
 }
@@ -1488,6 +1494,8 @@ func (s *Server) resolveTargetVBR(r *http.Request) (wiring.TargetVBR, string) {
 		Username: strDefault(strings.TrimSpace(r.FormValue("target_user")), "veeamadmin"),
 		Password: r.FormValue("target_password"),
 		Insecure: r.FormValue("target_insecure") != "",
+		Indirect: r.FormValue("target_indirect") != "",
+		Name:     strings.TrimSpace(r.FormValue("target_name")),
 	}, ""
 }
 

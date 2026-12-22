@@ -744,3 +744,30 @@ func TestSeedD16FailedBeforeVMDoesNotHold(t *testing.T) {
 		t.Fatalf("Retry of a run that left nothing: %v", err)
 	}
 }
+
+// A node this server cannot reach is installed when Spec.Installed says so.
+func TestSeedInstalledReplacesTheProbe(t *testing.T) {
+	m := seedManager(t) // the dial stub accepts nothing
+	hv := &mockHV{}
+	spec := seedSpec(hv, seedNode(t, "via01", "out1", "10.9.9.9"))
+	spec.Ready = okReady
+	asked := 0
+	spec.Installed = func(_ context.Context, ip string) bool {
+		if ip != "10.9.9.9" {
+			t.Errorf("asked about %s", ip)
+		}
+		asked++
+		return asked > 2
+	}
+	d, err := m.Start(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitDone(t, d)
+	if v := d.View(); v.State != StateDone {
+		t.Fatalf("state %s: %s", v.State, v.Error)
+	}
+	if asked != 3 {
+		t.Errorf("asked %d times, want 3", asked)
+	}
+}

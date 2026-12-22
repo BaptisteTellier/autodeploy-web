@@ -318,6 +318,11 @@ type Spec struct {
 	// fixed settle delay.
 	Ready ReadyFunc
 
+	// Installed, when set, replaces the TCP probe that says a seed node is installed.
+	// Used when this server cannot reach the network of the node, but the backup
+	// server the node is added to can.
+	Installed func(ctx context.Context, ip string) bool
+
 	// HostSetup is the optional Finish step (nil = skip). It runs on powered-on
 	// deployments after seed readiness and IP resolution, before wiring.
 	HostSetup HostSetup
