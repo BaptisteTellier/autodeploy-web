@@ -298,7 +298,11 @@ func (m *Manager) seedNodeReady(ctx context.Context, d *Deployment, i int, node 
 			}
 		}
 		if expected != "" {
-			if accepted, _ := ProbePorts(ctx, m.dial, expected, seedUpPorts); len(accepted) > 0 {
+			if spec.Installed != nil {
+				if spec.Installed(ctx, expected) {
+					break
+				}
+			} else if accepted, _ := ProbePorts(ctx, m.dial, expected, seedUpPorts); len(accepted) > 0 {
 				break
 			}
 			if static {

@@ -36,6 +36,14 @@ type TargetVBR struct {
 	Username string // VBR REST user (default "veeamadmin")
 	Password string // VBR REST password
 	Insecure bool   // skip TLS verification
+
+	// Indirect: Address is a relay to the backup server (REST API proxying), and
+	// this server cannot reach the network of the nodes. The backup server is
+	// asked whether a node answers, instead of probing it from here.
+	Indirect bool
+	// Name is the backup server's own name, to find it among its managed servers
+	// when Address is a relay ("" = Address).
+	Name string
 }
 
 // Config controls how the wiring connects to the VSA and shapes the topology.
@@ -185,7 +193,7 @@ func (w *Wirer) Wire(ctx context.Context, nodes []deploy.NodeDeploy, log func(st
 		}
 		log("target VBR REST is up — authenticated.")
 		defer client.Logout(context.Background())
-		msID := w.resolveMountServer(ctx, client, log, vias, w.cfg.TargetVBR.Address)
+		msID := w.resolveMountServer(ctx, client, log, vias, w.cfg.TargetVBR.Name, w.cfg.TargetVBR.Address)
 		log(deploy.StageLine(StageAppliances))
 		if _, err := w.wireVIANodes(ctx, client, vias, msID, log); err != nil {
 			return err
@@ -361,7 +369,11 @@ func (w *Wirer) wireVIANodes(ctx context.Context, client *veeam.Client, vias []d
 				return
 			}
 			log(fmt.Sprintf("waiting for %s (%s) to come up…", n.IP, n.Role))
-			if err := waitNodeUp(fanCtx, n.IP, log); err != nil {
+			up := func() error { return waitNodeUp(fanCtx, n.IP, log) }
+			if w.cfg.TargetVBR.Indirect {
+				up = func() error { return waitNodeUpThrough(fanCtx, client, n.IP, log) }
+			}
+			if err := up(); err != nil {
 				fail(fmt.Errorf("node %s not reachable: %w", n.IP, err))
 				return
 			}
@@ -714,6 +726,46 @@ func waitNodeUp(ctx context.Context, ip string, log func(string)) error {
 		case <-time.After(15 * time.Second):
 			log(fmt.Sprintf("…%s still installing/booting", ip))
 		}
+	}
+}
+
+// waitNodeUpThrough waits until the backup server reads the certificate of the
+// host, which it does before pairing it: the host is then up and reachable from
+// the backup server, the only place that matters.
+func waitNodeUpThrough(ctx context.Context, client *veeam.Client, ip string, log func(string)) error {
+	for {
+		_, _, err := client.ConnectionCertificate(ctx, ip, "")
+		if err == nil {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("the backup server does not reach it: %w", err)
+		case <-time.After(throughPoll):
+			log(fmt.Sprintf("…the backup server does not reach %s yet", ip))
+		}
+	}
+}
+
+// throughPoll is the pace of waitNodeUpThrough (tests shorten it).
+var throughPoll = 20 * time.Second
+
+// InstalledThrough is deploy.Spec.Installed for an Indirect target: the backup
+// server reads the certificate of the node.
+func InstalledThrough(t TargetVBR) func(ctx context.Context, ip string) bool {
+	port := t.Port
+	if port <= 0 {
+		port = 9419
+	}
+	client := veeam.New(veeam.Config{
+		BaseURL: fmt.Sprintf("https://%s:%d", t.Address, port), Username: t.Username, Password: t.Password, Insecure: t.Insecure,
+	})
+	return func(ctx context.Context, ip string) bool {
+		if err := client.Authenticate(ctx); err != nil {
+			return false
+		}
+		_, _, err := client.ConnectionCertificate(ctx, ip, "")
+		return err == nil
 	}
 }
 
